@@ -67,6 +67,7 @@ object PhotoAstronomyEngine {
 
     data class DailyPhotoAstronomy(
         val milkyWay: MilkyWayEphemeris.DailyVisibility,
+        val milkyWaySeason: MilkyWayEphemeris.SeasonInfo? = null,
         val lowMoonWindows: List<LowMoonWindow>,
         val moonExtreme: MoonExtremeStatus?,
         val twilightPlanets: List<TwilightPlanetOpportunity>,
@@ -125,6 +126,7 @@ object PhotoAstronomyEngine {
             moonIlluminationPercent = moonIlluminationPercent,
             sunAltitudeAtWallHour = sunAltSampler,
             moonAltitudeAtWallHour = moonAltSampler,
+            moonAzimuthAtWallHour = moonAzSampler,
         )
 
         val lowMoonWindows = extractLowMoonWindows(

@@ -11,6 +11,7 @@ import com.ephemeris.helios.data.TimeRepository
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.LiveUpdatesData
 import com.ephemeris.helios.utils.calc.LocalDayTimeline
+import com.ephemeris.helios.utils.calc.MilkyWayEphemeris
 import com.ephemeris.helios.utils.calc.PhotoAstronomyEngine
 import com.ephemeris.helios.utils.datastore.AppSettings
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
@@ -40,7 +41,17 @@ private data class DailyPhotoAstronomyCacheKey(
     val latitude: Double,
     val longitude: Double,
     val altitude: Double,
+    val useHorizonDip: Boolean,
     val moonIlluminationBucket: Int,
+)
+
+private data class MilkyWaySeasonCacheKey(
+    val year: Int,
+    val zoneId: ZoneId,
+    val latitude: Double,
+    val longitude: Double,
+    val altitude: Double,
+    val useHorizonDip: Boolean,
 )
 
 class PhotoViewModel(
@@ -52,6 +63,8 @@ class PhotoViewModel(
 
     private var cachedKey: DailyPhotoAstronomyCacheKey? = null
     private var cachedAstronomy: PhotoAstronomyEngine.DailyPhotoAstronomy? = null
+    private var cachedSeasonKey: MilkyWaySeasonCacheKey? = null
+    private var cachedSeason: MilkyWayEphemeris.SeasonInfo? = null
 
     val uiState: StateFlow<PhotoUiState?> = combine(
         timeRepository.currentTime,
@@ -93,7 +106,28 @@ class PhotoViewModel(
         if (coords == null || daily == null || live == null) return null
 
         val moonMetrics = live.moon.metrics
-        // Bucket illumination to 5% steps so scrubbing within the day reuses the daily Milky Way/planet scan
+        val seasonKey = MilkyWaySeasonCacheKey(
+            year = time.year,
+            zoneId = time.zone,
+            latitude = coords.latitude,
+            longitude = coords.longitude,
+            altitude = coords.altitude,
+            useHorizonDip = coords.useHorizonDip,
+        )
+        val seasonInfo = if (seasonKey == cachedSeasonKey && cachedSeason != null) {
+            cachedSeason!!
+        } else {
+            MilkyWayEphemeris.calculateSeasonInfo(
+                year = time.year,
+                zoneId = time.zone,
+                coordinates = coords,
+            ).also {
+                cachedSeasonKey = seasonKey
+                cachedSeason = it
+            }
+        }
+
+        // Bucket illumination to 5% steps so scrubbing within the day reuses the daily scan
         val illumBucket = (moonMetrics.illuminationPercent / 5.0).roundToInt()
         val key = DailyPhotoAstronomyCacheKey(
             date = time.toLocalDate(),
@@ -101,6 +135,7 @@ class PhotoViewModel(
             latitude = coords.latitude,
             longitude = coords.longitude,
             altitude = coords.altitude,
+            useHorizonDip = coords.useHorizonDip,
             moonIlluminationBucket = illumBucket,
         )
 
@@ -117,7 +152,7 @@ class PhotoViewModel(
                 moonDistanceKm = moonMetrics.distanceKm,
                 moonIlluminationPercent = moonMetrics.illuminationPercent,
                 moonPhase = moonMetrics.phase,
-            ).also {
+            ).copy(milkyWaySeason = seasonInfo).also {
                 cachedKey = key
                 cachedAstronomy = it
             }
@@ -129,11 +164,10 @@ class PhotoViewModel(
             illuminationPercent = moonMetrics.illuminationPercent,
             phase = moonMetrics.phase,
         )
-        val astronomy = if (liveMoonExtreme == baseAstronomy.moonExtreme) {
-            baseAstronomy
-        } else {
-            baseAstronomy.copy(moonExtreme = liveMoonExtreme)
-        }
+        val astronomy = baseAstronomy.copy(
+            moonExtreme = liveMoonExtreme,
+            milkyWaySeason = seasonInfo,
+        )
 
         return PhotoUiState(
             currentTime = time,

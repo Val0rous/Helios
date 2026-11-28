@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.sp
 import com.ephemeris.helios.R
 import com.ephemeris.helios.data.MoonUiData
 import com.ephemeris.helios.data.SunUiData
-import com.ephemeris.helios.ui.composables.entries.HeaderEntry
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.CameraExposureCalculator
@@ -54,6 +53,7 @@ import com.ephemeris.helios.utils.formatDirection
 import com.ephemeris.helios.utils.formatDuration
 import com.ephemeris.helios.utils.location.Coordinates
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -281,18 +281,25 @@ private fun buildPhotoOpportunities(
         }
         val peakDir = mw.peakAzimuth.formatDirection()
         val peakAltInt = mw.peakAltitude.roundToInt()
+        val geometryTag = when (mw.archShapeAtPeak) {
+            MilkyWayEphemeris.ArchShape.IDEAL_ARCH -> "Arch ${mw.archApexAtPeakDeg.roundToInt()}°"
+            MilkyWayEphemeris.ArchShape.LOW_ARCH -> "Low arch ${mw.archApexAtPeakDeg.roundToInt()}°"
+            else -> "Tilt ${mw.coreTiltAtPeakDeg.roundToInt()}°"
+        }
 
         val cue = when {
             atmosphericConditions.cloudCoverPercent >= 65 ->
-                "Peak $peakAltInt° $peakDir · Obscured by ${atmosphericConditions.cloudCoverPercent}% clouds"
+                "Peak $peakAltInt° $peakDir · $geometryTag · ${atmosphericConditions.cloudCoverPercent}% clouds"
             mw.isFullyMoonless ->
-                "Peak $peakAltInt° $peakDir · Moonless dark sky"
+                "Peak $peakAltInt° $peakDir · $geometryTag · Moonless"
             mw.isPartiallyMoonless && mw.moonlessStartHour != null && mw.moonlessEndHour != null -> {
                 val (mlStart, mlEnd) = formatDecimalHourRange(mw.moonlessStartHour, mw.moonlessEndHour, locale)
                 "Peak $peakAltInt° $peakDir · Moonless $mlStart–$mlEnd"
             }
-            else ->
-                "Peak $peakAltInt° $peakDir · Washed by $moonIllumInt% Moon"
+            else -> {
+                val sepSuffix = mw.minMoonSeparationDeg?.let { " (${it.roundToInt()}° away)" } ?: ""
+                "Peak $peakAltInt° $peakDir · $moonIllumInt% Moon$sepSuffix"
+            }
         }
 
         val badge = when {
@@ -547,18 +554,32 @@ fun PhotoOpportunitiesCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                HeaderEntry(
-                    text = stringResource(R.string.photo_opportunities),
-                    textColor = MaterialTheme.colorScheme.primary,
-                    icon = R.drawable.ic_photo_camera_filled,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    iconSize = 20.dp,
-                    textSize = 15.5.sp,
-                    spacing = 6.dp,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_photo_camera_filled),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.photo_opportunities),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.5.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
 
                 Surface(
                     shape = CircleShape,
@@ -722,7 +743,7 @@ fun PhotoOpportunitiesCard(
                             text = if (category == PhotoCategory.ALL) category.label else "${category.label} · $count",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = GoogleSansFlexRounded,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontWeight = FontWeight.Medium,
                                 fontFeatureSettings = "tnum",
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.onPrimary
@@ -730,6 +751,8 @@ fun PhotoOpportunitiesCard(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                             ),
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                         )
                     }
@@ -790,47 +813,61 @@ fun PhotoOpportunitiesCard(
                 }
             }
 
-            // Helpful Milky Way status footer when user views Night tab & core isn't up in dark sky
-            if (selectedCategory == PhotoCategory.NIGHT && astronomy.milkyWay.windows.isEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
+            // Milky Way season & status footer when viewing Night tab
+            if (selectedCategory == PhotoCategory.NIGHT) {
+                val season = astronomy.milkyWaySeason
+                val dateFmt = DateTimeFormatter.ofPattern("MMM d", locale)
+                val seasonSummary = if (season != null && season.seasonStartDate != null && season.seasonEndDate != null) {
+                    val startStr = season.seasonStartDate.format(dateFmt)
+                    val endStr = season.seasonEndDate.format(dateFmt)
+                    val peakStr = season.peakSeasonDate?.let { " · Peak ${it.format(dateFmt)}" } ?: ""
+                    "Core season: $startStr – $endStr$peakStr"
+                } else {
+                    null
+                }
                 val mwNote = when {
+                    astronomy.milkyWay.windows.isNotEmpty() -> seasonSummary
                     astronomy.milkyWay.coreNeverRises ->
                         "Milky Way Core (Sgr A*) never rises above the horizon at this latitude."
                     !astronomy.milkyWay.hasAstronomicalNight ->
-                        "Milky Way Core: no true astronomical dark sky (< −18°) on this date."
+                        listOfNotNull("No astronomical dark sky (< −18°) today.", seasonSummary).joinToString(" ")
                     astronomy.milkyWay.coreCulminationHour != null -> {
                         val (peakTime, _) = formatDecimalHourRange(
                             astronomy.milkyWay.coreCulminationHour,
                             astronomy.milkyWay.coreCulminationHour,
                             locale,
                         )
-                        "Milky Way Core peaks during daylight ($peakTime, ${astronomy.milkyWay.coreCulminationAltitude.roundToInt()}°) — out of night season."
+                        val base = "Core peaks in daylight ($peakTime, ${astronomy.milkyWay.coreCulminationAltitude.roundToInt()}°)."
+                        listOfNotNull(base, seasonSummary).joinToString(" ")
                     }
-                    else -> "Milky Way Core is not visible in dark sky today."
+                    else -> seasonSummary ?: "Milky Way Core is not visible in dark sky today."
                 }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                if (mwNote != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_stars_2_filled),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = mwNote,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_stars_2_filled),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = mwNote,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                            )
+                        }
                     }
                 }
             }

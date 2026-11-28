@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.sp
 import com.ephemeris.helios.R
 import com.ephemeris.helios.data.MoonUiData
 import com.ephemeris.helios.data.SunUiData
-import com.ephemeris.helios.ui.composables.entries.HeaderEntry
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.CameraExposureCalculator
@@ -227,21 +226,35 @@ fun CameraSettingsCalculatorCard(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 14.dp),
         ) {
-            // Card header + live EV & WB readout
+            // Card header + live EV & WB readout (compact single-line Row)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                HeaderEntry(
-                    text = stringResource(R.string.camera_settings),
-                    textColor = MaterialTheme.colorScheme.primary,
-                    icon = R.drawable.ic_tune,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    iconSize = 20.dp,
-                    textSize = 15.5.sp,
-                    spacing = 6.dp,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_tune),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.camera_settings),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.5.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
@@ -256,6 +269,8 @@ fun CameraSettingsCalculatorCard(
                                 fontFeatureSettings = "tnum",
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                             ),
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         )
                     }
@@ -271,6 +286,8 @@ fun CameraSettingsCalculatorCard(
                                 fontFeatureSettings = "tnum",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             ),
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         )
                     }
@@ -302,13 +319,15 @@ fun CameraSettingsCalculatorCard(
                         Text(
                             text = preset.label,
                             style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontWeight = FontWeight.Medium,
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.onPrimary
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                             ),
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                         )
                     }
@@ -460,7 +479,7 @@ fun CameraSettingsCalculatorCard(
                                     text = nd.label,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = GoogleSansFlexRounded,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontWeight = FontWeight.Medium,
                                         fontFeatureSettings = "tnum",
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.onSecondaryContainer
@@ -468,6 +487,8 @@ fun CameraSettingsCalculatorCard(
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                     ),
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                 )
                             }
@@ -589,13 +610,15 @@ fun CameraSettingsCalculatorCard(
                                         Text(
                                             text = fmt.label,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                fontWeight = FontWeight.Medium,
                                                 color = if (selected) {
                                                     MaterialTheme.colorScheme.onPrimary
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant
                                                 },
                                             ),
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                         )
                                     }
@@ -634,7 +657,7 @@ fun CameraSettingsCalculatorCard(
                                             text = "${mm}mm",
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFamily = GoogleSansFlexRounded,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                fontWeight = FontWeight.Medium,
                                                 fontFeatureSettings = "tnum",
                                                 color = if (selected) {
                                                     MaterialTheme.colorScheme.onSecondaryContainer
@@ -642,6 +665,8 @@ fun CameraSettingsCalculatorCard(
                                                     MaterialTheme.colorScheme.onSurfaceVariant
                                                 },
                                             ),
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                         )
                                     }

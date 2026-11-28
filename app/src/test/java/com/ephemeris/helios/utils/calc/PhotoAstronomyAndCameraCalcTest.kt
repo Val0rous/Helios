@@ -263,4 +263,103 @@ class PhotoAstronomyAndCameraCalcTest {
         assertFalse(slightTrail.isWithinNpf)
         assertTrue(slightTrail.isWithinRule500)
     }
+
+    @Test
+    fun milkyWay_archGeometryAndBandPoints_arePhysicallyConsistent() {
+        val rome = Coordinates(41.9028, 12.4964, 20.0)
+        // Spring arch night (April 15, 04:00 CEST) when Galactic Center rises in SE and arch spans eastern sky
+        val zdt = java.time.ZonedDateTime.of(2026, 4, 15, 4, 0, 0, 0, ZoneId.of("Europe/Rome"))
+        val arch = MilkyWayEphemeris.calculateArchGeometry(zdt, rome, bandStepDeg = 5.0)
+
+        assertEquals(72, arch.bandPoints.size)
+        assertTrue("Expected core tilt in [0°, 90°], got ${arch.coreTiltDeg}", arch.coreTiltDeg in 0.0..90.0)
+        assertTrue("Expected arch apex altitude > 20° in April morning, got ${arch.apexAltitudeDeg}", arch.apexAltitudeDeg in 20.0..85.0)
+        assertNotNull("Expected left arch foot azimuth", arch.leftFootAzimuthDeg)
+        assertNotNull("Expected right arch foot azimuth", arch.rightFootAzimuthDeg)
+        assertNotNull("Expected arch span", arch.archSpanDeg)
+        assertTrue("Expected core region points tagged", arch.bandPoints.any { it.isCoreRegion })
+
+        // Verify IAU Galactic origin (l=0, b=0) maps within 0.15° of Sagittarius A*
+        val (ra0, dec0) = MilkyWayEphemeris.galacticToEquatorialJ2000(0.0, 0.0)
+        assertEquals(MilkyWayEphemeris.GALACTIC_CENTER_RA_J2000_DEG, ra0, 0.15)
+        assertEquals(MilkyWayEphemeris.GALACTIC_CENTER_DEC_J2000_DEG, dec0, 0.15)
+    }
+
+    @Test
+    fun milkyWay_moonAngularSeparation_distinguishesCloseVsFarCrescent() {
+        // Exact spherical geometry checks
+        assertEquals(0.0, MilkyWayEphemeris.angularSeparationDeg(20.0, 180.0, 20.0, 180.0), 1e-6)
+        assertEquals(90.0, MilkyWayEphemeris.angularSeparationDeg(0.0, 90.0, 0.0, 180.0), 1e-6)
+        assertEquals(180.0, MilkyWayEphemeris.angularSeparationDeg(30.0, 0.0, -30.0, 180.0), 1e-6)
+
+        val rome = Coordinates(41.9028, 12.4964, 20.0)
+        // 14% thin crescent sitting right on top of Sgr A* (~South, 18° alt) -> should mark MOONLIT
+        val closeMoon = MilkyWayEphemeris.calculateDailyVisibility(
+            date = LocalDate.of(2026, 7, 14),
+            zoneId = ZoneId.of("Europe/Rome"),
+            coordinates = rome,
+            moonIlluminationPercent = 14.0,
+            sunAltitudeAtWallHour = { -25.0 },
+            moonAltitudeAtWallHour = { 18.0 },
+            moonAzimuthAtWallHour = { 180.0 },
+        )
+        assertTrue(closeMoon.windows.isNotEmpty())
+        val closeWin = closeMoon.windows.maxBy { it.peakAltitude }
+        assertNotNull(closeWin.minMoonSeparationDeg)
+        assertTrue("Close Moon separation should be < 25°, got ${closeWin.minMoonSeparationDeg}", closeWin.minMoonSeparationDeg!! < 25.0)
+        assertFalse("14% Moon right next to core should not be fully moonless", closeWin.isFullyMoonless)
+
+        // Same 14% crescent far in the North (~150° away) -> stays PRIME / moonless!
+        val farMoon = MilkyWayEphemeris.calculateDailyVisibility(
+            date = LocalDate.of(2026, 7, 14),
+            zoneId = ZoneId.of("Europe/Rome"),
+            coordinates = rome,
+            moonIlluminationPercent = 14.0,
+            sunAltitudeAtWallHour = { -25.0 },
+            moonAltitudeAtWallHour = { 10.0 },
+            moonAzimuthAtWallHour = { 0.0 },
+        )
+        val farWin = farMoon.windows.maxBy { it.peakAltitude }
+        assertTrue("Far Moon should stay > 100° away, got ${farWin.minMoonSeparationDeg}", farWin.minMoonSeparationDeg!! > 100.0)
+        assertTrue("14% Moon far away should keep window clean", farWin.isFullyMoonless)
+    }
+
+    @Test
+    fun milkyWay_seasonCalendarAndDailyCurve_matchExpectedSeason() {
+        val rome = Coordinates(41.9028, 12.4964, 20.0)
+        val season = MilkyWayEphemeris.calculateSeasonInfo(2026, ZoneId.of("Europe/Rome"), rome)
+
+        assertFalse(season.coreNeverRises)
+        assertNotNull(season.seasonStartDate)
+        assertNotNull(season.seasonEndDate)
+        assertNotNull(season.peakSeasonDate)
+        // Rome Milky Way season runs roughly Feb–Oct with peak around May–July
+        assertTrue("Season should start in Feb/Mar, got ${season.seasonStartDate}", season.seasonStartDate!!.monthValue in 1..3)
+        assertTrue("Season should end in Sep/Oct/Nov, got ${season.seasonEndDate}", season.seasonEndDate!!.monthValue in 9..11)
+        assertTrue("Peak season should be May–Jul, got ${season.peakSeasonDate}", season.peakSeasonDate!!.monthValue in 5..7)
+        assertTrue("Expected multiple best New Moon nights during season, got ${season.bestNewMoonNights.size}", season.bestNewMoonNights.size >= 5)
+        assertTrue(season.isInSeason(LocalDate.of(2026, 7, 15)))
+        assertFalse(season.isInSeason(LocalDate.of(2026, 12, 15)))
+
+        // Polar check
+        val tromso = Coordinates(69.6492, 18.9553, 10.0)
+        val polarSeason = MilkyWayEphemeris.calculateSeasonInfo(2026, ZoneId.of("Europe/Oslo"), tromso)
+        assertTrue(polarSeason.coreNeverRises)
+        assertTrue(polarSeason.bestNewMoonNights.isEmpty())
+
+        // Daily curve check
+        val curve = MilkyWayEphemeris.calculateDailyCurve(
+            date = LocalDate.of(2026, 7, 14),
+            zoneId = ZoneId.of("Europe/Rome"),
+            coordinates = rome,
+            stepMinutes = 5.0,
+        )
+        assertEquals(289, curve.timeHours.size)
+        assertEquals(curve.timeHours.size, curve.altitudes.size)
+        assertEquals(curve.timeHours.size, curve.azimuths.size)
+        assertEquals(curve.timeHours.size, curve.coreTilts.size)
+        assertEquals(curve.timeHours.size, curve.archApexAltitudes.size)
+        assertTrue(curve.isDarkSky.any { it })
+        assertTrue(curve.altitudes.max() in 18.0f..20.5f)
+    }
 }
