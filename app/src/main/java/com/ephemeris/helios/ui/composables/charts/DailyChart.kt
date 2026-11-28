@@ -80,7 +80,7 @@ fun DailyChart(
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
     collapseFraction: Float = 0f,
 ) {
-    val drawChartIcon = rememberChartIconDrawer(chartType, moonPhase)
+    val drawChartIcon = rememberChartIconDrawer(chartType, moonPhase, applyMoonTilt = true)
     val colors = LocalCustomColors.current
     val colorScheme = MaterialTheme.colorScheme
     val fills = colors.fills

@@ -28,6 +28,7 @@ import com.google.android.gms.maps.model.BitmapDescriptorFactory
 fun rememberChartIconDrawer(
     chartType: Charts,
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
+    applyMoonTilt: Boolean = false,
 ): DrawScope.(iconSize: Float, isBelow: Boolean) -> Unit {
     // 1. Resolve Sun & fallback painters once (Moon uses procedural MoonPhaseIcon geometry)
     val sunFilled = painterResource(id = R.drawable.ic_brightness_empty_filled)
@@ -39,7 +40,7 @@ fun rememberChartIconDrawer(
     val colors = LocalCustomColors.current
 
     // 3. Return a reusable DrawScope extension lambda
-    return remember(chartType, colors, moonPhase) {
+    return remember(chartType, colors, moonPhase, applyMoonTilt) {
         { iconSize, isBelow ->
             val sizeObj = Size(iconSize, iconSize)
             // Draw the main chart icon
@@ -67,6 +68,7 @@ fun rememberChartIconDrawer(
                         backgroundColor = colors.moonUnlit,
                         isDimmed = isBelow,
                         reusablePath = moonPath,
+                        applyRealLifeTilt = applyMoonTilt,
                     )
                 }
 

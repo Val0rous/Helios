@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -52,6 +54,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
@@ -84,6 +87,9 @@ fun TopBar(
     onToggleTracking: (Boolean) -> Unit,
     atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
     onAtmosphericConditionsChange: (AtmosphericConditions) -> Unit = {},
+    onBackClick: (() -> Unit)? = null,
+    onMapClick: (() -> Unit)? = null,
+    showLocationButton: Boolean = true,
 ) {
     var showBottomSheet by remember { mutableStateOf(false) }
     var showWeatherSheet by remember { mutableStateOf(false) }
@@ -102,6 +108,17 @@ fun TopBar(
     )
 
     TopAppBar(
+        navigationIcon = {
+            if (onBackClick != null) {
+                IconButton(onClick = onBackClick) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        contentDescription = stringResource(R.string.back),
+                    )
+                }
+            }
+        },
         title = {
             if (coordinates != null) {
                 val isDecimal = coordinateFormat == CoordinateFormat.DECIMAL
@@ -128,17 +145,24 @@ fun TopBar(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(end = 12.dp, top = 2.dp, bottom = 2.dp),
+                            .padding(
+                                start = if (showLocationButton) 0.dp else 4.dp,
+                                end = 4.dp,
+                                top = 2.dp,
+                                bottom = 2.dp,
+                            ),
                     ) {
-                        LocationStatusTonalIconButton(
-                            locationStatus = locationStatus,
-                            isThinking = isThinking,
-                            isTracking = isTracking,
-                            pulseAlpha = alpha,
-                            onClick = onLocationClick,
-                            onLongClick = { onToggleTracking(!isTracking) },
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        if (showLocationButton) {
+                            LocationStatusTonalIconButton(
+                                locationStatus = locationStatus,
+                                isThinking = isThinking,
+                                isTracking = isTracking,
+                                pulseAlpha = alpha,
+                                onClick = onLocationClick,
+                                onLongClick = { onToggleTracking(!isTracking) },
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
                         Column(
                             horizontalAlignment = Alignment.Start,
                             verticalArrangement = Arrangement.Center,
@@ -164,7 +188,7 @@ fun TopBar(
                         }
                     }
                 }
-            } else {
+            } else if (showLocationButton) {
                 LocationStatusTonalIconButton(
                     locationStatus = locationStatus,
                     isThinking = isThinking,
@@ -176,6 +200,15 @@ fun TopBar(
             }
         },
         actions = {
+            if (onMapClick != null) {
+                IconButton(onClick = onMapClick) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_map),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        contentDescription = stringResource(R.string.maps),
+                    )
+                }
+            }
             WeatherConditionIconButton(
                 conditions = atmosphericConditions,
                 onClick = { showWeatherSheet = true },
@@ -306,6 +339,41 @@ private fun WeatherConditionIconButton(
     }
 }
 
+@Composable
+fun FloatingGpsButton(
+    locationStatus: LocationStatus,
+    isTracking: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isThinking = (locationStatus == LocationStatus.SEARCHING) || isTracking
+    val infiniteTransition = rememberInfiniteTransition(label = "floatingGpsPulse")
+    val alpha by infiniteTransition.animateFloat(
+        initialValue = 0.1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = EaseInOut),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "floatingGpsAlpha",
+    )
+
+    LocationStatusTonalIconButton(
+        locationStatus = locationStatus,
+        isThinking = isThinking,
+        isTracking = isTracking,
+        pulseAlpha = alpha,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        buttonSize = 52.dp,
+        progressSize = 44.dp,
+        shadowElevation = 6.dp,
+        tonalElevation = 3.dp,
+        modifier = modifier,
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LocationStatusTonalIconButton(
@@ -315,6 +383,11 @@ private fun LocationStatusTonalIconButton(
     pulseAlpha: Float,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    buttonSize: Dp = 40.dp,
+    progressSize: Dp = 34.dp,
+    shadowElevation: Dp = 0.dp,
+    tonalElevation: Dp = 0.dp,
+    modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
     val containerColor by animateColorAsState(
@@ -335,15 +408,17 @@ private fun LocationStatusTonalIconButton(
     )
 
     Box(
-        modifier = Modifier.minimumInteractiveComponentSize(),
+        modifier = modifier.minimumInteractiveComponentSize(),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             shape = CircleShape,
             color = containerColor,
             contentColor = contentColor,
+            shadowElevation = shadowElevation,
+            tonalElevation = tonalElevation,
             modifier = Modifier
-                .size(40.dp)
+                .size(buttonSize)
                 .clip(CircleShape)
                 .combinedClickable(
                     role = Role.Button,
@@ -377,7 +452,7 @@ private fun LocationStatusTonalIconButton(
                         CircularProgressIndicator(
                             strokeWidth = 2.dp,
                             color = contentColor,
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(progressSize),
                         )
                     }
                 }

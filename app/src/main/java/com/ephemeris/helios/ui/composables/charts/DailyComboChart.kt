@@ -57,7 +57,7 @@ fun DailyComboChart(
 
     // 1. Independent Icon Drawers
     val drawSunIcon = rememberChartIconDrawer(sunChartType)
-    val drawMoonIcon = rememberChartIconDrawer(moonChartType, moonPhase)
+    val drawMoonIcon = rememberChartIconDrawer(moonChartType, moonPhase, applyMoonTilt = true)
 
     val colors = LocalCustomColors.current
     val colorScheme = MaterialTheme.colorScheme

@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+  <path
+      android:fillColor="@android:color/transparent"
+      android:strokeColor="@android:color/white"
+      android:strokeWidth="78"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round"
+      android:pathData="M140,300V190Q140,140 190,140H300M660,140H770Q820,140 820,190V300M820,660V770Q820,820 770,820H660M300,820H190Q140,820 140,770V660"/>
+  <!-- Top face -->
+  <path
+      android:fillColor="@android:color/white"
+      android:pathData="M480,248L668,356L480,464L292,356Z"/>
+  <!-- Left face -->
+  <path
+      android:fillColor="@android:color/white"
+      android:pathData="M276,386L464,494V712L276,604Z"/>
+  <!-- Right face -->
+  <path
+      android:fillColor="@android:color/white"
+      android:pathData="M684,386V604L496,712V494Z"/>
+</vector>

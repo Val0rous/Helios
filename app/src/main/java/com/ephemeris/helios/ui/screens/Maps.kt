@@ -1,32 +1,49 @@
 package com.ephemeris.helios.ui.screens
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ephemeris.helios.R
+import com.ephemeris.helios.ui.composables.FloatingGpsButton
 import com.ephemeris.helios.ui.composables.InfoPager
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.maps.FullscreenAzimuthMap
 import com.ephemeris.helios.ui.composables.maps.FullscreenShadeMap
 import com.ephemeris.helios.ui.viewmodels.MapsViewModel
+import com.ephemeris.helios.utils.LocationStatus
 import com.ephemeris.helios.utils.MapType
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
 fun Maps(
+    selectedMapType: MapType = MapType.AZIMUTH,
+    locationStatus: LocationStatus = LocationStatus.DISABLED,
+    isTracking: Boolean = false,
+    onLocationClick: (() -> Unit)? = null,
+    onToggleTracking: ((Boolean) -> Unit)? = null,
     viewModel: MapsViewModel = koinViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -35,37 +52,18 @@ fun Maps(
     val moon = ui.moon
     val moonPhase = MoonPhaseAppearance.from(moon.metrics, ui.coordinates)
 
-    var selectedMapType by rememberSaveable { mutableIntStateOf(MapType.AZIMUTH.ordinal) }
-
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Top,
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxSize(),
     ) {
-        PrimaryTabRow(
-            selectedTabIndex = selectedMapType,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            MapType.entries.forEachIndexed { index, mapType ->
-                Tab(
-                    selected = selectedMapType == index,
-                    onClick = { selectedMapType = index },
-                    text = {
-                        Text(
-                            text = mapType.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
-            }
-        }
-        Column(
-            modifier = Modifier.weight(1f)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
         ) {
             when (selectedMapType) {
-                MapType.AZIMUTH.ordinal -> {
+                MapType.AZIMUTH -> {
                     FullscreenAzimuthMap(
                         location = ui.coordinates,
                         currentSolarPosition = sun.position,
@@ -75,25 +73,45 @@ fun Maps(
                         sunChartArrays = sun.chartArrays,
                         moonChartArrays = moon.chartArrays,
                         moonPhase = moonPhase,
-                        onMapCenterSettled = viewModel::onMapCenterSettled
+                        onMapCenterSettled = viewModel::onMapCenterSettled,
                     )
                 }
 
-                MapType.SHADEMAP.ordinal -> {
+                MapType.SHADEMAP -> {
                     FullscreenShadeMap(
                         location = ui.coordinates,
                         currentSolarPosition = sun.position,
-                        onMapCenterSettled = viewModel::onMapCenterSettled
+                        onMapCenterSettled = viewModel::onMapCenterSettled,
                     )
                 }
 
-                MapType.AR_VIEW.ordinal -> {
-//                    PlaceholderScreen("Augmented Reality View Coming Soon")
+                MapType.COMPASS -> {
+                    MapFeaturePlaceholder(
+                        iconRes = R.drawable.ic_explore_filled,
+                        title = stringResource(R.string.compass_3d),
+                        description = "Interactive 3D sky dome and live compass orientation for Sun and Moon paths.",
+                    )
                 }
 
-                MapType.COMPASS.ordinal -> {
-//                    PlaceholderScreen("Native Hardware Compass Coming Soon")
+                MapType.AR_VIEW -> {
+                    MapFeaturePlaceholder(
+                        iconRes = R.drawable.ic_view_in_ar_filled,
+                        title = stringResource(R.string.ar_mode),
+                        description = "Live camera overlay projecting solar and lunar trajectories directly onto the sky.",
+                    )
                 }
+            }
+
+            if (onLocationClick != null && onToggleTracking != null) {
+                FloatingGpsButton(
+                    locationStatus = locationStatus,
+                    isTracking = isTracking,
+                    onClick = onLocationClick,
+                    onLongClick = { onToggleTracking(!isTracking) },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp),
+                )
             }
         }
         InfoPager(
@@ -105,5 +123,73 @@ fun Maps(
             moonPhaseName = moon.phase,
             moonPhase = moonPhase,
         )
+    }
+}
+
+@Composable
+private fun MapFeaturePlaceholder(
+    @DrawableRes iconRes: Int,
+    title: String,
+    description: String,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 1.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(64.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(id = iconRes),
+                            contentDescription = null,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                ) {
+                    Text(
+                        text = "Coming Soon",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
     }
 }

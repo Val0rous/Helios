@@ -57,4 +57,72 @@ class MoonMetricsTest {
         assertTrue("Expected illumination > 99.5% at Full Moon, was ${fullMetrics.illuminationPercent}", fullMetrics.illuminationPercent > 99.5)
         assertTrue("Expected age around 14.5..15.6 at Full Moon, was ${fullMetrics.ageDays}", fullMetrics.ageDays in 14.5..15.6)
     }
+
+    @Test
+    fun brightLimbZenithAngle_matchesRealSkyOrientationAcrossHemispheres() {
+        // First Quarter on Celestial Equator (Sun 90° west of Moon: sunRa = 0°, moonRa = 90°, dec = 0°)
+        // Northern Hemisphere (+45°):
+        //   - Rising (H = -90°): bright limb points up-right (-45° CCW from zenith)
+        //   - Transit (H = 0°):  bright limb points right    (-90° CCW from zenith)
+        //   - Setting (H = +90°): bright limb points down-right (-135° CCW from zenith)
+        assertEquals(
+            -45.0,
+            MoonMetrics.computeBrightLimbZenithAngleDeg(0.0, 0.0, 90.0, 0.0, 0.0, -90.0, 45.0),
+            1e-6,
+        )
+        assertEquals(
+            -90.0,
+            MoonMetrics.computeBrightLimbZenithAngleDeg(0.0, 0.0, 90.0, 0.0, 0.0, 0.0, 45.0),
+            1e-6,
+        )
+        assertEquals(
+            -135.0,
+            MoonMetrics.computeBrightLimbZenithAngleDeg(0.0, 0.0, 90.0, 0.0, 0.0, 90.0, 45.0),
+            1e-6,
+        )
+
+        // Equator (0°):
+        //   - Rising (H = -90°): Cheshire-Cat upturned smile (0° = straight up)
+        //   - Setting (H = +90°): downturned bowl (180° = straight down)
+        assertEquals(
+            0.0,
+            MoonMetrics.computeBrightLimbZenithAngleDeg(0.0, 0.0, 90.0, 0.0, 0.0, -90.0, 0.0),
+            1e-6,
+        )
+        assertEquals(
+            180.0,
+            kotlin.math.abs(
+                MoonMetrics.computeBrightLimbZenithAngleDeg(0.0, 0.0, 90.0, 0.0, 0.0, 90.0, 0.0),
+            ),
+            1e-6,
+        )
+
+        // Southern Hemisphere (-45°):
+        //   - Rising (H = -90°): bright limb points up-left (+45° CCW from zenith)
+        //   - Transit (H = 0°):  bright limb points left    (+90° CCW from zenith)
+        //   - Setting (H = +90°): bright limb points down-left (+135° CCW from zenith)
+        assertEquals(
+            45.0,
+            MoonMetrics.computeBrightLimbZenithAngleDeg(0.0, 0.0, 90.0, 0.0, 0.0, -90.0, -45.0),
+            1e-6,
+        )
+        assertEquals(
+            90.0,
+            MoonMetrics.computeBrightLimbZenithAngleDeg(0.0, 0.0, 90.0, 0.0, 0.0, 0.0, -45.0),
+            1e-6,
+        )
+        assertEquals(
+            135.0,
+            MoonMetrics.computeBrightLimbZenithAngleDeg(0.0, 0.0, 90.0, 0.0, 0.0, 90.0, -45.0),
+            1e-6,
+        )
+
+        // Northern Last Quarter at transit (Sun 90° east of Moon: sunRa = 180°, moonRa = 90°):
+        //   - Bright limb points left (+90° CCW from zenith)
+        assertEquals(
+            90.0,
+            MoonMetrics.computeBrightLimbZenithAngleDeg(180.0, 0.0, 90.0, 0.0, 0.0, 0.0, 45.0),
+            1e-6,
+        )
+    }
 }

@@ -1,5 +1,6 @@
 package com.ephemeris.helios
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -37,8 +38,8 @@ import com.ephemeris.helios.ui.composables.NavbarItems
 import com.ephemeris.helios.ui.composables.TimeMachine
 import com.ephemeris.helios.ui.composables.TopBar
 import com.ephemeris.helios.ui.screens.Home
-import com.ephemeris.helios.ui.screens.Maps
 import com.ephemeris.helios.ui.screens.Moon
+import com.ephemeris.helios.ui.screens.Photo
 import com.ephemeris.helios.ui.screens.Sun
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.viewmodels.MainViewModel
@@ -127,6 +128,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 atmosphericConditions = atmosphericConditions,
                                 onAtmosphericConditionsChange = vm::setAtmosphericConditions,
+                                onMapClick = {
+                                    startActivity(Intent(this@MainActivity, MapsActivity::class.java))
+                                },
                             )
                         },
                         bottomBar = {
@@ -221,7 +225,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Routes.Sun.route -> Sun()
                                     Routes.Moon.route -> Moon()
-                                    Routes.Maps.route -> Maps()
+                                    Routes.Photo.route -> Photo()
                                 }
                             }
                         }

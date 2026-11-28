@@ -1,0 +1,210 @@
+package com.ephemeris.helios
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ephemeris.helios.ui.composables.MapsNavbarItems
+import com.ephemeris.helios.ui.composables.Navbar
+import com.ephemeris.helios.ui.composables.TimeMachine
+import com.ephemeris.helios.ui.composables.TopBar
+import com.ephemeris.helios.ui.screens.Maps
+import com.ephemeris.helios.ui.theme.HeliosTheme
+import com.ephemeris.helios.ui.viewmodels.MainViewModel
+import com.ephemeris.helios.utils.LocationPermissionWrapper
+import com.ephemeris.helios.utils.MapType
+import org.koin.androidx.viewmodel.ext.android.viewModel
+
+class MapsActivity : ComponentActivity() {
+    private val vm: MainViewModel by viewModel()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val initialMapTypeName = intent.getStringExtra(EXTRA_INITIAL_MAP_TYPE)
+            ?: MapType.AZIMUTH.name
+        val initialTabIndex = MapsNavbarItems.items
+            .indexOfFirst { it.route == initialMapTypeName }
+            .coerceAtLeast(0)
+
+        setContent {
+            var selectedTabIndex by rememberSaveable { mutableIntStateOf(initialTabIndex) }
+            val selectedMapType = remember(selectedTabIndex) {
+                val route = MapsNavbarItems.items.getOrNull(selectedTabIndex)?.route
+                MapType.entries.firstOrNull { it.name == route } ?: MapType.AZIMUTH
+            }
+
+            val coordinates by vm.coordinates.collectAsStateWithLifecycle()
+            val isDataStoreLoaded by vm.isDataStoreLoaded.collectAsStateWithLifecycle()
+            val locationStatus by vm.locationStatus.collectAsStateWithLifecycle()
+            val isTracking by vm.isContinuousGPSTrackingEnabled.collectAsStateWithLifecycle()
+            val currentTime by vm.currentTime.collectAsStateWithLifecycle()
+            val isAutoUpdateEnabled by vm.isAutoUpdateEnabled.collectAsStateWithLifecycle()
+            val isEphemerisReady by vm.isEphemerisReady.collectAsStateWithLifecycle()
+            val coordinateFormat by vm.coordinateFormat.collectAsStateWithLifecycle()
+            val customTimezoneId by vm.customTimezoneId.collectAsStateWithLifecycle()
+            val atmosphericConditions by vm.atmosphericConditions.collectAsStateWithLifecycle()
+
+            val snackbarHostState = remember { SnackbarHostState() }
+
+            HeliosTheme {
+                LocationPermissionWrapper(
+                    snackbarHostState = snackbarHostState,
+                    onLocationRequestFailed = vm::onLocationRequestFailed,
+                ) { requestOneOffLocation, startContinuousTracking, stopTracking ->
+                    Scaffold(
+                        topBar = {
+                            TopBar(
+                                currentTime = currentTime,
+                                coordinates = coordinates,
+                                locationStatus = locationStatus,
+                                coordinateFormat = coordinateFormat,
+                                onToggleCoordinateFormat = vm::toggleCoordinateFormat,
+                                customTimezoneId = customTimezoneId,
+                                onSelectCustomTimezone = vm::setCustomTimezoneId,
+                                onSaveCoordinates = vm::saveCoordinates,
+                                onLocationClick = {
+                                    vm.onLocationRequestStarted()
+                                    requestOneOffLocation()
+                                },
+                                isTracking = isTracking,
+                                onToggleTracking = { enableTracking ->
+                                    vm.setContinuousTracking(enableTracking)
+                                    if (enableTracking) {
+                                        startContinuousTracking(10000L)
+                                    } else {
+                                        stopTracking()
+                                    }
+                                },
+                                atmosphericConditions = atmosphericConditions,
+                                onAtmosphericConditionsChange = vm::setAtmosphericConditions,
+                                onBackClick = { finish() },
+                                showLocationButton = false,
+                            )
+                        },
+                        bottomBar = {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                TimeMachine(
+                                    time = currentTime,
+                                    coordinates = coordinates,
+                                    isAutoUpdate = isAutoUpdateEnabled,
+                                    onTimeChange = vm::setTime,
+                                    onAutoUpdateChange = vm::setAutoUpdateEnabled,
+                                    onResetToNow = vm::resetToNow,
+                                )
+                                Navbar(
+                                    items = MapsNavbarItems.items,
+                                    selectedIndex = selectedTabIndex,
+                                    onSelectTab = { index -> selectedTabIndex = index },
+                                )
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ) { paddingValues ->
+                        if (!isDataStoreLoaded) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(paddingValues),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    CircularProgressIndicator()
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text("Reading saved data...")
+                                }
+                            }
+                            return@Scaffold
+                        }
+
+                        if (coordinates == null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(paddingValues),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    CircularProgressIndicator()
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text("Waiting for GPS location...")
+                                }
+                            }
+                            LaunchedEffect(Unit) {
+                                requestOneOffLocation()
+                            }
+                            return@Scaffold
+                        }
+
+                        if (!isEphemerisReady) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(paddingValues),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    CircularProgressIndicator()
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text("Calculating Ephemeris...")
+                                }
+                            }
+                            return@Scaffold
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(paddingValues),
+                        ) {
+                            Maps(
+                                selectedMapType = selectedMapType,
+                                locationStatus = locationStatus,
+                                isTracking = isTracking,
+                                onLocationClick = {
+                                    vm.onLocationRequestStarted()
+                                    requestOneOffLocation()
+                                },
+                                onToggleTracking = { enableTracking ->
+                                    vm.setContinuousTracking(enableTracking)
+                                    if (enableTracking) {
+                                        startContinuousTracking(10000L)
+                                    } else {
+                                        stopTracking()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_INITIAL_MAP_TYPE = "initial_map_type"
+    }
+}

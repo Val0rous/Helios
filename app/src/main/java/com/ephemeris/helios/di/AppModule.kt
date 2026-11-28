@@ -8,6 +8,7 @@ import com.ephemeris.helios.ui.viewmodels.HomeViewModel
 import com.ephemeris.helios.ui.viewmodels.MainViewModel
 import com.ephemeris.helios.ui.viewmodels.MapsViewModel
 import com.ephemeris.helios.ui.viewmodels.MoonViewModel
+import com.ephemeris.helios.ui.viewmodels.PhotoViewModel
 import com.ephemeris.helios.ui.viewmodels.SunViewModel
 import com.ephemeris.helios.utils.LocationService
 import com.ephemeris.helios.utils.datastore.LocationDataStore
@@ -37,5 +38,6 @@ val appModule = module {
     viewModelOf(::HomeViewModel)
     viewModelOf(::SunViewModel)
     viewModelOf(::MoonViewModel)
+    viewModelOf(::PhotoViewModel)
     viewModelOf(::MapsViewModel)
 }

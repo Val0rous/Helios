@@ -170,7 +170,7 @@ fun FullscreenAzimuthMap(
         uiSettings = MapUiSettings(
             compassEnabled = true,
             mapToolbarEnabled = false,
-            myLocationButtonEnabled = true,
+            myLocationButtonEnabled = false,
             scrollGesturesEnabled = true,
             tiltGesturesEnabled = true,
             rotationGesturesEnabled = true,

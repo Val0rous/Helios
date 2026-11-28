@@ -48,6 +48,15 @@ object MoonMetrics {
         val colorTempKelvin: Double,
         /** Human dark-adapted perceived moonlight color temperature (K, Purkinje shift). */
         val perceivedColorTempKelvin: Double,
+        /**
+         * Position angle of the Moon's illuminated limb relative to the observer's local zenith
+         * (`χ - q`, degrees, counter-clockwise from Zenith / vertical-up in the sky):
+         *   `0°` = bright limb straight up ("smiling" crescent),
+         *  `-90°` = bright limb right (Northern Hemisphere First Quarter at transit),
+         *  `+90°` = bright limb left (Southern Hemisphere First Quarter / Northern Last Quarter),
+         * `±180°` = bright limb straight down ("frowning" crescent).
+         */
+        val brightLimbZenithAngleDeg: Double = Double.NaN,
     ) {
         fun illuminanceFor(mode: MoonIlluminanceMode): Double = when (mode) {
             MoonIlluminanceMode.GLOBAL -> globalIlluminanceLux
@@ -290,6 +299,44 @@ object MoonMetrics {
         return 1_000_000.0 / perceivedMired
     }
 
+    /**
+     * Computes the orientation of the Moon's illuminated limb relative to the observer's local
+     * zenith (`χ - q`, in degrees, counter-clockwise from vertical-up in the sky), using:
+     * - Meeus Eq. 48.5 for the bright-limb position angle `χ` (CCW from Celestial North), and
+     * - Meeus Eq. 14.1 (pole-safe `cos(φ)`-scaled form) for the parallactic angle `q`.
+     */
+    internal fun computeBrightLimbZenithAngleDeg(
+        sunRaDeg: Double,
+        sunDecDeg: Double,
+        moonRaDeg: Double,
+        moonDecDeg: Double,
+        moonTopocentricDecDeg: Double,
+        moonTopocentricHourAngleDeg: Double,
+        observerLatDeg: Double,
+    ): Double {
+        val dAlpha = Math.toRadians(sunRaDeg - moonRaDeg)
+        val sunDec = Math.toRadians(sunDecDeg)
+        val moonDec = Math.toRadians(moonDecDeg)
+
+        val chiRad = atan2(
+            cos(sunDec) * sin(dAlpha),
+            sin(sunDec) * cos(moonDec) - cos(sunDec) * sin(moonDec) * cos(dAlpha),
+        )
+
+        val latRad = Math.toRadians(observerLatDeg)
+        val topoDecRad = Math.toRadians(moonTopocentricDecDeg)
+        val hRad = Math.toRadians(moonTopocentricHourAngleDeg)
+        val qRad = atan2(
+            cos(latRad) * sin(hRad),
+            sin(latRad) * cos(topoDecRad) - cos(latRad) * sin(topoDecRad) * cos(hRad),
+        )
+
+        var angleDeg = Math.toDegrees(chiRad - qRad) % 360.0
+        if (angleDeg > 180.0) angleDeg -= 360.0
+        if (angleDeg <= -180.0) angleDeg += 360.0
+        return angleDeg
+    }
+
     fun calculateMetrics(
         time: ZonedDateTime,
         coordinates: Coordinates,
@@ -401,6 +448,26 @@ object MoonMetrics {
             )
         }
 
+        // Apparent solar equatorial coordinates for exact bright-limb angle relative to local zenith
+        val nutation = calculateNutation(t)
+        val sunApparentLonRad = Math.toRadians(sunEcliptic.trueLongitudeDeg + nutation.deltaPsiDeg - 0.00569)
+        val trueEpsRad = Math.toRadians(calculateTrueObliquityDeg(t, nutation.deltaEpsDeg))
+        val sunRaDeg = Math.toDegrees(
+            atan2(cos(trueEpsRad) * sin(sunApparentLonRad), cos(sunApparentLonRad)),
+        )
+        val sunDecDeg = Math.toDegrees(
+            asin((sin(trueEpsRad) * sin(sunApparentLonRad)).coerceIn(-1.0, 1.0)),
+        )
+        val brightLimbZenithAngleDeg = computeBrightLimbZenithAngleDeg(
+            sunRaDeg = sunRaDeg,
+            sunDecDeg = sunDecDeg,
+            moonRaDeg = position.rightAscension,
+            moonDecDeg = position.declination,
+            moonTopocentricDecDeg = position.topocentricDeclination,
+            moonTopocentricHourAngleDeg = position.topocentricHourAngle,
+            observerLatDeg = coordinates.latitude,
+        )
+
         return LunarMetricsResult(
             illuminationPercent = illuminationPercent,
             isWaxing = isWaxing,
@@ -417,6 +484,7 @@ object MoonMetrics {
             airMass = actualAirMass,
             colorTempKelvin = colorTempKelvin,
             perceivedColorTempKelvin = perceivedColorTempKelvin,
+            brightLimbZenithAngleDeg = brightLimbZenithAngleDeg,
         )
     }
 

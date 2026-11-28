@@ -6,7 +6,13 @@
     <string name="sun">Sun</string>
     <string name="moon">Moon</string>
     <string name="planets">Planets</string>
+    <string name="photo">Photo</string>
+    <string name="photo_opportunities">Photo Opportunities</string>
     <string name="maps">Maps</string>
+    <string name="shademap">ShadeMap</string>
+    <string name="compass_3d">3D Compass</string>
+    <string name="ar_mode">AR Mode</string>
+    <string name="back">Back</string>
 
     <string name="elevation">Elevation</string>
     <string name="irradiance">Irradiance</string>

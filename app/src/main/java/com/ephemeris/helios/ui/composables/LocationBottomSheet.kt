@@ -765,9 +765,9 @@ internal fun LocationDetailsContent(
                                 painter = painterResource(id = R.drawable.ic_explore),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = "Coordinates",
                                 style = MaterialTheme.typography.labelLarge,
@@ -869,7 +869,7 @@ internal fun LocationDetailsContent(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            painter = painterResource(id = R.drawable.ic_landscape_filled),
+                            painter = painterResource(id = R.drawable.ic_altitude),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),

@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -35,12 +36,15 @@ import kotlin.math.abs
  * @property isWaxing `true` from New Moon to Full Moon, `false` from Full Moon to New Moon.
  * @property isSouthernHemisphere Flips the illuminated limb horizontally for Southern Hemisphere observers
  *   (Northern: waxing = right lit, waning = left lit; Southern: waxing = left lit, waning = right lit).
+ * @property brightLimbZenithAngleDeg Optional bright-limb position angle relative to local zenith
+ *   (`χ - q`, degrees CCW from vertical-up). Used only when real-life sky tilt is enabled (charts).
  */
 @Immutable
 data class MoonPhaseAppearance(
     val illuminationFraction: Float,
     val isWaxing: Boolean,
     val isSouthernHemisphere: Boolean = false,
+    val brightLimbZenithAngleDeg: Float? = null,
 ) {
     companion object {
         val Full = MoonPhaseAppearance(illuminationFraction = 1f, isWaxing = true)
@@ -52,6 +56,9 @@ data class MoonPhaseAppearance(
             illuminationFraction = (metrics.illuminationPercent / 100.0).toFloat().coerceIn(0f, 1f),
             isWaxing = metrics.isWaxing,
             isSouthernHemisphere = (coordinates?.latitude ?: 0.0) < 0.0,
+            brightLimbZenithAngleDeg = metrics.brightLimbZenithAngleDeg
+                .takeIf { it.isFinite() }
+                ?.toFloat(),
         )
     }
 }
@@ -75,6 +82,7 @@ fun DrawScope.drawMoonPhaseIcon(
     reusablePath: Path = Path(),
     outerRadiusRatio: Float = 10f / 24f,
     strokeWidthPx: Float = iconSize * (1.75f / 24f),
+    applyRealLifeTilt: Boolean = false,
 ) {
     val cx = iconSize / 2f
     val cy = iconSize / 2f
@@ -115,9 +123,21 @@ fun DrawScope.drawMoonPhaseIcon(
         }
 
         f > 0.001f -> {
-            // Northern Hemisphere: Waxing -> right limb lit; Waning -> left limb lit.
-            // Southern Hemisphere flips horizontally.
-            val litOnRight = phase.isWaxing xor phase.isSouthernHemisphere
+            val tiltZenithAngle = if (applyRealLifeTilt) phase.brightLimbZenithAngleDeg else null
+            // When real-life sky tilt is active, draw a canonical right-lit phase and rotate
+            // clockwise by `(-zenithAngleCCW - 90°)` so the bright limb points at the exact
+            // observed angle relative to local zenith (handling rising, transit, setting, and
+            // hemisphere automatically). Otherwise keep the upright hemisphere-aware orientation.
+            val litOnRight = if (tiltZenithAngle != null) {
+                true
+            } else {
+                phase.isWaxing xor phase.isSouthernHemisphere
+            }
+            val rotationDegrees = if (tiltZenithAngle != null) {
+                -tiltZenithAngle - 90f
+            } else {
+                0f
+            }
             val outerSweep = if (litOnRight) 180f else -180f
             val rx = radius * abs(2f * f - 1f)
 
@@ -157,7 +177,13 @@ fun DrawScope.drawMoonPhaseIcon(
             }
             reusablePath.close()
 
-            drawPath(path = reusablePath, color = effectiveFill)
+            if (rotationDegrees != 0f) {
+                rotate(degrees = rotationDegrees, pivot = center) {
+                    drawPath(path = reusablePath, color = effectiveFill)
+                }
+            } else {
+                drawPath(path = reusablePath, color = effectiveFill)
+            }
         }
     }
 
