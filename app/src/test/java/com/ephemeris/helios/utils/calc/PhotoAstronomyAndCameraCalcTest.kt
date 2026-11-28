@@ -1,0 +1,266 @@
+package com.ephemeris.helios.utils.calc
+
+import com.ephemeris.helios.utils.location.Coordinates
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.abs
+
+class PhotoAstronomyAndCameraCalcTest {
+
+    @Test
+    fun milkyWay_northernSummer_culminatesSouthAndIsPrimeWhenMoonless() {
+        val rome = Coordinates(41.9028, 12.4964, 20.0)
+        // New Moon near peak Milky Way season (July 2026)
+        val vis = MilkyWayEphemeris.calculateDailyVisibility(
+            date = LocalDate.of(2026, 7, 14),
+            zoneId = ZoneId.of("Europe/Rome"),
+            coordinates = rome,
+            moonIlluminationPercent = 1.0,
+        )
+
+        assertFalse("Core should rise from Rome", vis.coreNeverRises)
+        assertTrue("Rome should have astronomical night in July", vis.hasAstronomicalNight)
+        assertTrue("Expected Milky Way dark-sky window(s) in July", vis.windows.isNotEmpty())
+        assertEquals(MilkyWayEphemeris.VisibilityQuality.PRIME, vis.overallQuality)
+
+        // Expected culmination altitude: 90 - 41.90 - 29.01 ≈ 19.1°
+        assertEquals(19.1, vis.coreCulminationAltitude, 0.8)
+
+        val bestWindow = vis.windows.maxBy { it.peakAltitude }
+        assertTrue("Peak azimuth should be near South (~180°), got ${bestWindow.peakAzimuth}", bestWindow.peakAzimuth in 150.0..210.0)
+        assertTrue("Window should be fully moonless at 1% Moon", bestWindow.isFullyMoonless)
+    }
+
+    @Test
+    fun milkyWay_southernHemisphere_culminatesNearZenith() {
+        val atacama = Coordinates(-22.9576, -67.7872, 2400.0)
+        val vis = MilkyWayEphemeris.calculateDailyVisibility(
+            date = LocalDate.of(2026, 7, 14),
+            zoneId = ZoneId.of("America/Santiago"),
+            coordinates = atacama,
+            moonIlluminationPercent = 1.0,
+        )
+
+        assertFalse(vis.coreNeverRises)
+        assertTrue(vis.windows.isNotEmpty())
+        // Expected max altitude: 90 - |(-22.96) - (-29.01)| ≈ 83.95°
+        assertEquals(83.95, vis.coreCulminationAltitude, 1.0)
+        assertEquals(MilkyWayEphemeris.VisibilityQuality.PRIME, vis.overallQuality)
+    }
+
+    @Test
+    fun milkyWay_highNorthernLatitude_neverRises() {
+        val tromso = Coordinates(69.6492, 18.9553, 10.0)
+        val vis = MilkyWayEphemeris.calculateDailyVisibility(
+            date = LocalDate.of(2026, 1, 15),
+            zoneId = ZoneId.of("Europe/Oslo"),
+            coordinates = tromso,
+            moonIlluminationPercent = 2.0,
+        )
+
+        assertTrue("Sgr A* (-29° dec) never rises at 69.6° N", vis.coreNeverRises)
+        assertTrue(vis.windows.isEmpty())
+        assertEquals(MilkyWayEphemeris.VisibilityQuality.NEVER_RISES, vis.overallQuality)
+    }
+
+    @Test
+    fun milkyWay_northernWinter_culminatesInDaylight() {
+        val rome = Coordinates(41.9028, 12.4964, 20.0)
+        val vis = MilkyWayEphemeris.calculateDailyVisibility(
+            date = LocalDate.of(2026, 12, 15),
+            zoneId = ZoneId.of("Europe/Rome"),
+            coordinates = rome,
+            moonIlluminationPercent = 5.0,
+        )
+
+        assertFalse(vis.coreNeverRises)
+        assertTrue(vis.hasAstronomicalNight)
+        assertTrue("Milky Way core should be up in daylight in mid-December", vis.windows.isEmpty())
+        assertEquals(MilkyWayEphemeris.VisibilityQuality.NOT_VISIBLE_IN_DARK_SKY, vis.overallQuality)
+        val culm = vis.coreCulminationHour
+        assertNotNull(culm)
+        assertTrue("December culmination should be near midday, got $culm", culm!! in 10.0..15.0)
+    }
+
+    @Test
+    fun milkyWay_brightRisenMoon_marksWindowMoonlit() {
+        val rome = Coordinates(41.9028, 12.4964, 20.0)
+        val vis = MilkyWayEphemeris.calculateDailyVisibility(
+            date = LocalDate.of(2026, 7, 14),
+            zoneId = ZoneId.of("Europe/Rome"),
+            coordinates = rome,
+            moonIlluminationPercent = 95.0,
+            sunAltitudeAtWallHour = { -25.0 }, // Force continuous dark sky
+            moonAltitudeAtWallHour = { 35.0 }, // Force bright risen Moon
+        )
+
+        assertTrue(vis.windows.isNotEmpty())
+        assertEquals(MilkyWayEphemeris.VisibilityQuality.MOONLIT, vis.overallQuality)
+        assertTrue(vis.windows.all { it.moonlessStartHour == null })
+    }
+
+    @Test
+    fun lowMoonWindows_detectsRisingAndSettingAndGoldenOverlap() {
+        val coords = Coordinates(41.9028, 12.4964, 0.0)
+        // Synthetic smooth Moon arc: rises at 18:00 (0°), peaks at 21:00 (30°), sets at 24:00 (0°)
+        val moonAlt: (Double) -> Double = { h ->
+            if (h in 18.0..24.0) 30.0 * kotlin.math.sin((h - 18.0) / 6.0 * Math.PI) else -20.0
+        }
+        val moonAz: (Double) -> Double = { h -> if (h < 21.0) 80.0 else 280.0 }
+        // Sun is in Golden Hour (+3°) between 18:00 and 19:00, night afterwards
+        val sunAlt: (Double) -> Double = { h -> if (h in 18.0..19.0) 3.0 else -20.0 }
+
+        val windows = PhotoAstronomyEngine.extractLowMoonWindows(
+            coordinates = coords,
+            sunAltAtHour = sunAlt,
+            moonAltAtHour = moonAlt,
+            moonAzAtHour = moonAz,
+        )
+
+        assertEquals(2, windows.size)
+        val rise = windows[0]
+        val set = windows[1]
+        assertTrue(rise.isRising)
+        assertEquals("Golden Hour", rise.lightOverlapLabel)
+        assertFalse(set.isRising)
+        assertNull(set.lightOverlapLabel)
+    }
+
+    @Test
+    fun moonExtreme_detectsSupermoonMicromoonAndRejectsQuarter() {
+        val supermoon = PhotoAstronomyEngine.evaluateMoonExtreme(
+            distanceKm = 357_000.0,
+            illuminationPercent = 99.6,
+            phase = MoonMetrics.LunarPhase.FULL_MOON,
+        )
+        assertNotNull(supermoon)
+        assertEquals(PhotoAstronomyEngine.MoonExtremeKind.SUPERMOON, supermoon!!.kind)
+        assertTrue("Expected +7..8% size boost, got ${supermoon.sizeDeltaPercent}", supermoon.sizeDeltaPercent in 7.0..8.5)
+        assertTrue("Expected +14..17% brightness boost", supermoon.brightnessDeltaPercent in 14.0..17.0)
+
+        val micromoon = PhotoAstronomyEngine.evaluateMoonExtreme(
+            distanceKm = 406_000.0,
+            illuminationPercent = 99.4,
+            phase = MoonMetrics.LunarPhase.FULL_MOON,
+        )
+        assertNotNull(micromoon)
+        assertEquals(PhotoAstronomyEngine.MoonExtremeKind.MICROMOON, micromoon!!.kind)
+        assertTrue(micromoon.sizeDeltaPercent < -4.5)
+
+        val quarterAtPerigee = PhotoAstronomyEngine.evaluateMoonExtreme(
+            distanceKm = 357_000.0,
+            illuminationPercent = 50.0,
+            phase = MoonMetrics.LunarPhase.FIRST_QUARTER,
+        )
+        assertNull("Quarter Moon at perigee must not be tagged Supermoon", quarterAtPerigee)
+    }
+
+    @Test
+    fun cameraExposure_sunny16AndNdAndCompMath() {
+        // Sunny-16: EV100 = 15, f/16, ISO 100 -> t = 256 / 32768 = 1/128s -> nearest stop 1/125s
+        val sunny = CameraExposureCalculator.solve(
+            sceneEv100 = 15.0,
+            solveTarget = CameraExposureCalculator.SolveTarget.SHUTTER,
+            aperture = 16.0,
+            shutterSeconds = 1.0 / 125.0,
+            iso = 100,
+        )
+        assertEquals(1.0 / 128.0, sunny.exactSolvedValue, 1e-5)
+        assertEquals(1.0 / 125.0, sunny.shutterSeconds, 1e-5)
+        assertFalse(sunny.isBulbShutter)
+
+        // Adding ND1000 (10 stops) multiplies exact shutter by 1024 -> 1024 / 128 = 8.0s
+        val nd1000 = CameraExposureCalculator.solve(
+            sceneEv100 = 15.0,
+            solveTarget = CameraExposureCalculator.SolveTarget.SHUTTER,
+            aperture = 16.0,
+            shutterSeconds = 1.0 / 125.0,
+            iso = 100,
+            ndFilter = CameraExposureCalculator.NdFilter.ND1000,
+        )
+        assertEquals(8.0, nd1000.exactSolvedValue, 1e-4)
+        assertEquals(8.0, nd1000.shutterSeconds, 1e-4)
+
+        // +1.0 EV exposure compensation doubles shutter time (1/128s -> 1/64s)
+        val plusOne = CameraExposureCalculator.solve(
+            sceneEv100 = 15.0,
+            solveTarget = CameraExposureCalculator.SolveTarget.SHUTTER,
+            aperture = 16.0,
+            shutterSeconds = 1.0 / 125.0,
+            iso = 100,
+            exposureCompEv = 1.0,
+        )
+        assertEquals(1.0 / 64.0, plusOne.exactSolvedValue, 1e-5)
+
+        // Round-trip solve ISO and Aperture
+        val solvedIso = CameraExposureCalculator.solve(
+            sceneEv100 = 15.0,
+            solveTarget = CameraExposureCalculator.SolveTarget.ISO,
+            aperture = 16.0,
+            shutterSeconds = 1.0 / 125.0,
+            iso = 400,
+        )
+        assertEquals(100, solvedIso.iso)
+
+        val solvedAperture = CameraExposureCalculator.solve(
+            sceneEv100 = 15.0,
+            solveTarget = CameraExposureCalculator.SolveTarget.APERTURE,
+            aperture = 2.8,
+            shutterSeconds = 1.0 / 125.0,
+            iso = 100,
+        )
+        assertTrue(abs(solvedAperture.aperture - 16.0) < 0.1)
+    }
+
+    @Test
+    fun cameraExposure_looney11MoonAndNpfStarPinpoint() {
+        val fullHigh = CameraExposureCalculator.moonSurfaceEv100(
+            illuminationPercent = 100.0,
+            moonAltitudeDeg = 60.0,
+            airMass = 1.15,
+        )
+        val quarterHigh = CameraExposureCalculator.moonSurfaceEv100(
+            illuminationPercent = 50.0,
+            moonAltitudeDeg = 60.0,
+            airMass = 1.15,
+        )
+        val fullLow = CameraExposureCalculator.moonSurfaceEv100(
+            illuminationPercent = 100.0,
+            moonAltitudeDeg = 3.0,
+            airMass = 15.0,
+        )
+
+        assertTrue("Full Moon high EV should be ~13.4..13.9, got $fullHigh", fullHigh in 13.3..14.0)
+        assertTrue("Quarter Moon should be ~2 EV dimmer than Full", (fullHigh - quarterHigh) in 1.7..2.4)
+        assertTrue("Low Moon at 3° should be dimmed by atmospheric extinction", fullLow < fullHigh - 2.0)
+
+        // NPF rule at equator for 20mm f/2.8 Full Frame (p = 5.9 µm): (35*2.8 + 30*5.9) / 20 = 13.75s
+        val pinpointOk = CameraExposureCalculator.calculateStarPinpointLimit(
+            focalLengthMm = 20.0,
+            aperture = 2.8,
+            sensorFormat = CameraExposureCalculator.SensorFormat.FULL_FRAME,
+            currentShutterSeconds = 10.0,
+            targetDeclinationDeg = 0.0,
+        )
+        assertEquals(13.75, pinpointOk.npfMaxSeconds, 0.05)
+        assertEquals(25.0, pinpointOk.rule500MaxSeconds, 0.05)
+        assertTrue(pinpointOk.isWithinNpf)
+        assertTrue(pinpointOk.isWithinRule500)
+
+        val slightTrail = CameraExposureCalculator.calculateStarPinpointLimit(
+            focalLengthMm = 20.0,
+            aperture = 2.8,
+            sensorFormat = CameraExposureCalculator.SensorFormat.FULL_FRAME,
+            currentShutterSeconds = 20.0,
+            targetDeclinationDeg = 0.0,
+        )
+        assertFalse(slightTrail.isWithinNpf)
+        assertTrue(slightTrail.isWithinRule500)
+    }
+}

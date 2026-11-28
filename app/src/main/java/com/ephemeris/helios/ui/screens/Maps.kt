@@ -57,6 +57,15 @@ fun Maps(
         verticalArrangement = Arrangement.Top,
         modifier = Modifier.fillMaxSize(),
     ) {
+        InfoPager(
+            currentSunPosition = sun.position,
+            sunEvents = sun.events,
+            currentMoonPosition = moon.position,
+            moonEvents = moon.events,
+            sunPhase = sun.phase,
+            moonPhaseName = moon.phase,
+            moonPhase = moonPhase,
+        )
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -114,15 +123,6 @@ fun Maps(
                 )
             }
         }
-        InfoPager(
-            currentSunPosition = sun.position,
-            sunEvents = sun.events,
-            currentMoonPosition = moon.position,
-            moonEvents = moon.events,
-            sunPhase = sun.phase,
-            moonPhaseName = moon.phase,
-            moonPhase = moonPhase,
-        )
     }
 }
 

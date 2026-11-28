@@ -1,5 +1,6 @@
 package com.ephemeris.helios.utils.calc
 
+import com.ephemeris.helios.utils.calc.vsop87.HeliocentricCoords
 import com.ephemeris.helios.utils.location.Coordinates
 import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.round
@@ -1225,6 +1226,17 @@ object SolarEphemeris {
         val b1 = sumVsopSeries(EARTH_B1, tau)
         return (b0 + tau * b1) / 1e8
     }
+
+    /**
+     * Evaluates Earth's VSOP87D heliocentric spherical coordinates `(L, B, R)` referred to the
+     * dynamical ecliptic and equinox of date at Julian millennia [tau] from J2000.0.
+     * Shared with [PlanetaryEphemeris] for geocentric planetary coordinate reduction.
+     */
+    internal fun evaluateVsop87dEarth(tau: Double): HeliocentricCoords = HeliocentricCoords(
+        lonRad = evaluateVsop87dHeliocentricLonRad(tau),
+        latRad = evaluateVsop87dHeliocentricLatRad(tau),
+        radiusAu = evaluateVsop87dRadiusAu(tau),
+    )
 
     private data class SolarParams(
         val declinationRad: Double,

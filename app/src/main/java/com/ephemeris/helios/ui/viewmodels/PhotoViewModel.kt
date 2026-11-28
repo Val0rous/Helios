@@ -11,9 +11,8 @@ import com.ephemeris.helios.data.TimeRepository
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.LiveUpdatesData
 import com.ephemeris.helios.utils.calc.LocalDayTimeline
+import com.ephemeris.helios.utils.calc.PhotoAstronomyEngine
 import com.ephemeris.helios.utils.datastore.AppSettings
-import com.ephemeris.helios.utils.datastore.ColorTempMode
-import com.ephemeris.helios.utils.datastore.IlluminanceMode
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.getSunPhase
 import com.ephemeris.helios.utils.location.Coordinates
@@ -21,25 +20,38 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlin.math.roundToInt
 
 data class PhotoUiState(
     val currentTime: ZonedDateTime,
     val coordinates: Coordinates,
     val sun: SunUiData,
     val moon: MoonUiData,
+    val astronomy: PhotoAstronomyEngine.DailyPhotoAstronomy,
     val atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
-    val illuminanceMode: IlluminanceMode = IlluminanceMode.GLOBAL,
-    val colorTempMode: ColorTempMode = ColorTempMode.DIRECT,
+)
+
+private data class DailyPhotoAstronomyCacheKey(
+    val date: LocalDate,
+    val zoneId: ZoneId,
+    val latitude: Double,
+    val longitude: Double,
+    val altitude: Double,
+    val moonIlluminationBucket: Int,
 )
 
 class PhotoViewModel(
     locationRepository: LocationRepository,
     private val timeRepository: TimeRepository,
     ephemerisRepository: EphemerisRepository,
-    private val settingsDataStore: SettingsDataStore,
+    settingsDataStore: SettingsDataStore,
 ) : ViewModel() {
+
+    private var cachedKey: DailyPhotoAstronomyCacheKey? = null
+    private var cachedAstronomy: PhotoAstronomyEngine.DailyPhotoAstronomy? = null
 
     val uiState: StateFlow<PhotoUiState?> = combine(
         timeRepository.currentTime,
@@ -61,36 +73,13 @@ class PhotoViewModel(
         ),
     )
 
-    fun cycleIlluminanceMode() {
-        val current = uiState.value?.illuminanceMode ?: IlluminanceMode.GLOBAL
-        viewModelScope.launch {
-            settingsDataStore.setIlluminanceMode(current.next())
-        }
-    }
-
-    fun cycleColorTempMode() {
-        val current = uiState.value?.colorTempMode ?: ColorTempMode.DIRECT
-        viewModelScope.launch {
-            settingsDataStore.setColorTempMode(current.next())
-        }
-    }
-
     fun jumpToDecimalHour(hour: Double) {
         val state = uiState.value ?: return
         if (!hour.isFinite()) return
         val normalized = ((hour % 24.0) + 24.0) % 24.0
-        val targetTime = LocalDayTimeline(state.currentTime.toLocalDate(), state.currentTime.zone)
-            .elapsedHourToZonedDateTime(normalized)
-        timeRepository.travelTo(targetTime)
-    }
-
-    fun jumpToSolarMidnight(elapsedHours: Double? = null) {
-        val state = uiState.value ?: return
-        val solarMidnightElapsedHours = elapsedHours ?: state.sun.events.solarMidnightElapsedHours ?: return
-        if (!solarMidnightElapsedHours.isFinite()) return
-
-        val targetTime = LocalDayTimeline(state.currentTime.toLocalDate(), state.currentTime.zone)
-            .elapsedHourToZonedDateTime(solarMidnightElapsedHours)
+        val timeline = LocalDayTimeline(state.currentTime.toLocalDate(), state.currentTime.zone)
+        val elapsed = timeline.wallClockHourToElapsedHour(normalized)
+        val targetTime = timeline.elapsedHourToZonedDateTime(elapsed)
         timeRepository.travelTo(targetTime)
     }
 
@@ -102,6 +91,50 @@ class PhotoViewModel(
         settings: AppSettings,
     ): PhotoUiState? {
         if (coords == null || daily == null || live == null) return null
+
+        val moonMetrics = live.moon.metrics
+        // Bucket illumination to 5% steps so scrubbing within the day reuses the daily Milky Way/planet scan
+        val illumBucket = (moonMetrics.illuminationPercent / 5.0).roundToInt()
+        val key = DailyPhotoAstronomyCacheKey(
+            date = time.toLocalDate(),
+            zoneId = time.zone,
+            latitude = coords.latitude,
+            longitude = coords.longitude,
+            altitude = coords.altitude,
+            moonIlluminationBucket = illumBucket,
+        )
+
+        val baseAstronomy = if (key == cachedKey && cachedAstronomy != null) {
+            cachedAstronomy!!
+        } else {
+            PhotoAstronomyEngine.calculateDaily(
+                date = time.toLocalDate(),
+                zoneId = time.zone,
+                coordinates = coords,
+                sunEvents = daily.sun.events,
+                sunChartArrays = daily.sun.chartArrays,
+                moonChartArrays = daily.moon.chartArrays,
+                moonDistanceKm = moonMetrics.distanceKm,
+                moonIlluminationPercent = moonMetrics.illuminationPercent,
+                moonPhase = moonMetrics.phase,
+            ).also {
+                cachedKey = key
+                cachedAstronomy = it
+            }
+        }
+
+        // Always evaluate Supermoon / Micromoon against live lunar distance & illumination
+        val liveMoonExtreme = PhotoAstronomyEngine.evaluateMoonExtreme(
+            distanceKm = moonMetrics.distanceKm,
+            illuminationPercent = moonMetrics.illuminationPercent,
+            phase = moonMetrics.phase,
+        )
+        val astronomy = if (liveMoonExtreme == baseAstronomy.moonExtreme) {
+            baseAstronomy
+        } else {
+            baseAstronomy.copy(moonExtreme = liveMoonExtreme)
+        }
+
         return PhotoUiState(
             currentTime = time,
             coordinates = coords,
@@ -114,9 +147,8 @@ class PhotoViewModel(
                 live = live.moon,
                 daily = daily.moon,
             ),
+            astronomy = astronomy,
             atmosphericConditions = settings.atmosphericConditions,
-            illuminanceMode = settings.illuminanceMode,
-            colorTempMode = settings.colorTempMode,
         )
     }
 }

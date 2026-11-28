@@ -71,7 +71,7 @@ fun InfoPager(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp),
+                .padding(top = 2.dp),
         ) {
             HorizontalPager(
                 state = pagerState,
@@ -107,7 +107,7 @@ fun InfoPager(
                 selectedIndex = pagerState.currentPage,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(top = 5.dp, bottom = 6.dp),
             )
         }
     }

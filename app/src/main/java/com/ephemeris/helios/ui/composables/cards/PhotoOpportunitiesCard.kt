@@ -3,6 +3,7 @@ package com.ephemeris.helios.ui.composables.cards
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,20 +14,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,23 +46,40 @@ import com.ephemeris.helios.data.SunUiData
 import com.ephemeris.helios.ui.composables.entries.HeaderEntry
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.calc.CameraExposureCalculator
+import com.ephemeris.helios.utils.calc.MilkyWayEphemeris
+import com.ephemeris.helios.utils.calc.PhotoAstronomyEngine
 import com.ephemeris.helios.utils.calc.SolarEphemeris
+import com.ephemeris.helios.utils.formatDirection
 import com.ephemeris.helios.utils.formatDuration
 import com.ephemeris.helios.utils.location.Coordinates
 import java.time.ZonedDateTime
 import java.util.Locale
-import kotlin.math.ln
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private enum class PhotoCategory(val label: String) {
+    ALL("All"),
+    SUN("Sun"),
+    MOON("Moon"),
+    NIGHT("Night"),
+}
+
 private enum class PhotoWindowKind(
+    val category: PhotoCategory,
     val accentLight: Color,
     val accentDark: Color,
 ) {
-    BLUE_HOUR(Color(0xFF1E40AF), Color(0xFF93C5FD)),
-    ALPENGLOW(Color(0xFFAD1457), Color(0xFFF48FB1)),
-    PINK_HOUR(Color(0xFFC2185B), Color(0xFFF8BBD0)),
-    GOLDEN_HOUR(Color(0xFFB45309), Color(0xFFFCD34D)),
-    DARK_SKY(Color(0xFF4527A0), Color(0xFFB39DDB)),
+    BLUE_HOUR(PhotoCategory.SUN, Color(0xFF1E40AF), Color(0xFF93C5FD)),
+    ALPENGLOW(PhotoCategory.SUN, Color(0xFFAD1457), Color(0xFFF48FB1)),
+    PINK_HOUR(PhotoCategory.SUN, Color(0xFFC2185B), Color(0xFFF8BBD0)),
+    GOLDEN_HOUR(PhotoCategory.SUN, Color(0xFFB45309), Color(0xFFFCD34D)),
+    LOW_MOON(PhotoCategory.MOON, Color(0xFF0F766E), Color(0xFF5EEAD4)),
+    SUPERMOON(PhotoCategory.MOON, Color(0xFFC62828), Color(0xFFFF8A80)),
+    MICROMOON(PhotoCategory.MOON, Color(0xFF0277BD), Color(0xFF81D4FA)),
+    MILKY_WAY(PhotoCategory.NIGHT, Color(0xFF6A1B9A), Color(0xFFCE93D8)),
+    PLANETS(PhotoCategory.NIGHT, Color(0xFF1565C0), Color(0xFF82B1FF)),
+    DARK_SKY(PhotoCategory.NIGHT, Color(0xFF4527A0), Color(0xFFB39DDB)),
 }
 
 private data class PhotoOpportunityItem(
@@ -66,6 +91,7 @@ private data class PhotoOpportunityItem(
     val durationHours: Double,
     val isActive: Boolean,
     val isAllDay: Boolean = false,
+    val badgeText: String? = null,
     val sortHour: Double,
     val jumpHour: Double?,
 )
@@ -91,14 +117,16 @@ private fun isHourInsideWindow(currentHour: Double, startHour: Double?, endHour:
 private fun buildPhotoOpportunities(
     sun: SunUiData,
     moon: MoonUiData,
+    astronomy: PhotoAstronomyEngine.DailyPhotoAstronomy,
     currentTime: ZonedDateTime,
     atmosphericConditions: AtmosphericConditions,
+    locale: Locale,
 ): List<PhotoOpportunityItem> {
     val currentHour = currentTime.hour + currentTime.minute / 60.0 + currentTime.second / 3600.0
     val events = sun.events
     val items = mutableListOf<PhotoOpportunityItem>()
 
-    fun addIntervals(
+    fun addSunIntervals(
         intervals: List<SolarEphemeris.PhaseInterval>,
         kind: PhotoWindowKind,
         baseName: String,
@@ -143,7 +171,8 @@ private fun buildPhotoOpportunities(
         else -> null
     }
 
-    addIntervals(
+    // 1. Solar Golden / Pink / Alpenglow / Blue Hour windows
+    addSunIntervals(
         intervals = events.blueIntervals,
         kind = PhotoWindowKind.BLUE_HOUR,
         baseName = "Blue Hour",
@@ -151,7 +180,7 @@ private fun buildPhotoOpportunities(
         eveningCue = "Balanced twilight & urban glow",
         continuousCue = "Extended deep blue twilight",
     )
-    addIntervals(
+    addSunIntervals(
         intervals = events.alpenglowIntervals,
         kind = PhotoWindowKind.ALPENGLOW,
         baseName = "Alpenglow",
@@ -159,7 +188,7 @@ private fun buildPhotoOpportunities(
         eveningCue = "Warm ridge glow & Belt of Venus",
         continuousCue = "Grazing crimson horizon light",
     )
-    addIntervals(
+    addSunIntervals(
         intervals = events.pinkIntervals,
         kind = PhotoWindowKind.PINK_HOUR,
         baseName = "Pink Hour",
@@ -167,7 +196,7 @@ private fun buildPhotoOpportunities(
         eveningCue = "Rose sky gradient after sunset",
         continuousCue = "Continuous pastel horizon glow",
     )
-    addIntervals(
+    addSunIntervals(
         intervals = events.goldenIntervals,
         kind = PhotoWindowKind.GOLDEN_HOUR,
         baseName = "Golden Hour",
@@ -176,15 +205,153 @@ private fun buildPhotoOpportunities(
         continuousCue = goldenCueSuffix ?: "Low-angle warm sunlight all day",
     )
 
-    // Astrophotography / Dark Sky window (sun < -18°)
+    // 2. Lunar Rise / Set & Low Moon (0°–12°) windows (+ Supermoon / Micromoon / Earthshine)
+    val moonIllumPct = moon.metrics.illuminationPercent
+    val moonIllumInt = moonIllumPct.roundToInt()
+    val moonExtreme = astronomy.moonExtreme
+    val isThinCrescent = moonIllumPct in 1.5..14.0
+    val isNewMoon = moonIllumPct < 1.5
+
+    if (!isNewMoon) {
+        astronomy.lowMoonWindows.forEach { win ->
+            val dir = win.azimuthDeg.formatDirection()
+            val azInt = ((win.azimuthDeg % 360.0 + 360.0) % 360.0).roundToInt() % 360
+            val kind = when (moonExtreme?.kind) {
+                PhotoAstronomyEngine.MoonExtremeKind.SUPERMOON -> PhotoWindowKind.SUPERMOON
+                PhotoAstronomyEngine.MoonExtremeKind.MICROMOON -> PhotoWindowKind.MICROMOON
+                null -> PhotoWindowKind.LOW_MOON
+            }
+            val title = when {
+                moonExtreme?.kind == PhotoAstronomyEngine.MoonExtremeKind.SUPERMOON && win.isRising ->
+                    "Supermoon Rise · Low"
+                moonExtreme?.kind == PhotoAstronomyEngine.MoonExtremeKind.SUPERMOON ->
+                    "Supermoon Set · Low"
+                moonExtreme?.kind == PhotoAstronomyEngine.MoonExtremeKind.MICROMOON && win.isRising ->
+                    "Micromoon Rise · Low"
+                moonExtreme?.kind == PhotoAstronomyEngine.MoonExtremeKind.MICROMOON ->
+                    "Micromoon Set · Low"
+                win.isRising && win.horizonCrossingHour != null -> "Moonrise · Low Moon"
+                !win.isRising && win.horizonCrossingHour != null -> "Moonset · Low Moon"
+                win.isRising -> "Low Moon · Rising"
+                else -> "Low Moon · Setting"
+            }
+
+            val cue = buildString {
+                append("$dir ($azInt°)")
+                when {
+                    win.lightOverlapLabel != null -> append(" · Overlaps ${win.lightOverlapLabel}")
+                    isThinCrescent && !win.isPureDaylight -> append(" · Thin crescent ($moonIllumInt%) · Earthshine")
+                    win.isPureDaylight -> append(" · Daylight low moon ($moonIllumInt%)")
+                    else -> append(" · Horizon compression ($moonIllumInt%)")
+                }
+            }
+
+            val badge = when {
+                moonExtreme?.kind == PhotoAstronomyEngine.MoonExtremeKind.SUPERMOON ->
+                    String.format(locale, "+%.0f%%", moonExtreme.sizeDeltaPercent)
+                moonExtreme?.kind == PhotoAstronomyEngine.MoonExtremeKind.MICROMOON ->
+                    String.format(locale, "\u2212%.0f%%", abs(moonExtreme.sizeDeltaPercent))
+                win.lightOverlapLabel != null -> "PRIME"
+                else -> null
+            }
+
+            val active = isHourInsideWindow(currentHour, win.startHour, win.endHour)
+            items += PhotoOpportunityItem(
+                title = title,
+                subtitle = cue,
+                kind = kind,
+                startHour = win.startHour,
+                endHour = win.endHour,
+                durationHours = win.durationHours,
+                isActive = active,
+                badgeText = badge,
+                sortHour = normalizeHour(win.startHour),
+                jumpHour = win.horizonCrossingHour ?: win.startHour,
+            )
+        }
+    }
+
+    // 3. Milky Way Galactic Center (Sagittarius A*) Dark-Sky windows
+    val mwWindows = astronomy.milkyWay.windows
+    mwWindows.forEachIndexed { idx, mw ->
+        val title = when {
+            mwWindows.size == 1 -> "Milky Way Core"
+            idx == 0 && mw.startHour < 6.0 -> "Milky Way Core · Early"
+            else -> "Milky Way Core · Late"
+        }
+        val peakDir = mw.peakAzimuth.formatDirection()
+        val peakAltInt = mw.peakAltitude.roundToInt()
+
+        val cue = when {
+            atmosphericConditions.cloudCoverPercent >= 65 ->
+                "Peak $peakAltInt° $peakDir · Obscured by ${atmosphericConditions.cloudCoverPercent}% clouds"
+            mw.isFullyMoonless ->
+                "Peak $peakAltInt° $peakDir · Moonless dark sky"
+            mw.isPartiallyMoonless && mw.moonlessStartHour != null && mw.moonlessEndHour != null -> {
+                val (mlStart, mlEnd) = formatDecimalHourRange(mw.moonlessStartHour, mw.moonlessEndHour, locale)
+                "Peak $peakAltInt° $peakDir · Moonless $mlStart–$mlEnd"
+            }
+            else ->
+                "Peak $peakAltInt° $peakDir · Washed by $moonIllumInt% Moon"
+        }
+
+        val badge = when {
+            atmosphericConditions.cloudCoverPercent >= 65 -> "CLOUDY"
+            mw.quality == MilkyWayEphemeris.VisibilityQuality.PRIME -> "PRIME"
+            mw.quality == MilkyWayEphemeris.VisibilityQuality.LOW_CORE -> "LOW"
+            else -> "MOONLIT"
+        }
+
+        val active = isHourInsideWindow(currentHour, mw.startHour, mw.endHour)
+        val jumpTarget = mw.moonlessStartHour ?: mw.peakHour
+        items += PhotoOpportunityItem(
+            title = title,
+            subtitle = cue,
+            kind = PhotoWindowKind.MILKY_WAY,
+            startHour = mw.startHour,
+            endHour = mw.endHour,
+            durationHours = mw.durationHours,
+            isActive = active,
+            badgeText = badge,
+            sortHour = normalizeHour(mw.startHour),
+            jumpHour = jumpTarget,
+        )
+    }
+
+    // 4. Bright Visible Planets during Evening / Morning Twilight
+    astronomy.twilightPlanets.forEach { tp ->
+        val topPlanets = tp.planets.take(3)
+        val title = if (tp.isEvening) "Evening Planets" else "Morning Planets"
+        val subtitle = topPlanets.joinToString(" · ") { p ->
+            val dir = p.azimuth.formatDirection()
+            val magSign = if (p.visualMagnitude < 0.0) "\u2212" else "+"
+            val magStr = String.format(locale, "%s%.1f", magSign, abs(p.visualMagnitude))
+            "${p.planet.displayName} ($magStr, $dir ${p.altitude.roundToInt()}°)"
+        }
+        val active = isHourInsideWindow(currentHour, tp.startHour, tp.endHour)
+        val duration = (tp.endHour - tp.startHour).coerceAtLeast(0.0)
+        items += PhotoOpportunityItem(
+            title = title,
+            subtitle = subtitle,
+            kind = PhotoWindowKind.PLANETS,
+            startHour = tp.startHour,
+            endHour = tp.endHour,
+            durationHours = duration,
+            isActive = active,
+            sortHour = normalizeHour(tp.startHour),
+            jumpHour = tp.sampleHour,
+        )
+    }
+
+    // 5. Astrophotography / Dark Sky window (sun < -18°)
     val nightDuration = sun.durations.night.total
     if (nightDuration > 0.0) {
-        val moonIllum = moon.metrics.illuminationPercent.roundToInt()
         val astroCue = when {
-            atmosphericConditions.cloudCoverPercent >= 65 -> "Obscured by ${atmosphericConditions.cloudCoverPercent}% cloud cover"
-            moonIllum <= 15 -> "Dark moonless sky ($moonIllum% moon) · ideal for Milky Way"
-            moonIllum <= 45 -> "Low moonlight ($moonIllum%) · good for stars & landscapes"
-            else -> "Bright moonlit night ($moonIllum% moon) · great for nightscapes"
+            atmosphericConditions.cloudCoverPercent >= 65 ->
+                "Obscured by ${atmosphericConditions.cloudCoverPercent}% cloud cover"
+            moonIllumInt <= 15 -> "Dark moonless sky ($moonIllumInt% moon) · ideal for deep sky"
+            moonIllumInt <= 45 -> "Low moonlight ($moonIllumInt%) · good for stars & landscapes"
+            else -> "Bright moonlit night ($moonIllumInt% moon) · great for nightscapes"
         }
 
         val duskAstro = events.duskAstronomical
@@ -277,9 +444,8 @@ private fun describeLiveLightQuality(
 
 private fun formatEv100(totalLux: Double, locale: Locale): String {
     if (!totalLux.isFinite() || totalLux < 0.002) return "—"
-    // Standard incident light meter equation: EV100 = log2(E / 2.5)
-    val ev100 = ln(totalLux / 2.5) / ln(2.0)
-    return String.format(locale, "%.1f", ev100)
+    val ev100 = CameraExposureCalculator.sceneEv100FromLux(totalLux)
+    return CameraExposureCalculator.formatEv(ev100, locale)
 }
 
 private fun formatKelvin(kelvin: Double, locale: Locale): String {
@@ -303,6 +469,7 @@ private fun formatCountdown(hoursDelta: Double): String {
 fun PhotoOpportunitiesCard(
     sun: SunUiData,
     moon: MoonUiData,
+    astronomy: PhotoAstronomyEngine.DailyPhotoAstronomy,
     coordinates: Coordinates,
     currentTime: ZonedDateTime,
     atmosphericConditions: AtmosphericConditions,
@@ -313,15 +480,25 @@ fun PhotoOpportunitiesCard(
     val surfaceColor = MaterialTheme.colorScheme.surface
     val isDarkSurface = surfaceColor.luminance() < 0.5f
 
-    val opportunities = buildPhotoOpportunities(
+    var selectedCategory by rememberSaveable { mutableStateOf(PhotoCategory.ALL) }
+
+    val allOpportunities = buildPhotoOpportunities(
         sun = sun,
         moon = moon,
+        astronomy = astronomy,
         currentTime = currentTime,
         atmosphericConditions = atmosphericConditions,
+        locale = locale,
     )
 
+    val filteredOpportunities = if (selectedCategory == PhotoCategory.ALL) {
+        allOpportunities
+    } else {
+        allOpportunities.filter { it.kind.category == selectedCategory }
+    }
+
     val currentHour = currentTime.hour + currentTime.minute / 60.0 + currentTime.second / 3600.0
-    val nextUpcomingIndex = opportunities.indexOfFirst { item ->
+    val nextUpcomingIndex = filteredOpportunities.indexOfFirst { item ->
         !item.isActive && item.startHour != null && normalizeHour(item.startHour) > currentHour
     }
 
@@ -445,16 +622,140 @@ fun PhotoOpportunitiesCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            // Supermoon / Micromoon banner when active
+            astronomy.moonExtreme?.let { extreme ->
+                Spacer(modifier = Modifier.height(10.dp))
+                val isSuper = extreme.kind == PhotoAstronomyEngine.MoonExtremeKind.SUPERMOON
+                val accent = if (isSuper) {
+                    if (isDarkSurface) Color(0xFFFF8A80) else Color(0xFFC62828)
+                } else {
+                    if (isDarkSurface) Color(0xFF81D4FA) else Color(0xFF0277BD)
+                }
+                val sizeStr = if (isSuper) {
+                    String.format(locale, "+%.1f%% larger", extreme.sizeDeltaPercent)
+                } else {
+                    String.format(locale, "\u2212%.1f%% smaller", abs(extreme.sizeDeltaPercent))
+                }
+                val brightStr = if (isSuper) {
+                    String.format(locale, "+%.0f%% brighter", extreme.brightnessDeltaPercent)
+                } else {
+                    String.format(locale, "\u2212%.0f%% dimmer", abs(extreme.brightnessDeltaPercent))
+                }
+                val distStr = String.format(locale, "%,d km", extreme.distanceKm.roundToInt())
+                val firstMoonJump = astronomy.lowMoonWindows.firstOrNull()?.let { it.horizonCrossingHour ?: it.startHour }
 
-            if (opportunities.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = accent.copy(alpha = if (isDarkSurface) 0.18f else 0.11f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.40f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .then(
+                            if (firstMoonJump != null) Modifier.clickable { onJumpToHour(firstMoonJump) } else Modifier
+                        ),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_moon_stars_filled),
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isSuper) "Supermoon Today" else "Micromoon Today",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accent,
+                                ),
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "$sizeStr · $brightStr · $distStr",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = GoogleSansFlexRounded,
+                                    fontFeatureSettings = "tnum",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Compact category filter pills: All · Sun · Moon · Night
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                PhotoCategory.entries.forEach { category ->
+                    val isSelected = selectedCategory == category
+                    val count = if (category == PhotoCategory.ALL) {
+                        allOpportunities.size
+                    } else {
+                        allOpportunities.count { it.kind.category == category }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { selectedCategory = category },
+                    ) {
+                        Text(
+                            text = if (category == PhotoCategory.ALL) category.label else "${category.label} · $count",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = GoogleSansFlexRounded,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            ),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (filteredOpportunities.isEmpty()) {
+                val emptyMessage = when (selectedCategory) {
+                    PhotoCategory.MOON -> when {
+                        moon.metrics.illuminationPercent < 1.5 -> "New Moon today — wait for a waxing crescent"
+                        moon.events.isMoonDownAllDay -> "Moon stays below the horizon all day"
+                        else -> "No low-horizon Moon transitions today"
+                    }
+                    PhotoCategory.NIGHT -> "No astronomical dark-sky or bright twilight planet windows today"
+                    PhotoCategory.SUN -> "No twilight or golden hour transitions today"
+                    PhotoCategory.ALL -> "No photography light transitions today"
+                }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "No twilight or golden hour transitions today",
+                        text = emptyMessage,
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
@@ -466,7 +767,7 @@ fun PhotoOpportunitiesCard(
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    opportunities.forEachIndexed { index, item ->
+                    filteredOpportunities.forEachIndexed { index, item ->
                         val accent = if (isDarkSurface) item.kind.accentDark else item.kind.accentLight
                         val isNext = index == nextUpcomingIndex
                         val countdown = if (isNext && item.startHour != null) {
@@ -484,6 +785,51 @@ fun PhotoOpportunitiesCard(
                             onClick = item.jumpHour?.let { targetHour ->
                                 { onJumpToHour(targetHour) }
                             },
+                        )
+                    }
+                }
+            }
+
+            // Helpful Milky Way status footer when user views Night tab & core isn't up in dark sky
+            if (selectedCategory == PhotoCategory.NIGHT && astronomy.milkyWay.windows.isEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                val mwNote = when {
+                    astronomy.milkyWay.coreNeverRises ->
+                        "Milky Way Core (Sgr A*) never rises above the horizon at this latitude."
+                    !astronomy.milkyWay.hasAstronomicalNight ->
+                        "Milky Way Core: no true astronomical dark sky (< −18°) on this date."
+                    astronomy.milkyWay.coreCulminationHour != null -> {
+                        val (peakTime, _) = formatDecimalHourRange(
+                            astronomy.milkyWay.coreCulminationHour,
+                            astronomy.milkyWay.coreCulminationHour,
+                            locale,
+                        )
+                        "Milky Way Core peaks during daylight ($peakTime, ${astronomy.milkyWay.coreCulminationAltitude.roundToInt()}°) — out of night season."
+                    }
+                    else -> "Milky Way Core is not visible in dark sky today."
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_stars_2_filled),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = mwNote,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
                         )
                     }
                 }
@@ -597,6 +943,7 @@ private fun PhotoOpportunityRow(
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (item.isActive) {
                         Surface(
@@ -626,6 +973,23 @@ private fun PhotoOpportunityRow(
                                     fontWeight = FontWeight.Medium,
                                     fontFeatureSettings = "tnum",
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    } else if (item.badgeText != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = accentColor.copy(alpha = if (isDarkSurface) 0.24f else 0.14f),
+                        ) {
+                            Text(
+                                text = item.badgeText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = GoogleSansFlexRounded,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                    color = accentColor,
                                 ),
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                             )
