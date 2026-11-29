@@ -5,10 +5,15 @@ import androidx.lifecycle.viewModelScope
 import com.ephemeris.helios.data.EphemerisRepository
 import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.TimeRepository
+import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.LocationStatus
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.datastore.AppSettings
 import com.ephemeris.helios.utils.datastore.CoordinateFormat
+import com.ephemeris.helios.utils.datastore.MeasurementUnitSystem
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
+import com.ephemeris.helios.utils.datastore.TimeFormatPreference
 import com.ephemeris.helios.utils.location.Coordinates
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +41,13 @@ class MainViewModel(
     val isAutoUpdateEnabled: StateFlow<Boolean> = timeRepository.isAutoUpdateEnabled
 
     val isEphemerisReady: StateFlow<Boolean> = ephemerisRepository.isReady
+
+    val appSettings: StateFlow<AppSettings> = settingsDataStore.settingsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = AppSettings(),
+        )
 
     val coordinateFormat: StateFlow<CoordinateFormat> = settingsDataStore.settingsFlow
         .map { it.coordinateFormat }
@@ -73,6 +85,48 @@ class MainViewModel(
         val nextFormat = coordinateFormat.value.next()
         viewModelScope.launch {
             settingsDataStore.setCoordinateFormat(nextFormat)
+        }
+    }
+
+    fun setCoordinateFormat(format: CoordinateFormat) {
+        viewModelScope.launch {
+            settingsDataStore.setCoordinateFormat(format)
+        }
+    }
+
+    fun setTimeFormat(format: TimeFormatPreference) {
+        viewModelScope.launch {
+            settingsDataStore.setTimeFormat(format)
+        }
+    }
+
+    fun setUnitSystem(unitSystem: MeasurementUnitSystem) {
+        viewModelScope.launch {
+            settingsDataStore.setUnitSystem(unitSystem)
+        }
+    }
+
+    fun setCustomUnits(units: ResolvedUnits) {
+        viewModelScope.launch {
+            settingsDataStore.setCustomUnits(units)
+        }
+    }
+
+    fun setUseHorizonDip(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setUseHorizonDip(enabled)
+        }
+    }
+
+    fun setUseInstantaneousSemidiameter(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setUseInstantaneousSemidiameter(enabled)
+        }
+    }
+
+    fun setLightPhasePreferences(prefs: LightPhasePreferences) {
+        viewModelScope.launch {
+            settingsDataStore.setLightPhasePreferences(prefs)
         }
     }
 

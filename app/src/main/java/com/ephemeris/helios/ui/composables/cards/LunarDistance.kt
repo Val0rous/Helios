@@ -37,6 +37,7 @@ import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.MoonMetrics
 import com.ephemeris.helios.utils.datastore.MoonDistanceUnit
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlin.math.roundToInt
@@ -79,6 +80,7 @@ fun LunarDistance(
     moonPhase: MoonPhaseAppearance,
     modifier: Modifier = Modifier,
     distanceUnit: MoonDistanceUnit = MoonDistanceUnit.KM,
+    resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
     onToggleUnit: () -> Unit = {},
 ) {
     val locale = LocalLocale.current.platformLocale
@@ -117,11 +119,11 @@ fun LunarDistance(
         else -> null
     }
 
-    // LD always displays 5 decimal places (e.g., "0.92826", "1.05650"); km displays grouped integer km
+    // LD always displays 5 decimal places (e.g., "0.92826", "1.05650"); km/mi displays grouped integer distance
     val formattedNumber = if (distanceUnit == MoonDistanceUnit.LD) {
         String.format(locale, "%.5f", currentDistanceKm / MEAN_LUNAR_DISTANCE_KM)
     } else {
-        String.format(locale, "%,d", currentDistanceKm.roundToInt())
+        String.format(locale, "%,d", resolvedUnits.kmToDisplay(currentDistanceKm).roundToInt())
     }
 
     Box(
@@ -179,7 +181,7 @@ fun LunarDistance(
                     modifier = Modifier.alignByBaseline(),
                 )
                 Text(
-                    text = if (distanceUnit == MoonDistanceUnit.LD) "LD" else "km",
+                    text = if (distanceUnit == MoonDistanceUnit.LD) "LD" else resolvedUnits.distanceShortLabel,
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontSize = 13.sp,
                         lineHeight = 16.sp,
@@ -225,7 +227,7 @@ fun LunarDistance(
                     .padding(end = 4.dp),
             )
             MetricModePill(
-                label = distanceUnit.label,
+                label = if (distanceUnit == MoonDistanceUnit.LD) "LD" else resolvedUnits.distanceShortLabel,
                 onClick = onToggleUnit,
             )
         }

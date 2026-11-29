@@ -477,4 +477,169 @@ object SunMetrics {
             outGlobalColorTemp?.set(i, globalColorTemp.toFloat())
         }
     }
+
+    /**
+     * Broadband UV spectral components on a horizontal surface (W/m²) plus CIE McKinlay-Diffey
+     * erythemal UV Index contributions:
+     * - [uvaWm2]: UVA (315–400 nm) broadband irradiance in W/m².
+     * - [uvbWm2]: UVB (280–315 nm) broadband irradiance in W/m².
+     * - [uvaUvi]: Erythemal UV Index contribution from UVA (~10–25% of total UVI).
+     * - [uvbUvi]: Erythemal UV Index contribution from UVB (~75–90% of total UVI).
+     */
+    data class UvaUvbResult(
+        val uvaWm2: Double,
+        val uvbWm2: Double,
+        val uvaUvi: Double = 0.0,
+        val uvbUvi: Double = 0.0,
+    ) {
+        val uvaMwPerM2: Double get() = uvaWm2 * 1000.0
+        val uvbMwPerM2: Double get() = uvbWm2 * 1000.0
+    }
+
+    private const val TOA_UVA_WM2 = 85.0
+    private const val TOA_UVB_WM2 = 18.5
+    private const val EARTH_RADIUS_KM = 6371.0
+    private const val OZONE_LAYER_HEIGHT_KM = 22.0
+    // Band-averaged McKinlay-Diffey erythemal efficiency across solar UVA (315-400 nm) * 40 UVI/(W/m²)
+    private const val UVA_ERYTHEMAL_UVI_PER_WM2 = 0.030
+
+    /**
+     * Physically parameterized clear-sky + cloud/albedo-adjusted UVA (315–400 nm) and UVB (280–315 nm)
+     * horizontal irradiance in W/m² (Bird & Riordan / Madronich spectral transmittance approximation)
+     * together with partitioned erythemal UV Index contributions matching KNMI TEMIS total UVI.
+     */
+    fun calculateUvaUvb(
+        sunElevationDeg: Double,
+        observerAltitudeMeters: Double,
+        distanceAu: Double = 1.0,
+        ozoneDU: Double = DEFAULT_OZONE_DU,
+        @Suppress("UNUSED_PARAMETER") horizonAltDeg: Double = -0.833,
+        conditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+    ): UvaUvbResult {
+        if (sunElevationDeg <= NAUTICAL_TWILIGHT_DEG) return UvaUvbResult(0.0, 0.0, 0.0, 0.0)
+
+        val safeOzone = ozoneDU.coerceAtLeast(MIN_OZONE_DU)
+        val distanceModifier = 1.0 / (distanceAu * distanceAu)
+        val amElevationModifier = exp(-observerAltitudeMeters / ATMOSPHERE_SCALE_HEIGHT)
+        val elevRad = Math.toRadians(sunElevationDeg)
+        val sinElev = sin(elevRad)
+        val cosElev = cos(elevRad)
+        val posSinElev = max(0.0, sinElev)
+        val smoothSinElev = smoothDiffuseSinElev(sinElev)
+
+        // Kasten-Young relative air mass (clamped for sub-horizon diffuse twilight path)
+        val relativeAirMass = if (sunElevationDeg >= 0.0) {
+            1.0 / (sinElev + 0.50572 * (sunElevationDeg + 6.07995).pow(-1.6364))
+        } else {
+            val absElev = abs(sunElevationDeg)
+            (AIR_MASS_AT_ZERO + AIR_MASS_SLOPE_AT_ZERO * absElev + 5.0 * absElev * absElev)
+                .coerceAtMost(60.0)
+        }
+        val pressureAirMass = relativeAirMass * amElevationModifier
+
+        // Spherical-shell ozone air mass (Komhyr / Robinson; accurate down to & below horizon)
+        val rPlusH = EARTH_RADIUS_KM + OZONE_LAYER_HEIGHT_KM
+        val cosTerm = if (sunElevationDeg >= 0.0) cosElev else 1.0
+        val sinZenithTerm = (EARTH_RADIUS_KM * cosTerm) / rPlusH
+        val ozoneAirMass = 1.0 / sqrt((1.0 - sinZenithTerm * sinZenithTerm).coerceAtLeast(1e-4))
+
+        val twilightTaper = if (sunElevationDeg < 0.0) {
+            1.0 - smoothstep(-sunElevationDeg / -NAUTICAL_TWILIGHT_DEG)
+        } else {
+            1.0
+        }
+
+        // --- UVA (315–400 nm): weak ozone absorption, moderate Rayleigh & aerosol scatter ---
+        val tauO3Uva = 0.00012 * safeOzone * ozoneAirMass
+        val tauRayleighUva = 0.50 * pressureAirMass
+        val tauAerosolUva = 0.12 * relativeAirMass
+        val uvaO3Trans = exp(-tauO3Uva)
+        val uvaDirect = TOA_UVA_WM2 * distanceModifier * posSinElev *
+            exp(-(tauO3Uva + tauRayleighUva + tauAerosolUva))
+        val uvaRayleighTrans = exp(-tauRayleighUva)
+        val uvaAerosolTrans = exp(-tauAerosolUva)
+        val uvaDiffuse = TOA_UVA_WM2 * distanceModifier * smoothSinElev * uvaO3Trans *
+            (0.50 * (1.0 - uvaRayleighTrans) + 0.72 * uvaRayleighTrans * (1.0 - uvaAerosolTrans))
+        val clearUva = max(0.0, (uvaDirect + uvaDiffuse) * twilightTaper)
+
+        // --- UVB (280–315 nm): strong ozone absorption + strong Rayleigh scattering ---
+        val tauO3Uvb = 0.0052 * safeOzone * ozoneAirMass
+        val tauRayleighUvb = 0.95 * pressureAirMass
+        val tauAerosolUvb = 0.16 * relativeAirMass
+        val uvbO3Trans = exp(-tauO3Uvb)
+        val uvbDirect = TOA_UVB_WM2 * distanceModifier * posSinElev *
+            exp(-(tauO3Uvb + tauRayleighUvb + tauAerosolUvb))
+        val uvbRayleighTrans = exp(-tauRayleighUvb)
+        val uvbAerosolTrans = exp(-tauAerosolUvb)
+        val uvbDiffuse = TOA_UVB_WM2 * distanceModifier * smoothSinElev * uvbO3Trans *
+            (0.48 * (1.0 - uvbRayleighTrans) + 0.68 * uvbRayleighTrans * (1.0 - uvbAerosolTrans))
+        // Pressure-tapered altitude boost matching clear-sky UV gain
+        val uvAltBoost = (1.0 + UV_ALTITUDE_PRESSURE_GAIN * (1.0 - amElevationModifier))
+            .coerceAtLeast(MIN_UV_ALTITUDE_MODIFIER)
+        val clearUvb = max(0.0, (uvbDirect + uvbDiffuse) * uvAltBoost * twilightTaper)
+
+        val uvCloudFactor = conditions.uvCloudModificationFactor()
+        val surfaceMult = conditions.uvSurfaceMultiplier(smoothSinElev)
+        val finalUva = clearUva * uvCloudFactor * surfaceMult
+        val finalUvb = clearUvb * uvCloudFactor * surfaceMult
+
+        // Partition total erythemal UV Index cleanly into UVA + UVB contributions
+        val totalUvi = calculateClearSkyUvi(
+            sunElevationDeg = sunElevationDeg,
+            observerAltitudeMeters = observerAltitudeMeters,
+            distanceAu = distanceAu,
+            ozoneDU = safeOzone,
+            horizonAltDeg = horizonAltDeg,
+        ) * uvCloudFactor * surfaceMult
+        val uvaUvi = (finalUva * UVA_ERYTHEMAL_UVI_PER_WM2).coerceIn(0.0, totalUvi)
+        val uvbUvi = (totalUvi - uvaUvi).coerceAtLeast(0.0)
+
+        return UvaUvbResult(
+            uvaWm2 = finalUva,
+            uvbWm2 = finalUvb,
+            uvaUvi = uvaUvi,
+            uvbUvi = uvbUvi,
+        )
+    }
+
+    /**
+     * Computes Plane-of-Array (POA) total irradiance (W/m²) on a tilted solar panel using the
+     * Liu & Jordan isotropic sky transposition model (direct beam + isotropic diffuse sky +
+     * ground-reflected albedo).
+     *
+     * @param dni Direct Normal Irradiance (W/m²).
+     * @param ghi Global Horizontal Irradiance (W/m²).
+     * @param dhi Diffuse Horizontal Irradiance (W/m²).
+     * @param sunAltDeg Solar altitude angle in degrees.
+     * @param sunAzDeg Solar azimuth in degrees (0° = N, 90° = E, 180° = S, 270° = W).
+     * @param panelTiltDeg Panel tilt from horizontal in degrees (0° = flat, 90° = vertical).
+     * @param panelAzimuthDeg Direction the panel faces in degrees (180° = South, 0° = North).
+     * @param groundAlbedo Broadband shortwave ground reflectance (default ~0.20).
+     */
+    fun calculateSolarPanelPoa(
+        dni: Double,
+        ghi: Double,
+        dhi: Double,
+        sunAltDeg: Double,
+        sunAzDeg: Double,
+        panelTiltDeg: Double,
+        panelAzimuthDeg: Double,
+        groundAlbedo: Double = 0.20,
+    ): Double {
+        val tiltRad = Math.toRadians(panelTiltDeg.coerceIn(0.0, 90.0))
+        val cosTilt = cos(tiltRad)
+        val sinTilt = sin(tiltRad)
+
+        val beamPoa = if (sunAltDeg > 0.0 && dni > 0.0) {
+            val altRad = Math.toRadians(sunAltDeg)
+            val deltaAzRad = Math.toRadians(sunAzDeg - panelAzimuthDeg)
+            val cosIncidence = sin(altRad) * cosTilt + cos(altRad) * sinTilt * cos(deltaAzRad)
+            dni * max(0.0, cosIncidence)
+        } else {
+            0.0
+        }
+        val diffusePoa = dhi * (1.0 + cosTilt) * 0.5
+        val reflectedPoa = ghi * groundAlbedo.coerceIn(0.0, 0.95) * (1.0 - cosTilt) * 0.5
+        return max(0.0, beamPoa + diffusePoa + reflectedPoa)
+    }
 }

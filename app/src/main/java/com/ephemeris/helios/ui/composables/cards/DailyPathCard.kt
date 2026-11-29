@@ -25,23 +25,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -63,30 +62,42 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
-import com.ephemeris.helios.ui.composables.ChartSelectorChip
+import androidx.compose.ui.unit.sp
+import com.ephemeris.helios.ui.composables.ChartControlBar
 import com.ephemeris.helios.ui.composables.charts.CompactDailyRibbon
 import com.ephemeris.helios.ui.composables.charts.DailyChart
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
+import com.ephemeris.helios.ui.composables.charts.PeriodElevationChart
+import com.ephemeris.helios.ui.composables.charts.PeriodTrajectoryChart
 import com.ephemeris.helios.utils.location.Coordinates
+import com.ephemeris.helios.utils.calc.ChartTimeframe
+import com.ephemeris.helios.utils.calc.MetricSeries
+import com.ephemeris.helios.utils.calc.PeriodTrajectoryData
 import com.ephemeris.helios.utils.calc.SolarEphemeris
+import com.ephemeris.helios.utils.calc.YearlyChartEngine
 import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.calc.LocalDayTimeline
 import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.MoonMetrics
 import com.ephemeris.helios.utils.calc.SunMetrics
+import com.ephemeris.helios.utils.charts.IS_APPARENT_ELEVATION_DEFAULT
 import com.ephemeris.helios.utils.charts.toDecimalHour
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 const val X_SIZE = 1441 // 1440 items (one sampling per minute)
 
@@ -762,9 +773,13 @@ fun DailyPathCard(
     var internalSelectedChartType by rememberSaveable { mutableStateOf(type) }
     val activeChartType = selectedChartType ?: internalSelectedChartType
     val updateChartType: (Charts) -> Unit = onSelectedChartTypeChange ?: { internalSelectedChartType = it }
+    var selectedTimeframe by rememberSaveable { mutableStateOf(ChartTimeframe.DAILY) }
+    var isApparentElevation by rememberSaveable { mutableStateOf(IS_APPARENT_ELEVATION_DEFAULT) }
 
     val currentHour: Float = currentTime.toDecimalHour()
     val liveHour: Float = liveTime.toDecimalHour()
+    val isMoon = type is Charts.Moon
+    val isTrajectory = activeChartType.javaClass.simpleName.contains("Trajectory")
 
     val chartModifier = if (expandedChartHeight != null) {
         Modifier
@@ -774,6 +789,50 @@ fun DailyPathCard(
         Modifier
             .fillMaxWidth()
             .aspectRatio(2f)
+    }
+
+    val periodElevationSeries by produceState<MetricSeries?>(
+        initialValue = null,
+        selectedTimeframe,
+        isTrajectory,
+        isMoon,
+        currentTime.toLocalDate(),
+        currentTime.zone,
+        coordinates,
+    ) {
+        value = if (selectedTimeframe != ChartTimeframe.DAILY && !isTrajectory) {
+            withContext(Dispatchers.Default) {
+                if (isMoon) {
+                    YearlyChartEngine.computePeriodMoonElevation(currentTime, coordinates, selectedTimeframe)
+                } else {
+                    YearlyChartEngine.computePeriodSunElevation(currentTime, coordinates, selectedTimeframe)
+                }
+            }
+        } else {
+            null
+        }
+    }
+
+    val periodTrajectoryData by produceState<PeriodTrajectoryData?>(
+        initialValue = null,
+        selectedTimeframe,
+        isTrajectory,
+        isMoon,
+        currentTime.toLocalDate(),
+        currentTime.zone,
+        coordinates,
+    ) {
+        value = if (selectedTimeframe != ChartTimeframe.DAILY && isTrajectory) {
+            withContext(Dispatchers.Default) {
+                if (isMoon) {
+                    YearlyChartEngine.computePeriodMoonTrajectory(currentTime, coordinates, selectedTimeframe)
+                } else {
+                    YearlyChartEngine.computePeriodSunTrajectory(currentTime, coordinates, selectedTimeframe)
+                }
+            }
+        } else {
+            null
+        }
     }
 
     Column(
@@ -800,72 +859,89 @@ fun DailyPathCard(
         ) {
             Column {
                 val charts = when (type) {
-                    is Charts.Sun -> Charts.Sun.Daily.entries
-                    is Charts.Moon -> Charts.Moon.Daily.entries
-                    else -> Charts.Moon.Daily.entries // Todo: Charts.Planets.Daily.entries, keeping Moon for now to be able to compile
+                    is Charts.Sun -> listOf(Charts.Sun.Daily.Elevation, Charts.Sun.Daily.Trajectory)
+                    is Charts.Moon -> listOf(Charts.Moon.Daily.Elevation, Charts.Moon.Daily.Trajectory)
+                    else -> listOf(Charts.Moon.Daily.Elevation, Charts.Moon.Daily.Trajectory)
                 }
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                    verticalAlignment = Alignment.CenterVertically,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ChartControlBar(
+                    charts = charts,
+                    selectedChart = activeChartType,
+                    onSelectedChartChange = updateChartType,
+                    isApparentElevation = isApparentElevation,
+                    onApparentElevationChange = { isApparentElevation = it },
+                    selectedTimeframe = selectedTimeframe,
+                    onTimeframeChange = { selectedTimeframe = it },
                     modifier = Modifier.onSizeChanged { size ->
                         if (size.height > 0) onChipsHeightMeasured?.invoke(size.height)
                     },
-                ) {
-                    itemsIndexed(charts) { index, chart ->
-                        val shapes = when (index) {
-                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            charts.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                        }
-                        ChartSelectorChip(
-                            chartType = chart,
-                            isSelected = chart == activeChartType,
-                            onSelectedChartTypeChange = updateChartType,
-                            shapes = shapes,
+                )
+
+                val clippedChartModifier = chartModifier.clip(
+                    RoundedCornerShape(
+                        bottomStart = 5.dp,
+                        bottomEnd = 5.dp,
+                    ),
+                )
+
+                if (selectedTimeframe != ChartTimeframe.DAILY) {
+                    if (isTrajectory) {
+                        PeriodTrajectoryChart(
+                            sunData = if (!isMoon) periodTrajectoryData else null,
+                            moonData = if (isMoon) periodTrajectoryData else null,
+                            currentSunAzimuth = if (!isMoon) currentAzimuth.toFloat() else null,
+                            currentSunAltitude = if (!isMoon) currentAltitude.toFloat() else null,
+                            currentMoonAzimuth = if (isMoon) currentAzimuth.toFloat() else null,
+                            currentMoonAltitude = if (isMoon) currentAltitude.toFloat() else null,
+                            isApparentElevation = isApparentElevation,
+                            modifier = clippedChartModifier,
+                        )
+                    } else {
+                        PeriodElevationChart(
+                            primarySeries = periodElevationSeries,
+                            isPrimaryMoon = isMoon,
+                            horizonAltDeg = if (isMoon) {
+                                coordinates.moonApparentHorizonAlt.toFloat()
+                            } else {
+                                coordinates.sunApparentHorizonAlt.toFloat()
+                            },
+                            isApparentElevation = isApparentElevation,
+                            modifier = clippedChartModifier,
                         )
                     }
-                }
-                // Show a placeholder or empty box while arrays are generating in the background
-                val arrays = chartArrays
-                if (arrays == null) {
-                    Box(modifier = chartModifier, contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
                 } else {
-                    val isTrajectory = activeChartType.javaClass.simpleName.contains("Trajectory")
-
-                    val yValues = when (activeChartType) {
-                        is Charts.SunMoonCombo.Daily.Elevation -> arrays.yDataSets[Charts.Sun.Daily.Elevation]
-                        is Charts.SunMoonCombo.Daily.Trajectory -> arrays.yDataSets[Charts.Sun.Daily.Trajectory]
-                        else -> arrays.yDataSets[activeChartType]
-                    } ?: FloatArray(X_SIZE)
-
-                    val xValues = if (isTrajectory) {
-                        arrays.xDataSets[activeChartType] ?: FloatArray(X_SIZE)
+                    // Show a placeholder or empty box while arrays are generating in the background
+                    val arrays = chartArrays
+                    if (arrays == null) {
+                        Box(modifier = chartModifier, contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
                     } else {
-                        arrays.timeXValues
-                    }
+                        val yValues = when (activeChartType) {
+                            is Charts.SunMoonCombo.Daily.Elevation -> arrays.yDataSets[Charts.Sun.Daily.Elevation]
+                            is Charts.SunMoonCombo.Daily.Trajectory -> arrays.yDataSets[Charts.Sun.Daily.Trajectory]
+                            else -> arrays.yDataSets[activeChartType]
+                        } ?: FloatArray(X_SIZE)
 
-                    DailyChart(
-                        xValues = xValues,
-                        yValues = yValues,
-                        currentHour = currentHour,
-                        liveHour = liveHour,
-                        chartType = activeChartType,
-                        currentAzimuth = currentAzimuth.toFloat(),
-                        currentAltitude = currentAltitude.toFloat(),
-                        coordinates = coordinates,
-                        moonPhase = moonPhase,
-                        modifier = chartModifier
-                            .clip(
-                                RoundedCornerShape(
-                                    bottomStart = 5.dp,
-                                    bottomEnd = 5.dp
-                                )
-                            )
-                            .padding(vertical = 0.dp)
-                    )
+                        val xValues = if (isTrajectory) {
+                            arrays.xDataSets[activeChartType] ?: FloatArray(X_SIZE)
+                        } else {
+                            arrays.timeXValues
+                        }
+
+                        DailyChart(
+                            xValues = xValues,
+                            yValues = yValues,
+                            currentHour = currentHour,
+                            liveHour = liveHour,
+                            chartType = activeChartType,
+                            currentAzimuth = currentAzimuth.toFloat(),
+                            currentAltitude = currentAltitude.toFloat(),
+                            coordinates = coordinates,
+                            isApparentElevation = isApparentElevation,
+                            moonPhase = moonPhase,
+                            modifier = clippedChartModifier.padding(vertical = 0.dp),
+                        )
+                    }
                 }
             }
         }

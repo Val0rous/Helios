@@ -4,6 +4,7 @@ import android.content.Context
 import android.icu.text.TimeZoneNames
 import android.icu.util.TimeZone as IcuTimeZone
 import android.text.format.DateFormat
+import androidx.compose.runtime.compositionLocalOf
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DateFormatSymbols
@@ -20,9 +21,20 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+/**
+ * Resolved 24-hour clock preference driven by Settings (`System` / `12h` / `24h`).
+ * Provided at the Activity root so all composables react immediately to changes.
+ */
+val LocalIs24HourFormat = compositionLocalOf { true }
+
 // Format hours according to brevity rules
-fun formatHour(hour: Int, isShortFormat: Boolean = false, context: Context): String {
-    val is24Hour = DateFormat.is24HourFormat(context)
+fun formatHour(
+    hour: Int,
+    isShortFormat: Boolean = false,
+    context: Context,
+    is24HourOverride: Boolean? = null,
+): String {
+    val is24Hour = is24HourOverride ?: DateFormat.is24HourFormat(context)
     val amPmStrings = DateFormatSymbols.getInstance(Locale.getDefault()).amPmStrings
 
     if (is24Hour) return if (hour == 24) "24+" else (hour % 24).toString()
@@ -34,6 +46,41 @@ fun formatHour(hour: Int, isShortFormat: Boolean = false, context: Context): Str
     val plusIndicator = if (hour == 24) "+" else ""
     return "$adjustedHour$suffix$plusIndicator"
 }
+
+/**
+ * Compact axis tick label for an integer hour in `[0, 24]`.
+ * - 24h: `"00"`, `"06"`, `"12"`, `"18"`, `"24"`
+ * - 12h: `"12a"`, `"6a"`, `"12p"`, `"6p"`, `"12a"`
+ */
+fun formatAxisHourTick(hour: Int, is24Hour: Boolean): String {
+    if (is24Hour) return "%02d".format(Locale.US, hour)
+    val mod24 = ((hour % 24) + 24) % 24
+    val h12 = if (mod24 % 12 == 0) 12 else mod24 % 12
+    val suffix = if (mod24 < 12) "a" else "p"
+    return "$h12$suffix"
+}
+
+/**
+ * Formats a [LocalTime] respecting the user's explicit 12h/24h setting.
+ */
+fun formatClockTime(
+    time: LocalTime,
+    is24Hour: Boolean,
+    locale: Locale = Locale.getDefault(),
+): String {
+    val pattern = if (is24Hour) "HH:mm" else "h:mm a"
+    return time.format(DateTimeFormatter.ofPattern(pattern, locale))
+        .replace("\u202F", " ")
+}
+
+/**
+ * Formats a [ZonedDateTime]'s clock time respecting the user's explicit 12h/24h setting.
+ */
+fun formatClockTime(
+    time: ZonedDateTime,
+    is24Hour: Boolean,
+    locale: Locale = Locale.getDefault(),
+): String = formatClockTime(time.toLocalTime(), is24Hour, locale)
 
 fun formatNumber(number: Double): String {
     val numberFormatter = NumberFormat.getInstance()
@@ -221,9 +268,13 @@ fun getDuration(startTime: Double, endTime: Double): Double {
 }
 
 /**
- * Converts decimal hours to "HH:mm" string format.
+ * Converts decimal hours to a formatted clock string respecting [is24Hour] when supplied,
+ * or the device locale's short time format when `null`.
  */
-fun Double?.formatDecimalHours(): String {
+fun Double?.formatDecimalHours(
+    is24Hour: Boolean? = null,
+    locale: Locale = Locale.getDefault(),
+): String {
     if (this == null || this.isNaN()) return "--:--" // Sun never reaches the target angle
 
     var hoursNormalized = this % 24.0
@@ -237,10 +288,12 @@ fun Double?.formatDecimalHours(): String {
     val finalMinutes = if (minutes == 60) 0 else minutes
 
     val time = LocalTime.of(finalHours, finalMinutes)
-    val formatter = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+    if (is24Hour != null) {
+        return formatClockTime(time, is24Hour, locale)
+    }
+    val formatter = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
     return time.format(formatter)
         .replace("\u202F", " ")
-//        return String.format("%02d:%02d", finalHours, finalMinutes)
 }
 
 fun Double.formatDirection(): String {

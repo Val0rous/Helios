@@ -30,6 +30,7 @@ import com.ephemeris.helios.ui.composables.entries.MetricModePill
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.utils.datastore.IlluminanceMode
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.printSignificant
 
 @Composable
@@ -39,10 +40,13 @@ fun Illuminance(
     mode: IlluminanceMode = IlluminanceMode.GLOBAL,
     onToggleMode: () -> Unit = {},
     isLunar: Boolean = false,
+    resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
 ) {
-    val displayValue = if (isLunar) currentIlluminance * 1000.0 else currentIlluminance
-    val waveValue = displayValue.toFloat()
-    val unitLabel = if (isLunar) "mlx" else "lx"
+    // Keep lux-based wave & qualitative description invariant; convert only the displayed numeric value & unit
+    val luxScaleValue = if (isLunar) currentIlluminance * 1000.0 else currentIlluminance
+    val waveValue = luxScaleValue.toFloat()
+    val displayValue = resolvedUnits.luxToDisplay(luxScaleValue)
+    val unitLabel = if (isLunar) resolvedUnits.lunarIlluminanceShortLabel else resolvedUnits.illuminanceShortLabel
     // Human-eye visibility floor (same units as waveValue):
     // - Moon (mlx): 2 mlx (~0.002 lux, natural starlight + airglow ceiling) hides pre-moonrise
     //   lunar twilight and invisible near-New-Moon crescents.

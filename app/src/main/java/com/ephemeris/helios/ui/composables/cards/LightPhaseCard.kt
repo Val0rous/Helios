@@ -43,6 +43,8 @@ import com.ephemeris.helios.ui.composables.entries.HeaderEntry
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.utils.calc.SolarEphemeris
+import com.ephemeris.helios.utils.LocalIs24HourFormat
+import com.ephemeris.helios.utils.formatClockTime
 import com.ephemeris.helios.utils.formatDecimalHours
 import com.ephemeris.helios.utils.formatDuration
 import java.time.LocalTime
@@ -88,11 +90,25 @@ internal fun formatDecimalHourRange(
     startHour: Double?,
     endHour: Double?,
     locale: Locale = Locale.getDefault(),
+    is24Hour: Boolean? = null,
 ): Pair<String, String> {
     val startTime = startHour.toRoundedLocalTime()
     val endTime = endHour.toRoundedLocalTime()
     if (startTime == null || endTime == null) {
-        return startHour.formatDecimalHours() to endHour.formatDecimalHours()
+        return startHour.formatDecimalHours(is24Hour, locale) to endHour.formatDecimalHours(is24Hour, locale)
+    }
+
+    if (is24Hour == true) {
+        return formatClockTime(startTime, true, locale) to formatClockTime(endTime, true, locale)
+    }
+
+    if (is24Hour == false) {
+        val fullStart = formatClockTime(startTime, false, locale)
+        val fullEnd = formatClockTime(endTime, false, locale)
+        val sameMeridiem = (startTime.hour < 12) == (endTime.hour < 12)
+        if (!sameMeridiem) return fullStart to fullEnd
+        val shortStart = startTime.format(DateTimeFormatter.ofPattern("h:mm", locale))
+        return shortStart to fullEnd
     }
 
     val fullFormatter = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
@@ -662,15 +678,16 @@ internal fun LightPhaseIntervalChip(
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val durationText = interval.durationHours.formatDuration()
 
+    val is24Hour = LocalIs24HourFormat.current
     val rangeText = if (interval.isAllDay) {
         buildAnnotatedString { append("All day") }
     } else {
-        val (startStr, endStr) = formatDecimalHourRange(interval.startHour, interval.endHour, locale)
+        val (startStr, endStr) = formatDecimalHourRange(interval.startHour, interval.endHour, locale, is24Hour)
         val sameMinute = interval.startHour.toRoundedLocalTime() != null &&
             interval.startHour.toRoundedLocalTime() == interval.endHour.toRoundedLocalTime() &&
             interval.durationHours < 1.0
         if (sameMinute) {
-            buildAnnotatedString { append(interval.startHour.formatDecimalHours()) }
+            buildAnnotatedString { append(interval.startHour.formatDecimalHours(is24Hour, locale)) }
         } else {
             buildAnnotatedString {
                 append(startStr)

@@ -49,6 +49,7 @@ import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.utils.EphemerisType
 import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.SolarEphemeris
+import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.formatAzimuth
 import com.ephemeris.helios.utils.formatDecimalHours
 import com.ephemeris.helios.utils.location.Coordinates
@@ -234,7 +235,7 @@ fun Culmination(
         "--°"
     }
 
-    val formattedTime = if (hasEvent) time.formatDecimalHours() else null
+    val formattedTime = if (hasEvent) time.formatDecimalHours(LocalIs24HourFormat.current, locale) else null
     val formattedAzimuth = if (hasEvent) azimuth.formatAzimuth(locale) else null
 
     Column(

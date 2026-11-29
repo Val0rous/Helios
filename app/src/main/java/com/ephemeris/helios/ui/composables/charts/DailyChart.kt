@@ -48,6 +48,7 @@ import com.ephemeris.helios.utils.charts.getMinX
 import com.ephemeris.helios.utils.charts.getMinY
 import com.ephemeris.helios.utils.charts.getZeroYPixel
 import com.ephemeris.helios.utils.charts.interpolateYAtHour
+import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.charts.prepareXLabels
 import com.ephemeris.helios.utils.charts.prepareYLabels
 import com.ephemeris.helios.utils.charts.transformApparentElevation
@@ -59,12 +60,64 @@ private class DailyChartStaticData(
     val shiftTrajectory: Boolean,
     val drawXValues: FloatArray,
     val drawYValues: FloatArray,
+    val drawSecondaryXValues: FloatArray?,
+    val drawSecondaryYValues: FloatArray?,
     val minX: Float,
     val maxX: Float,
     val minY: Float,
     val maxY: Float,
 )
 
+private fun buildNaNAwarePaths(
+    xValues: FloatArray,
+    drawYValues: FloatArray,
+    zeroYPixel: Float,
+    mapX: (Float) -> Float,
+    mapY: (Float) -> Float,
+): Pair<Path, Path> {
+    val curvePath = Path().apply {
+        var inSegment = false
+        for (i in xValues.indices) {
+            val y = drawYValues[i]
+            if (!y.isNaN()) {
+                if (!inSegment) {
+                    moveTo(mapX(xValues[i]), mapY(y))
+                    inSegment = true
+                } else {
+                    lineTo(mapX(xValues[i]), mapY(y))
+                }
+            } else {
+                inSegment = false
+            }
+        }
+    }
+    val fillPath = Path().apply {
+        var i = 0
+        val n = xValues.size
+        while (i < n) {
+            while (i < n && drawYValues[i].isNaN()) i++
+            if (i >= n) break
+            val segStart = i
+            while (i < n && !drawYValues[i].isNaN()) i++
+            val segEnd = i - 1
+
+            moveTo(mapX(xValues[segStart]), zeroYPixel)
+            lineTo(mapX(xValues[segStart]), mapY(drawYValues[segStart]))
+            for (k in segStart + 1..segEnd) {
+                lineTo(mapX(xValues[k]), mapY(drawYValues[k]))
+            }
+            lineTo(mapX(xValues[segEnd]), zeroYPixel)
+            close()
+        }
+    }
+    return curvePath to fillPath
+}
+
+/**
+ * Unified daily chart supporting single-body (Sun or Moon) and dual-body Combo (Sun primary +
+ * Moon secondary) Elevation & Trajectory plots without duplicating geometry, twilight bands,
+ * label caching, or scrubbing logic.
+ */
 @Composable
 fun DailyChart(
     xValues: FloatArray,
@@ -79,20 +132,51 @@ fun DailyChart(
     liveHour: Float = currentHour,
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
     collapseFraction: Float = 0f,
+    secondaryXValues: FloatArray? = null,
+    secondaryYValues: FloatArray? = null,
+    currentSecondaryAzimuth: Float = 0f,
+    currentSecondaryAltitude: Float = 0f,
+    secondaryChartType: Charts? = null,
 ) {
-    val drawChartIcon = rememberChartIconDrawer(chartType, moonPhase, applyMoonTilt = true)
+    val hasSecondary = secondaryXValues != null &&
+        secondaryYValues != null &&
+        secondaryXValues.isNotEmpty() &&
+        secondaryYValues.isNotEmpty() &&
+        secondaryChartType != null
+
+    val primaryIconChartType = when (chartType) {
+        is Charts.SunMoonCombo -> Charts.Sun.Daily.Elevation
+        else -> chartType
+    }
+    val primaryStrokeChartType = when (chartType) {
+        is Charts.SunMoonCombo.Daily.Elevation -> Charts.Sun.Daily.Elevation
+        is Charts.SunMoonCombo.Daily.Trajectory -> Charts.Sun.Daily.Trajectory
+        else -> chartType
+    }
+    val secondaryIconChartType = secondaryChartType ?: Charts.Moon.Daily.Elevation
+
+    val drawChartIcon = rememberChartIconDrawer(
+        chartType = primaryIconChartType,
+        moonPhase = moonPhase,
+        applyMoonTilt = true,
+    )
+    val drawSecondaryIcon = rememberChartIconDrawer(
+        chartType = secondaryIconChartType,
+        moonPhase = moonPhase,
+        applyMoonTilt = true,
+    )
+
     val colors = LocalCustomColors.current
     val colorScheme = MaterialTheme.colorScheme
     val fills = colors.fills
     val dayFill = fills.dayBackground
-    val elapsedDayFill = when (chartType) {
+    val elapsedDayFill = when (primaryStrokeChartType) {
         Charts.Sun.Daily.Elevation -> fills.elapsedDay
         else -> fills.elapsedOther
     }
     val elapsedNightFill = fills.elapsedNight
 
     val context = LocalContext.current
-    // Text Measurer and styling for the legends
     val textMeasurer = rememberTextMeasurer(cacheSize = 32)
     val baseLabelStyle = MaterialTheme.typography.labelSmall
     val labelStyle = remember(colors.chartLabel, baseLabelStyle) {
@@ -105,7 +189,14 @@ fun DailyChart(
     }
 
     // 1. Cache day-level array transforms, bounds, and trajectory shift
-    val staticData = remember(xValues, yValues, chartType, isApparentElevation) {
+    val staticData = remember(
+        xValues,
+        yValues,
+        secondaryXValues,
+        secondaryYValues,
+        chartType,
+        isApparentElevation,
+    ) {
         if (xValues.isEmpty() || yValues.isEmpty()) return@remember null
 
         val className = chartType.javaClass.simpleName
@@ -113,10 +204,9 @@ fun DailyChart(
         val isElevationOrTrajectory = className.contains("Elevation") || isTrajectory
         val shouldTransform = isApparentElevation && isElevationOrTrajectory
 
-        // Transformed arrays used solely for rendering
         val drawYValues = if (shouldTransform) transformApparentElevation(yValues) else yValues
 
-        // Dynamic Trajectory Shifting: if the body culminates North (near 0 or 360), shift by 180°
+        // Trajectory shift dictated by primary body so both bodies share the same compass axis
         val shiftTrajectory = if (isTrajectory) {
             val peakIndex = yValues.indices.maxByOrNull { yValues[it] } ?: 0
             xValues[peakIndex] !in 90f..270f
@@ -124,7 +214,6 @@ fun DailyChart(
             false
         }
 
-        // Pure shift mapping keeps North(0) at the center, preserving Right-To-Left motion
         val drawXValues = if (isTrajectory) {
             FloatArray(xValues.size) { i ->
                 if (shiftTrajectory) (xValues[i] + 180f) % 360f else xValues[i]
@@ -133,34 +222,62 @@ fun DailyChart(
             xValues
         }
 
+        val drawSecondaryY = if (hasSecondary) {
+            if (shouldTransform) transformApparentElevation(secondaryYValues) else secondaryYValues
+        } else {
+            null
+        }
+        val drawSecondaryX = if (hasSecondary) {
+            if (isTrajectory) {
+                FloatArray(secondaryXValues.size) { i ->
+                    if (shiftTrajectory) (secondaryXValues[i] + 180f) % 360f else secondaryXValues[i]
+                }
+            } else {
+                secondaryXValues
+            }
+        } else {
+            null
+        }
+
         DailyChartStaticData(
             isTrajectory = isTrajectory,
             shouldTransform = shouldTransform,
             shiftTrajectory = shiftTrajectory,
             drawXValues = drawXValues,
             drawYValues = drawYValues,
+            drawSecondaryXValues = drawSecondaryX,
+            drawSecondaryYValues = drawSecondaryY,
             minX = getMinX(xValues, chartType),
             maxX = getMaxX(xValues, chartType),
-            minY = getMinY(yValues, chartType),
-            maxY = getMaxY(yValues, chartType),
+            minY = if (hasSecondary) -90f else getMinY(yValues, chartType),
+            maxY = if (hasSecondary) 90f else getMaxY(yValues, chartType),
         )
     }
 
     // 2. Keep per-frame scrubbing values in stable State holders so onDrawBehind redraws
-    //    without ever invalidating the cached paths, bands, labels, & gradient brushes in drawWithCache
+    //    without invalidating cached paths, bands, labels, & gradient brushes in drawWithCache
     val currentHourState = rememberUpdatedState(currentHour)
     val liveHourState = rememberUpdatedState(liveHour)
     val currentAzimuthState = rememberUpdatedState(currentAzimuth)
     val currentAltitudeState = rememberUpdatedState(currentAltitude)
+    val currentSecondaryAzimuthState = rememberUpdatedState(currentSecondaryAzimuth)
+    val currentSecondaryAltitudeState = rememberUpdatedState(currentSecondaryAltitude)
     val drawChartIconState = rememberUpdatedState(drawChartIcon)
+    val drawSecondaryIconState = rememberUpdatedState(drawSecondaryIcon)
     val collapseFractionState = rememberUpdatedState(collapseFraction)
 
     // 3. Cache size-dependent Paths, bands, labels & gradient Brushes inside Modifier.drawWithCache
+    val is24Hour = LocalIs24HourFormat.current
     val drawModifier = remember(
         staticData,
         xValues,
         yValues,
+        secondaryXValues,
+        secondaryYValues,
         chartType,
+        primaryStrokeChartType,
+        secondaryChartType,
+        hasSecondary,
         coordinates,
         colors,
         colorScheme,
@@ -169,7 +286,8 @@ fun DailyChart(
         elapsedNightFill,
         labelStyle,
         textMeasurer,
-        context
+        context,
+        is24Hour,
     ) {
         Modifier.drawWithCache {
             if (staticData == null) return@drawWithCache onDrawBehind { }
@@ -178,12 +296,8 @@ fun DailyChart(
             val compactHeightPx = 58.dp.toPx()
             val heightFraction = ((size.height - compactHeightPx) / (fullHeightPx - compactHeightPx))
                 .coerceIn(0f, 1f)
-            // Asymmetric vertical padding:
-            //  - Top needs enough clearance for a +90° Sun/Moon icon (24dp expanded, ~17.3dp compact)
-            //  - Bottom only needs room for X-axis labels when expanded (16dp) and a -90° dimmed icon
-            //    (~8.6dp diameter / 4.3dp radius) when compact
-            val topPaddingPx = (11.dp.toPx() + 5.dp.toPx() * heightFraction)
-            val bottomPaddingPx = (5.dp.toPx() + 11.dp.toPx() * heightFraction)
+            val topPaddingPx = if (hasSecondary) 16.dp.toPx() else (11.dp.toPx() + 5.dp.toPx() * heightFraction)
+            val bottomPaddingPx = if (hasSecondary) 16.dp.toPx() else (5.dp.toPx() + 11.dp.toPx() * heightFraction)
 
             val params = ChartData(
                 xValues = xValues,
@@ -203,57 +317,36 @@ fun DailyChart(
             fun mapY(y: Float) = getMapY(y, params, chartType)
             val zeroYPixel = getZeroYPixel(chartType, ::mapY, coordinates, staticData.shouldTransform)
 
-            fun buildDynPath(start: Int, end: Int, isFill: Boolean) =
-                buildDynamicPath(start, end, isFill, staticData.drawXValues, staticData.drawYValues, zeroYPixel, ::mapX, ::mapY)
+            fun buildDynPath(start: Int, end: Int, isFill: Boolean, xs: FloatArray, ys: FloatArray) =
+                buildDynamicPath(start, end, isFill, xs, ys, zeroYPixel, ::mapX, ::mapY)
 
             val primaryCurvePath: Path
             val primaryFillPath: Path
-
             if (staticData.isTrajectory) {
-                primaryCurvePath = buildDynPath(0, staticData.drawXValues.size - 1, false)
-                primaryFillPath = buildDynPath(0, staticData.drawXValues.size - 1, true)
+                primaryCurvePath = buildDynPath(0, staticData.drawXValues.size - 1, false, staticData.drawXValues, staticData.drawYValues)
+                primaryFillPath = buildDynPath(0, staticData.drawXValues.size - 1, true, staticData.drawXValues, staticData.drawYValues)
             } else {
-                // Only draw continuous curves when values are valid, breaking cleanly across NaN gaps
-                // (e.g. Moon ColorTemperature when the Moon has two separate above-horizon arcs in one day)
-                primaryCurvePath = Path().apply {
-                    var inSegment = false
-                    for (i in xValues.indices) {
-                        val y = staticData.drawYValues[i]
-                        if (!y.isNaN()) {
-                            if (!inSegment) {
-                                moveTo(mapX(xValues[i]), mapY(y))
-                                inSegment = true
-                            } else {
-                                lineTo(mapX(xValues[i]), mapY(y))
-                            }
-                        } else {
-                            inSegment = false
-                        }
-                    }
-                }
-                // Seal each contiguous non-NaN segment cleanly down to the baseline
-                primaryFillPath = Path().apply {
-                    var i = 0
-                    val n = xValues.size
-                    while (i < n) {
-                        while (i < n && staticData.drawYValues[i].isNaN()) i++
-                        if (i >= n) break
-                        val segStart = i
-                        while (i < n && !staticData.drawYValues[i].isNaN()) i++
-                        val segEnd = i - 1
-
-                        moveTo(mapX(xValues[segStart]), zeroYPixel)
-                        lineTo(mapX(xValues[segStart]), mapY(staticData.drawYValues[segStart]))
-                        for (k in segStart + 1..segEnd) {
-                            lineTo(mapX(xValues[k]), mapY(staticData.drawYValues[k]))
-                        }
-                        lineTo(mapX(xValues[segEnd]), zeroYPixel)
-                        close()
-                    }
-                }
+                val (c, f) = buildNaNAwarePaths(xValues, staticData.drawYValues, zeroYPixel, ::mapX, ::mapY)
+                primaryCurvePath = c
+                primaryFillPath = f
             }
 
-            // Precompute vertical twilight & UV bands once per day/size in O(N)
+            val secondaryCurvePath: Path?
+            val secondaryFillPath: Path?
+            if (hasSecondary && staticData.drawSecondaryXValues != null && staticData.drawSecondaryYValues != null && secondaryXValues != null) {
+                if (staticData.isTrajectory) {
+                    secondaryCurvePath = buildDynPath(0, staticData.drawSecondaryXValues.size - 1, false, staticData.drawSecondaryXValues, staticData.drawSecondaryYValues)
+                    secondaryFillPath = buildDynPath(0, staticData.drawSecondaryXValues.size - 1, true, staticData.drawSecondaryXValues, staticData.drawSecondaryYValues)
+                } else {
+                    val (c, f) = buildNaNAwarePaths(secondaryXValues, staticData.drawSecondaryYValues, zeroYPixel, ::mapX, ::mapY)
+                    secondaryCurvePath = c
+                    secondaryFillPath = f
+                }
+            } else {
+                secondaryCurvePath = null
+                secondaryFillPath = null
+            }
+
             val nightTwilightBands = if (staticData.isTrajectory) {
                 emptyList()
             } else {
@@ -261,7 +354,7 @@ fun DailyChart(
                     colors = colors,
                     params = params,
                     mapX = ::mapX,
-                    chartType = chartType,
+                    chartType = primaryStrokeChartType,
                     isApparentElevation = staticData.shouldTransform,
                 )
             }
@@ -271,8 +364,7 @@ fun DailyChart(
                 emptyList()
             }
 
-            // Pre-measure axis labels & gridlines once per day/size/theme (skipped once labels are faded out)
-            val shouldPrepareLabels = heightFraction > 0.2f && collapseFractionState.value < 0.42f
+            val shouldPrepareLabels = hasSecondary || (heightFraction > 0.2f && collapseFractionState.value < 0.42f)
             val preparedYLabels = if (shouldPrepareLabels) {
                 prepareYLabels(
                     chartType = chartType,
@@ -296,13 +388,13 @@ fun DailyChart(
                     labelStyle = labelStyle,
                     context = context,
                     isShiftTrajectory = if (staticData.isTrajectory) staticData.shiftTrajectory else false,
+                    is24HourOverride = is24Hour,
                 )
             } else {
                 null
             }
 
-            // Pre-build static gradient brushes once per data/size/theme change
-            val dayBrush: Brush? = if (staticData.isTrajectory) {
+            val dayBrush: Brush? = if (staticData.isTrajectory || hasSecondary) {
                 null
             } else {
                 when (chartType) {
@@ -318,12 +410,8 @@ fun DailyChart(
                                 params.yValues.getOrNull(i - 5) == 0f ||
                                 params.yValues.getOrNull(i + 5) == 0f
                             )
-                            if (isNight) {
-                                fills.amHorizon
-                            } else {
-                                val fraction = ((value.coerceIn(1f, 10f) - 1f) / 9f)
-                                lerp(fills.amZenith, fills.amHorizon, fraction)
-                            }
+                            if (isNight) fills.amHorizon
+                            else lerp(fills.amZenith, fills.amHorizon, (value.coerceIn(1f, 10f) - 1f) / 9f)
                         }, params)
                     }
 
@@ -335,12 +423,8 @@ fun DailyChart(
                                 params.yValues.getOrNull(i - 5) == 0f ||
                                 params.yValues.getOrNull(i + 5) == 0f
                             )
-                            if (isNight) {
-                                fills.shadowLong
-                            } else {
-                                val fraction = (value.coerceIn(0f, 10f) / 10f)
-                                lerp(fills.shadowShort, fills.shadowLong, fraction)
-                            }
+                            if (isNight) fills.shadowLong
+                            else lerp(fills.shadowShort, fills.shadowLong, value.coerceIn(0f, 10f) / 10f)
                         }, params)
                     }
 
@@ -350,18 +434,15 @@ fun DailyChart(
                             0.0f to fills.luxBright,
                             1.0f to fills.luxDim,
                             startY = mapY(absoluteMaxLux),
-                            endY = zeroYPixel
+                            endY = zeroYPixel,
                         )
                     }
 
                     Charts.Sun.Daily.Irradiance -> {
                         createHorizontalBrush({ _, value ->
-                            val absoluteMaxIrr = 950f
-                            val fraction = (value / absoluteMaxIrr).coerceIn(0f, 1f)
-                            when {
-                                fraction <= 0.5f -> lerp(fills.irrLow, fills.irrMid, fraction * 2f)
-                                else -> lerp(fills.irrMid, fills.irrHigh, (fraction - 0.5f) * 2f)
-                            }
+                            val fraction = (value / 950f).coerceIn(0f, 1f)
+                            if (fraction <= 0.5f) lerp(fills.irrLow, fills.irrMid, fraction * 2f)
+                            else lerp(fills.irrMid, fills.irrHigh, (fraction - 0.5f) * 2f)
                         }, params)
                     }
 
@@ -369,9 +450,9 @@ fun DailyChart(
                 }
             }
 
-            // Cache trajectory elapsed path per minute index
             var cachedBestIndex = -1
             var cachedElapsedLinePath: Path? = null
+            var cachedSecondaryElapsedPath: Path? = null
 
             onDrawBehind {
                 val hour = currentHourState.value
@@ -380,6 +461,10 @@ fun DailyChart(
                 val drawCurrentX: Float
                 val rawCurrentY: Float
                 val drawCurrentY: Float
+
+                var drawSecondaryCurrentX = hour
+                var rawSecondaryY = Float.NaN
+                var drawSecondaryY = Float.NaN
 
                 if (staticData.isTrajectory) {
                     val azimuth = currentAzimuthState.value
@@ -393,30 +478,51 @@ fun DailyChart(
                         altitude
                     }
 
-                    // Use liveHr so elapsed trajectory line stays locked to liveData's azimuth/altitude
+                    if (hasSecondary) {
+                        val secAz = currentSecondaryAzimuthState.value
+                        val secAlt = currentSecondaryAltitudeState.value
+                        drawSecondaryCurrentX = if (staticData.shiftTrajectory) (secAz + 180f) % 360f else secAz
+                        rawSecondaryY = secAlt
+                        drawSecondaryY = if (staticData.shouldTransform && !secAlt.isNaN()) {
+                            transformApparentElevation(secAlt)
+                        } else {
+                            secAlt
+                        }
+                    }
+
                     val bestIndex = ((liveHr / 24f) * (staticData.drawXValues.size - 1))
                         .toInt()
                         .coerceIn(0, staticData.drawXValues.size - 1)
                     if (bestIndex != cachedBestIndex) {
                         cachedBestIndex = bestIndex
-                        cachedElapsedLinePath = buildDynPath(0, bestIndex, false)
+                        cachedElapsedLinePath = buildDynPath(0, bestIndex, false, staticData.drawXValues, staticData.drawYValues)
+                        if (hasSecondary && staticData.drawSecondaryXValues != null && staticData.drawSecondaryYValues != null) {
+                            val secIdx = bestIndex.coerceAtMost(staticData.drawSecondaryXValues.lastIndex)
+                            cachedSecondaryElapsedPath = buildDynPath(0, secIdx, false, staticData.drawSecondaryXValues, staticData.drawSecondaryYValues)
+                        }
                     }
                 } else {
-                    // O(1) curve interpolation keeps the icon locked to the rendered curve
                     drawCurrentX = hour
                     rawCurrentY = interpolateYAtHour(yValues, hour)
                     drawCurrentY = interpolateYAtHour(staticData.drawYValues, hour)
+
+                    if (hasSecondary && secondaryYValues != null && staticData.drawSecondaryYValues != null) {
+                        drawSecondaryCurrentX = hour
+                        rawSecondaryY = interpolateYAtHour(secondaryYValues, hour)
+                        drawSecondaryY = interpolateYAtHour(staticData.drawSecondaryYValues, hour)
+                    }
                 }
 
                 val currentXPx = mapX(drawCurrentX)
-                // If it's night (NaN), park the Y-pixel firmly on the baseline
                 val currentYPx = if (drawCurrentY.isNaN()) zeroYPixel else mapY(drawCurrentY)
+                val secondaryXPx = mapX(drawSecondaryCurrentX)
+                val secondaryYPx = if (drawSecondaryY.isNaN()) zeroYPixel else mapY(drawSecondaryY)
 
                 val collapse = collapseFractionState.value.coerceIn(0f, 1f)
                 val dayBg = lerp(colorScheme.surface, colorScheme.surfaceContainer, collapse)
                 val nightBg = colorScheme.surfaceVariant
 
-                // Day & Night Background (day half tints into TopBar chrome; night half stays surfaceVariant)
+                // 1. Backgrounds & Area Fills (dictated by primary body)
                 drawDayNightBackground(
                     colorScheme = colorScheme,
                     params = params,
@@ -439,8 +545,8 @@ fun DailyChart(
                         params,
                         zeroYPixel,
                         ::mapY,
-                        chartType,
-                        staticData.shouldTransform
+                        primaryStrokeChartType,
+                        staticData.shouldTransform,
                     )
                 } else {
                     clipPath(primaryFillPath) {
@@ -454,13 +560,13 @@ fun DailyChart(
                                 dayBrush != null -> drawRect(
                                     brush = dayBrush,
                                     topLeft = Offset(0f, 0f),
-                                    size = Size(params.width, zeroYPixel)
+                                    size = Size(params.width, zeroYPixel),
                                 )
 
                                 else -> drawRect(
                                     color = dayFill,
                                     topLeft = Offset(0f, 0f),
-                                    size = Size(params.width, zeroYPixel)
+                                    size = Size(params.width, zeroYPixel),
                                 )
                             }
                         }
@@ -471,7 +577,6 @@ fun DailyChart(
                             canvasHeight = params.height,
                         )
 
-                        // Elapsed time overlay (clipped strictly up to currentHour)
                         clipRect(right = currentXPx) {
                             clipRect(bottom = zeroYPixel) {
                                 drawPath(path = primaryFillPath, color = elapsedDayFill)
@@ -481,18 +586,35 @@ fun DailyChart(
                             }
                         }
                     }
+
+                    if (secondaryFillPath != null) {
+                        clipPath(secondaryFillPath) {
+                            clipRect(right = secondaryXPx) {
+                                drawPath(path = secondaryFillPath, color = elapsedNightFill)
+                            }
+                        }
+                    }
                 }
 
-                // Full unclipped curve line
+                // 2. Secondary Body Curve (drawn behind primary)
+                if (secondaryCurvePath != null && secondaryChartType != null) {
+                    drawCurvePath(secondaryCurvePath, colors)
+                    if (staticData.isTrajectory) {
+                        cachedSecondaryElapsedPath?.let { drawElapsedPath(it, colors, secondaryChartType) }
+                    } else {
+                        drawElapsedTimePath(secondaryCurvePath, colors, secondaryChartType, secondaryXPx)
+                    }
+                }
+
+                // 3. Primary Body Curve (drawn on top)
                 drawCurvePath(primaryCurvePath, colors)
-
                 if (staticData.isTrajectory) {
-                    drawElapsedPath(cachedElapsedLinePath!!, colors, chartType)
+                    cachedElapsedLinePath?.let { drawElapsedPath(it, colors, primaryStrokeChartType) }
                 } else {
-                    drawElapsedTimePath(primaryCurvePath, colors, chartType, currentXPx)
+                    drawElapsedTimePath(primaryCurvePath, colors, primaryStrokeChartType, currentXPx)
                 }
 
-                // Horizon line & pre-measured legends (smoothly faded out as chart collapses)
+                // 4. Horizon line & pre-measured legends
                 val labelAlpha = (1f - collapse * 2.5f).coerceIn(0f, 1f)
                 val iconScale = 1f - 0.28f * collapse
 
@@ -506,14 +628,29 @@ fun DailyChart(
                     }
                 }
 
-                // Vertical drop line & icon (using interpolated rawCurrentY so horizon/metric thresholds stay in sync)
+                // 5. Secondary drop line & icon (behind primary)
+                if (hasSecondary) {
+                    drawVerticalDropLine(colors, secondaryXPx, secondaryYPx, zeroYPixel)
+                    paintIcon(
+                        currentXPx = secondaryXPx,
+                        currentY = rawSecondaryY,
+                        currentYPx = secondaryYPx,
+                        zeroYPixel = zeroYPixel,
+                        chartType = secondaryIconChartType,
+                        coordinates = coordinates,
+                        drawChartIcon = drawSecondaryIconState.value,
+                        iconScale = iconScale,
+                    )
+                }
+
+                // 6. Primary drop line & icon (on top)
                 drawVerticalDropLine(colors, currentXPx, currentYPx, zeroYPixel)
                 paintIcon(
                     currentXPx = currentXPx,
                     currentY = rawCurrentY,
                     currentYPx = currentYPx,
                     zeroYPixel = zeroYPixel,
-                    chartType = chartType,
+                    chartType = primaryIconChartType,
                     coordinates = coordinates,
                     drawChartIcon = drawChartIconState.value,
                     iconScale = iconScale,

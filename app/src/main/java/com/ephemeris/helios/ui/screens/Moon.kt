@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.ui.composables.cards.AirMass
@@ -20,6 +21,7 @@ import com.ephemeris.helios.ui.composables.cards.MoonriseMoonset
 import com.ephemeris.helios.ui.composables.cards.ShadowRatio
 import com.ephemeris.helios.ui.composables.cards.SmallCardRow
 import com.ephemeris.helios.ui.composables.cards.SolarSpeed
+import com.ephemeris.helios.ui.composables.charts.MetricDetailType
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.viewmodels.MoonViewModel
 import com.ephemeris.helios.utils.Charts
@@ -29,12 +31,17 @@ import org.koin.androidx.compose.koinViewModel
 
 @Composable
 fun Moon(
+    onOpenDetail: (MetricDetailType) -> Unit = {},
     viewModel: MoonViewModel = koinViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ui = state ?: return
     val moon = ui.moon
     val moonPhase = MoonPhaseAppearance.from(moon.metrics, ui.coordinates)
+    val resolvedUnits = ui.unitSystem.resolve(
+        locale = LocalLocale.current.platformLocale,
+        customUnits = ui.customUnits,
+    )
 
     CollapsibleDailyPathScaffold(
         currentTime = ui.currentTime,
@@ -68,6 +75,7 @@ fun Moon(
                         currentTime = ui.currentTime,
                     )
                 },
+                onLeftClick = { onOpenDetail(MetricDetailType.MOON_RISE_SET) },
                 onRightClick = if (moon.events.culmination != null) viewModel::jumpToCulmination else null,
             )
         }
@@ -93,9 +101,12 @@ fun Moon(
                         phase = moon.metrics.phase,
                         moonPhase = moonPhase,
                         distanceUnit = ui.distanceUnit,
+                        resolvedUnits = resolvedUnits,
                         onToggleUnit = viewModel::toggleDistanceUnit,
                     )
                 },
+                onLeftClick = { onOpenDetail(MetricDetailType.MOON_ILLUMINATION) },
+                onRightClick = { onOpenDetail(MetricDetailType.MOON_DISTANCE) },
             )
         }
         item {
@@ -110,6 +121,7 @@ fun Moon(
                         mode = ui.illuminanceMode.toIlluminanceMode(),
                         onToggleMode = viewModel::cycleIlluminanceMode,
                         isLunar = true,
+                        resolvedUnits = resolvedUnits,
                     )
                 },
                 rightCard = {
@@ -118,6 +130,8 @@ fun Moon(
                         peakShadowRatio = 0.0,
                     )
                 },
+                onLeftClick = { onOpenDetail(MetricDetailType.MOON_ILLUMINANCE) },
+                onRightClick = { onOpenDetail(MetricDetailType.MOON_SHADOWS) },
             )
         }
         item {
@@ -145,6 +159,8 @@ fun Moon(
                         minAirMass = 0.0,
                     )
                 },
+                onLeftClick = { onOpenDetail(MetricDetailType.MOON_COLOR_TEMP) },
+                onRightClick = { onOpenDetail(MetricDetailType.MOON_AIR_MASS) },
             )
         }
         item {
@@ -177,6 +193,8 @@ fun Moon(
                         solarNoonAzimuth = lunarCulminationAzimuth,
                     )
                 },
+                onLeftClick = { onOpenDetail(MetricDetailType.MOON_DECLINATION) },
+                onRightClick = { onOpenDetail(MetricDetailType.MOON_VELOCITY) },
             )
         }
         item {

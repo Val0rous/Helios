@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.ui.composables.cards.AirMass
@@ -30,6 +31,7 @@ import com.ephemeris.helios.ui.composables.cards.SunriseSunset
 import com.ephemeris.helios.ui.composables.cards.TwilightCard
 import com.ephemeris.helios.ui.composables.cards.UvIntensity
 import com.ephemeris.helios.ui.composables.charts.DecalobeShape
+import com.ephemeris.helios.ui.composables.charts.MetricDetailType
 import com.ephemeris.helios.ui.viewmodels.SunViewModel
 import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.datastore.ColorTempMode
@@ -37,11 +39,16 @@ import org.koin.androidx.compose.koinViewModel
 
 @Composable
 fun Sun(
+    onOpenDetail: (MetricDetailType) -> Unit = {},
     viewModel: SunViewModel = koinViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ui = state ?: return
     val sun = ui.sun
+    val resolvedUnits = ui.unitSystem.resolve(
+        locale = LocalLocale.current.platformLocale,
+        customUnits = ui.customUnits,
+    )
 
     CollapsibleDailyPathScaffold(
         currentTime = ui.currentTime,
@@ -73,6 +80,7 @@ fun Sun(
                         currentTime = ui.currentTime,
                     )
                 },
+                onLeftClick = { onOpenDetail(MetricDetailType.SUN_RISE_SET) },
                 onRightClick = viewModel::jumpToSolarNoon,
             )
         }
@@ -96,7 +104,9 @@ fun Sun(
                         currentUvIntensity = sun.metrics.uvIntensity,
                         peakUvIntensity = sun.dailyPeakMetrics.uvIntensity
                     )
-                }
+                },
+                onLeftClick = { onOpenDetail(MetricDetailType.SUN_IRRADIANCE) },
+                onRightClick = { onOpenDetail(MetricDetailType.SUN_UV_INDEX) },
             )
         }
         item {
@@ -110,6 +120,7 @@ fun Sun(
                         peakIlluminance = sun.dailyPeakMetrics.illuminanceFor(ui.illuminanceMode),
                         mode = ui.illuminanceMode,
                         onToggleMode = viewModel::cycleIlluminanceMode,
+                        resolvedUnits = resolvedUnits,
                     )
                 },
                 rightCard = {
@@ -117,7 +128,9 @@ fun Sun(
                         currentShadowRatio = sun.metrics.shadowRatio,
                         peakShadowRatio = sun.dailyPeakMetrics.shadowRatio,
                     )
-                }
+                },
+                onLeftClick = { onOpenDetail(MetricDetailType.SUN_ILLUMINANCE) },
+                onRightClick = { onOpenDetail(MetricDetailType.SUN_SHADOWS) },
             )
         }
         item {
@@ -145,7 +158,9 @@ fun Sun(
                         currentAirMass = sun.metrics.airMass,
                         minAirMass = sun.dailyPeakMetrics.airMass
                     )
-                }
+                },
+                onLeftClick = { onOpenDetail(MetricDetailType.SUN_COLOR_TEMP) },
+                onRightClick = { onOpenDetail(MetricDetailType.SUN_AIR_MASS) },
             )
         }
         item {
@@ -159,6 +174,7 @@ fun Sun(
                         currentDistanceKm = sun.metrics.distanceKm,
                         currentTime = ui.currentTime,
                         distanceUnit = ui.distanceUnit,
+                        resolvedUnits = resolvedUnits,
                         onToggleUnit = viewModel::toggleDistanceUnit,
                     )
                 },
@@ -167,7 +183,9 @@ fun Sun(
                         currentSpeedDegPerMin = sun.metrics.solarSpeed,
                         solarNoonAzimuth = sun.events.solarNoonAzimuth,
                     )
-                }
+                },
+                onLeftClick = { onOpenDetail(MetricDetailType.SUN_DISTANCE) },
+                onRightClick = { onOpenDetail(MetricDetailType.SUN_VELOCITY) },
             )
         }
         item {
@@ -188,7 +206,9 @@ fun Sun(
                         currentDeclinationDeg = sun.position.declination,
                         currentTime = ui.currentTime
                     )
-                }
+                },
+                onLeftClick = { onOpenDetail(MetricDetailType.SUN_DECLINATION) },
+                onRightClick = { onOpenDetail(MetricDetailType.SUN_EOT) },
             )
         }
         item {

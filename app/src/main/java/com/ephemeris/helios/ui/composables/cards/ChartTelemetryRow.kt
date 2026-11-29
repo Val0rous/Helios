@@ -59,6 +59,7 @@ import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.calc.RiseSetEvent
+import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.formatDecimalHours
 import com.ephemeris.helios.utils.formatDirection
 import com.ephemeris.helios.utils.formatDuration
@@ -878,7 +879,7 @@ private fun ComboRiseSetTimeItem(
 ) {
     val iconRes = if (event.isRise) R.drawable.ic_arrow_upward_alt else R.drawable.ic_arrow_downward_alt
     val iconTint = if (event.isRise) riseTint else MaterialTheme.colorScheme.onSurfaceVariant
-    val timeText = event.timeHour.formatDecimalHours()
+    val timeText = event.timeHour.formatDecimalHours(LocalIs24HourFormat.current)
     val desc = "${stringResource(if (event.isRise) R.string.rise else R.string.set)} $timeText"
     val maxTextSize = if (compact) 10.5.sp else 11.5.sp
     val minTextSize = if (compact) 8.5.sp else 9.sp
@@ -1167,7 +1168,7 @@ private fun RiseSetTelemetryPill(
         CelestialBodyTelemetry.SUN -> stringResource(if (event.isRise) R.string.sunrise else R.string.sunset)
         CelestialBodyTelemetry.MOON -> stringResource(if (event.isRise) R.string.moonrise else R.string.moonset)
     }
-    val timeText = event.timeHour.formatDecimalHours()
+    val timeText = event.timeHour.formatDecimalHours(LocalIs24HourFormat.current, locale)
     val (azimuthDegText, azimuthCardinal) = formatTelemetryAzimuthParts(event.azimuth, locale)
     val azimuthDescription = if (azimuthCardinal.isNotEmpty()) {
         "$azimuthDegText $azimuthCardinal"
@@ -1273,7 +1274,7 @@ private fun CompactTripleRiseSetPill(
         CelestialBodyTelemetry.SUN -> stringResource(if (event.isRise) R.string.sunrise else R.string.sunset)
         CelestialBodyTelemetry.MOON -> stringResource(if (event.isRise) R.string.moonrise else R.string.moonset)
     }
-    val timeText = event.timeHour.formatDecimalHours()
+    val timeText = event.timeHour.formatDecimalHours(LocalIs24HourFormat.current, locale)
     val (azimuthDegText, azimuthCardinal) = formatTelemetryAzimuthParts(event.azimuth, locale)
     val azimuthDescription = if (azimuthCardinal.isNotEmpty()) {
         "$azimuthDegText $azimuthCardinal"

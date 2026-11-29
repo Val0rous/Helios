@@ -16,23 +16,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.ui.composables.MapsNavbarItems
 import com.ephemeris.helios.ui.composables.Navbar
+import com.ephemeris.helios.ui.composables.SettingsBottomSheet
 import com.ephemeris.helios.ui.composables.TimeMachine
 import com.ephemeris.helios.ui.composables.TopBar
 import com.ephemeris.helios.ui.screens.Maps
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.viewmodels.MainViewModel
+import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.LocationPermissionWrapper
 import com.ephemeris.helios.utils.MapType
 import org.koin.androidx.viewmodel.ext.android.viewModel
@@ -64,13 +70,22 @@ class MapsActivity : ComponentActivity() {
             val currentTime by vm.currentTime.collectAsStateWithLifecycle()
             val isAutoUpdateEnabled by vm.isAutoUpdateEnabled.collectAsStateWithLifecycle()
             val isEphemerisReady by vm.isEphemerisReady.collectAsStateWithLifecycle()
-            val coordinateFormat by vm.coordinateFormat.collectAsStateWithLifecycle()
-            val customTimezoneId by vm.customTimezoneId.collectAsStateWithLifecycle()
-            val atmosphericConditions by vm.atmosphericConditions.collectAsStateWithLifecycle()
+            val appSettings by vm.appSettings.collectAsStateWithLifecycle()
+            val coordinateFormat = appSettings.coordinateFormat
+            val customTimezoneId = appSettings.customTimezoneId
+            val atmosphericConditions = appSettings.atmosphericConditions
+            val context = LocalContext.current
+            val locale = LocalLocale.current.platformLocale
+            val resolvedUnits = remember(appSettings.unitSystem, appSettings.customUnits, locale) {
+                appSettings.resolvedUnits(locale)
+            }
+            val is24HourFormat = appSettings.timeFormat.is24Hour(context)
+            var showSettingsSheet by remember { mutableStateOf(false) }
 
             val snackbarHostState = remember { SnackbarHostState() }
 
             HeliosTheme {
+                CompositionLocalProvider(LocalIs24HourFormat provides is24HourFormat) {
                 LocationPermissionWrapper(
                     snackbarHostState = snackbarHostState,
                     onLocationRequestFailed = vm::onLocationRequestFailed,
@@ -101,6 +116,8 @@ class MapsActivity : ComponentActivity() {
                                 },
                                 atmosphericConditions = atmosphericConditions,
                                 onAtmosphericConditionsChange = vm::setAtmosphericConditions,
+                                resolvedUnits = resolvedUnits,
+                                onSettingsClick = { showSettingsSheet = true },
                                 onBackClick = { finish() },
                                 showLocationButton = false,
                             )
@@ -114,6 +131,7 @@ class MapsActivity : ComponentActivity() {
                                     onTimeChange = vm::setTime,
                                     onAutoUpdateChange = vm::setAutoUpdateEnabled,
                                     onResetToNow = vm::resetToNow,
+                                    lightPhasePreferences = appSettings.lightPhasePreferences,
                                 )
                                 Navbar(
                                     items = MapsNavbarItems.items,
@@ -199,6 +217,20 @@ class MapsActivity : ComponentActivity() {
                             )
                         }
                     }
+
+                    SettingsBottomSheet(
+                        settings = appSettings,
+                        onSetUnitSystem = vm::setUnitSystem,
+                        onSetCustomUnits = vm::setCustomUnits,
+                        onSetUseHorizonDip = vm::setUseHorizonDip,
+                        onSetUseInstantaneousSemidiameter = vm::setUseInstantaneousSemidiameter,
+                        onSetCoordinateFormat = vm::setCoordinateFormat,
+                        onSetTimeFormat = vm::setTimeFormat,
+                        onSetLightPhasePreferences = vm::setLightPhasePreferences,
+                        showBottomSheet = showSettingsSheet,
+                        onShowBottomSheetChange = { showSettingsSheet = it },
+                    )
+                }
                 }
             }
         }

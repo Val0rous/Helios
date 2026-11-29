@@ -2,12 +2,15 @@ package com.ephemeris.helios.utils.datastore
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.CloudType
 import com.ephemeris.helios.utils.calc.GroundSurface
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -130,6 +133,97 @@ enum class CoordinateFormat(val label: String) {
     }
 }
 
+enum class TimeFormatPreference(val label: String) {
+    SYSTEM("System"),
+    H12("12h"),
+    H24("24h");
+
+    fun is24Hour(context: Context): Boolean =
+        is24Hour(android.text.format.DateFormat.is24HourFormat(context))
+
+    fun is24Hour(systemIs24Hour: Boolean): Boolean = when (this) {
+        SYSTEM -> systemIs24Hour
+        H12 -> false
+        H24 -> true
+    }
+
+    companion object {
+        fun fromName(name: String?): TimeFormatPreference =
+            entries.firstOrNull { it.name == name } ?: SYSTEM
+    }
+}
+
+/**
+ * Resolved concrete measurement units derived from [MeasurementUnitSystem] + device locale.
+ */
+data class ResolvedUnits(
+    val useMiles: Boolean,
+    val useFeet: Boolean,
+    val useFootCandles: Boolean,
+    val useSquareFeet: Boolean,
+) {
+    val distanceShortLabel: String get() = if (useMiles) "mi" else "km"
+    val altitudeShortLabel: String get() = if (useFeet) "ft" else "m"
+    val areaShortLabel: String get() = if (useSquareFeet) "ft²" else "m²"
+    val illuminanceShortLabel: String get() = if (useFootCandles) "fc" else "lx"
+    val lunarIlluminanceShortLabel: String get() = if (useFootCandles) "mfc" else "mlx"
+
+    fun kmToDisplay(km: Double): Double = if (useMiles) km * KM_TO_MILES else km
+    fun metersToAltitude(meters: Double): Double = if (useFeet) meters * METERS_TO_FEET else meters
+    fun altitudeToMeters(value: Double): Double = if (useFeet) value / METERS_TO_FEET else value
+    fun luxToDisplay(lux: Double): Double = if (useFootCandles) lux * LUX_TO_FOOT_CANDLES else lux
+    fun m2ToArea(m2: Double): Double = if (useSquareFeet) m2 * M2_TO_FT2 else m2
+    fun areaToM2(area: Double): Double = if (useSquareFeet) area / M2_TO_FT2 else area
+
+    fun summaryLabel(): String = "$distanceShortLabel · $altitudeShortLabel · $illuminanceShortLabel"
+
+    companion object {
+        const val KM_TO_MILES = 0.621371192237334
+        const val METERS_TO_FEET = 3.280839895013123
+        const val LUX_TO_FOOT_CANDLES = 0.09290304
+        const val M2_TO_FT2 = 10.763910416709722
+
+        val METRIC = ResolvedUnits(useMiles = false, useFeet = false, useFootCandles = false, useSquareFeet = false)
+        val US = ResolvedUnits(useMiles = true, useFeet = true, useFootCandles = true, useSquareFeet = true)
+        val UK = ResolvedUnits(useMiles = true, useFeet = true, useFootCandles = false, useSquareFeet = false)
+        val CANADA = ResolvedUnits(useMiles = false, useFeet = true, useFootCandles = false, useSquareFeet = false)
+    }
+}
+
+/**
+ * User-selectable regional measurement unit system.
+ */
+enum class MeasurementUnitSystem(val label: String, val summary: String) {
+    SYSTEM("System", "Follows device region"),
+    METRIC("Metric", "km · m · lx · m²"),
+    US("US", "mi · ft · fc · ft²"),
+    UK("Imperial (UK)", "mi · ft · lx · m²"),
+    CANADA("Canada", "km · ft · lx · m²"),
+    CUSTOM("Custom", "Mix & match");
+
+    fun resolve(
+        locale: Locale = Locale.getDefault(),
+        customUnits: ResolvedUnits = ResolvedUnits.METRIC,
+    ): ResolvedUnits = when (this) {
+        METRIC -> ResolvedUnits.METRIC
+        US -> ResolvedUnits.US
+        UK -> ResolvedUnits.UK
+        CANADA -> ResolvedUnits.CANADA
+        CUSTOM -> customUnits
+        SYSTEM -> when (locale.country.uppercase(Locale.ROOT)) {
+            "US", "LR", "MM" -> ResolvedUnits.US
+            "GB" -> ResolvedUnits.UK
+            "CA" -> ResolvedUnits.CANADA
+            else -> ResolvedUnits.METRIC
+        }
+    }
+
+    companion object {
+        fun fromName(name: String?): MeasurementUnitSystem =
+            entries.firstOrNull { it.name == name } ?: SYSTEM
+    }
+}
+
 /**
  * Central container for user-configurable app settings.
  *
@@ -149,6 +243,8 @@ enum class CoordinateFormat(val label: String) {
  * @property moonDistanceUnit Selected display unit for the Moon Distance card (defaults to [MoonDistanceUnit.KM]).
  * @property coordinateFormat Selected display/input format for geographic coordinates (defaults to [CoordinateFormat.DECIMAL]).
  * @property customTimezoneId Optional user-selected IANA zone ID or fixed UTC offset overriding the location's default timezone.
+ * @property unitSystem Measurement unit system (`System`, `Metric`, `US`, `Imperial (UK)`, `Canada`).
+ * @property lightPhasePreferences User-configurable altitude thresholds for Golden, Pink, Blue Hour, and Alpenglow.
  */
 data class AppSettings(
     val useHorizonDip: Boolean = false,
@@ -162,9 +258,16 @@ data class AppSettings(
     val distanceUnit: DistanceUnit = DistanceUnit.KM,
     val moonDistanceUnit: MoonDistanceUnit = MoonDistanceUnit.KM,
     val coordinateFormat: CoordinateFormat = CoordinateFormat.DECIMAL,
+    val timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     val customTimezoneId: String? = null,
     val atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
-)
+    val unitSystem: MeasurementUnitSystem = MeasurementUnitSystem.SYSTEM,
+    val customUnits: ResolvedUnits = ResolvedUnits.METRIC,
+    val lightPhasePreferences: LightPhasePreferences = LightPhasePreferences(),
+) {
+    fun resolvedUnits(locale: Locale = Locale.getDefault()): ResolvedUnits =
+        unitSystem.resolve(locale = locale, customUnits = customUnits)
+}
 
 /**
  * DataStore-backed persistence layer for [AppSettings], sharing the app's `"settings"` DataStore.
@@ -182,13 +285,24 @@ class SettingsDataStore(private val context: Context) {
     private val distanceUnitKey = stringPreferencesKey("distance_unit")
     private val moonDistanceUnitKey = stringPreferencesKey("moon_distance_unit")
     private val coordinateFormatKey = stringPreferencesKey("coordinate_format")
+    private val timeFormatKey = stringPreferencesKey("time_format")
     private val customTimezoneIdKey = stringPreferencesKey("custom_timezone_id")
     private val cloudCoverPercentKey = intPreferencesKey("cloud_cover_percent")
     private val cloudTypeKey = stringPreferencesKey("cloud_type")
     private val groundSurfaceKey = stringPreferencesKey("ground_surface")
+    private val unitSystemKey = stringPreferencesKey("unit_system")
+    private val customUseMilesKey = booleanPreferencesKey("custom_use_miles")
+    private val customUseFeetKey = booleanPreferencesKey("custom_use_feet")
+    private val customUseFootCandlesKey = booleanPreferencesKey("custom_use_foot_candles")
+    private val customUseSquareFeetKey = booleanPreferencesKey("custom_use_square_feet")
+    private val goldenHourUpperKey = doublePreferencesKey("golden_hour_upper")
+    private val pinkHourLowerKey = doublePreferencesKey("pink_hour_lower")
+    private val blueHourLowerKey = doublePreferencesKey("blue_hour_lower")
+    private val alpenglowHalfWidthKey = doublePreferencesKey("alpenglow_half_width")
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data
         .map { preferences ->
+            val alpenglowHalf = (preferences[alpenglowHalfWidthKey] ?: 2.5).coerceIn(1.0, 4.0)
             AppSettings(
                 useHorizonDip = preferences[useHorizonDipKey] ?: false,
                 useInstantaneousSemidiameter = preferences[useInstantaneousSemidiameterKey] ?: false,
@@ -201,11 +315,26 @@ class SettingsDataStore(private val context: Context) {
                 distanceUnit = DistanceUnit.fromName(preferences[distanceUnitKey]),
                 moonDistanceUnit = MoonDistanceUnit.fromName(preferences[moonDistanceUnitKey]),
                 coordinateFormat = CoordinateFormat.fromName(preferences[coordinateFormatKey]),
+                timeFormat = TimeFormatPreference.fromName(preferences[timeFormatKey]),
                 customTimezoneId = preferences[customTimezoneIdKey],
                 atmosphericConditions = AtmosphericConditions(
                     cloudCoverPercent = (preferences[cloudCoverPercentKey] ?: 0).coerceIn(0, 100),
                     cloudType = CloudType.fromName(preferences[cloudTypeKey]),
                     groundSurface = GroundSurface.fromName(preferences[groundSurfaceKey]),
+                ),
+                unitSystem = MeasurementUnitSystem.fromName(preferences[unitSystemKey]),
+                customUnits = ResolvedUnits(
+                    useMiles = preferences[customUseMilesKey] ?: false,
+                    useFeet = preferences[customUseFeetKey] ?: false,
+                    useFootCandles = preferences[customUseFootCandlesKey] ?: false,
+                    useSquareFeet = preferences[customUseSquareFeetKey] ?: false,
+                ),
+                lightPhasePreferences = LightPhasePreferences(
+                    goldenHourUpper = (preferences[goldenHourUpperKey] ?: 10.5).coerceIn(4.0, 14.0),
+                    pinkHourLower = (preferences[pinkHourLowerKey] ?: -3.5).coerceIn(-5.0, -2.0),
+                    blueHourLower = (preferences[blueHourLowerKey] ?: -6.5).coerceIn(-10.0, -4.5),
+                    alpenglowUpper = alpenglowHalf,
+                    alpenglowLower = -alpenglowHalf,
                 ),
             )
         }
@@ -276,6 +405,12 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    suspend fun setTimeFormat(format: TimeFormatPreference) {
+        context.dataStore.edit { preferences ->
+            preferences[timeFormatKey] = format.name
+        }
+    }
+
     suspend fun setCustomTimezoneId(timezoneId: String?) {
         context.dataStore.edit { preferences ->
             if (timezoneId.isNullOrBlank()) {
@@ -291,6 +426,30 @@ class SettingsDataStore(private val context: Context) {
             preferences[cloudCoverPercentKey] = conditions.clampedCloudCover
             preferences[cloudTypeKey] = conditions.cloudType.name
             preferences[groundSurfaceKey] = conditions.groundSurface.name
+        }
+    }
+
+    suspend fun setUnitSystem(unitSystem: MeasurementUnitSystem) {
+        context.dataStore.edit { preferences ->
+            preferences[unitSystemKey] = unitSystem.name
+        }
+    }
+
+    suspend fun setCustomUnits(units: ResolvedUnits) {
+        context.dataStore.edit { preferences ->
+            preferences[customUseMilesKey] = units.useMiles
+            preferences[customUseFeetKey] = units.useFeet
+            preferences[customUseFootCandlesKey] = units.useFootCandles
+            preferences[customUseSquareFeetKey] = units.useSquareFeet
+        }
+    }
+
+    suspend fun setLightPhasePreferences(prefs: LightPhasePreferences) {
+        context.dataStore.edit { preferences ->
+            preferences[goldenHourUpperKey] = prefs.goldenHourUpper.coerceIn(4.0, 14.0)
+            preferences[pinkHourLowerKey] = prefs.pinkHourLower.coerceIn(-5.0, -2.0)
+            preferences[blueHourLowerKey] = prefs.blueHourLower.coerceIn(-10.0, -4.5)
+            preferences[alpenglowHalfWidthKey] = prefs.alpenglowUpper.coerceIn(1.0, 4.0)
         }
     }
 }

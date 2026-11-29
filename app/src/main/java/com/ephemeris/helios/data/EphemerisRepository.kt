@@ -4,6 +4,7 @@ import com.ephemeris.helios.ui.composables.cards.ChartArrays
 import com.ephemeris.helios.ui.composables.cards.X_SIZE
 import com.ephemeris.helios.ui.composables.cards.generateMoonData
 import com.ephemeris.helios.ui.composables.cards.generateSunData
+import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.LiveUpdatesData
 import com.ephemeris.helios.utils.calc.LunarEphemeris
@@ -127,6 +128,14 @@ private data class DailyCacheKey(
     val date: LocalDate,
     val zoneId: ZoneId,
     val conditions: AtmosphericConditions,
+    val lightPhasePrefs: LightPhasePreferences,
+)
+
+private data class DailyQueryParams(
+    val coords: Coordinates,
+    val time: ZonedDateTime,
+    val conditions: AtmosphericConditions,
+    val lightPhasePrefs: LightPhasePreferences,
 )
 
 private data class LiveQueryParams(
@@ -185,6 +194,10 @@ class EphemerisRepository(
         .map { it.atmosphericConditions }
         .distinctUntilChanged()
 
+    private val lightPhasePrefsFlow = settingsDataStore.settingsFlow
+        .map { it.lightPhasePreferences }
+        .distinctUntilChanged()
+
     init {
         // 1. Daily ephemeris & 1441-point chart arrays:
         scope.launch {
@@ -193,17 +206,21 @@ class EphemerisRepository(
                     locationRepository.coordinates.filterNotNull(),
                     timeRepository.currentTime,
                     atmosphericConditionsFlow,
-                ) { coords, time, conditions -> Triple(coords, time, conditions) }
-                    .distinctUntilChanged { (oldCoords, oldTime, oldCond), (newCoords, newTime, newCond) ->
-                        oldCoords == newCoords &&
-                            oldTime.toLocalDate() == newTime.toLocalDate() &&
-                            oldTime.zone == newTime.zone &&
-                            oldCond == newCond
+                    lightPhasePrefsFlow,
+                ) { coords, time, conditions, lightPrefs ->
+                    DailyQueryParams(coords, time, conditions, lightPrefs)
+                }
+                    .distinctUntilChanged { old, new ->
+                        old.coords == new.coords &&
+                            old.time.toLocalDate() == new.time.toLocalDate() &&
+                            old.time.zone == new.time.zone &&
+                            old.conditions == new.conditions &&
+                            old.lightPhasePrefs == new.lightPhasePrefs
                     }
                     .conflate()
-                    .collect { (coords, targetTime, conditions) ->
+                    .collect { (coords, targetTime, conditions, lightPrefs) ->
                         val localDate = targetTime.toLocalDate()
-                        val dailyKey = DailyCacheKey(coords, localDate, targetTime.zone, conditions)
+                        val dailyKey = DailyCacheKey(coords, localDate, targetTime.zone, conditions, lightPrefs)
                         if (dailyKey == lastPublishedDailyKey && _dailyData.value != null) {
                             return@collect
                         }
@@ -238,10 +255,15 @@ class EphemerisRepository(
                         // Run Sun and Moon daily math in parallel across CPU cores
                         val bundle = coroutineScope {
                             val sunDeferred = async {
-                                val events = SolarEphemeris.calculateDailyEvents(targetTime, coords)
+                                val events = SolarEphemeris.calculateDailyEvents(
+                                    time = targetTime,
+                                    coordinates = coords,
+                                    prefs = lightPrefs,
+                                )
                                 val durations = SolarEphemeris.calculateDailyDurations(
                                     events = events,
                                     coordinates = coords,
+                                    prefs = lightPrefs,
                                     time = targetTime,
                                 )
                                 val peakMetrics = SunMetrics.calculateMetrics(

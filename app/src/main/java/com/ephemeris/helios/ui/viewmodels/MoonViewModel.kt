@@ -7,13 +7,16 @@ import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.MoonDailyData
 import com.ephemeris.helios.data.MoonUiData
 import com.ephemeris.helios.data.TimeRepository
+import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.LocalDayTimeline
 import com.ephemeris.helios.utils.calc.MoonLiveSnapshot
 import com.ephemeris.helios.utils.datastore.AppSettings
+import com.ephemeris.helios.utils.datastore.MeasurementUnitSystem
 import com.ephemeris.helios.utils.datastore.MoonColorTempMode
 import com.ephemeris.helios.utils.datastore.MoonDeclinationMode
 import com.ephemeris.helios.utils.datastore.MoonDistanceUnit
 import com.ephemeris.helios.utils.datastore.MoonIlluminanceMode
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.location.Coordinates
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +34,9 @@ data class MoonUiState(
     val colorTempMode: MoonColorTempMode = MoonColorTempMode.PURKINJE,
     val declinationMode: MoonDeclinationMode = MoonDeclinationMode.GEOCENTRIC,
     val distanceUnit: MoonDistanceUnit = MoonDistanceUnit.KM,
+    val atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+    val unitSystem: MeasurementUnitSystem = MeasurementUnitSystem.SYSTEM,
+    val customUnits: ResolvedUnits = ResolvedUnits.METRIC,
 )
 
 class MoonViewModel(
@@ -121,6 +127,9 @@ class MoonViewModel(
             colorTempMode = settings.moonColorTempMode,
             declinationMode = settings.moonDeclinationMode,
             distanceUnit = settings.moonDistanceUnit,
+            atmosphericConditions = settings.atmosphericConditions,
+            unitSystem = settings.unitSystem,
+            customUnits = settings.customUnits,
         )
     }
 }

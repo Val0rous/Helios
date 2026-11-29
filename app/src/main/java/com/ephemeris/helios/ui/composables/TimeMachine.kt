@@ -1,7 +1,6 @@
 package com.ephemeris.helios.ui.composables
 
 import android.graphics.Bitmap
-import android.text.format.DateFormat
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.rememberSplineBasedDecay
@@ -77,6 +76,7 @@ import com.ephemeris.helios.ui.theme.ColorSchemeVariant
 import com.ephemeris.helios.ui.theme.MaterialColors
 import com.ephemeris.helios.ui.theme.rememberSeedColorScheme
 import com.ephemeris.helios.utils.LightPhasePreferences
+import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.TimeMachineFilter
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.location.Coordinates
@@ -103,13 +103,16 @@ fun TimeMachine(
     onTimeChange: (ZonedDateTime) -> Unit,
     onAutoUpdateChange: (Boolean) -> Unit,
     onResetToNow: () -> Unit = { onAutoUpdateChange(true) },
+    lightPhasePreferences: LightPhasePreferences = LightPhasePreferences(),
 ) {
     val context = LocalContext.current
     val locale = LocalLocale.current.platformLocale
-    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    val is24Hour = LocalIs24HourFormat.current
     val dayOfWeekFormatter = remember(locale) { DateTimeFormatter.ofPattern("EEE", locale) }
     val dateFormatter = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale) }
-    val timeFormatter = remember(locale) { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale) }
+    val timeFormatter = remember(is24Hour, locale) {
+        DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a", locale)
+    }
     val hourTickFormatter = remember(is24Hour, locale) {
         DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a", locale)
     }
@@ -453,6 +456,7 @@ fun TimeMachine(
                                 cols = cols,
                                 latitudeDeg = coordinates.latitude,
                                 horizonAlt = coordinates.sunApparentHorizonAlt,
+                                prefs = lightPhasePreferences,
                             )
 
                             val colWidthPx = stepMillis.toFloat() / millisPerPixel
@@ -496,7 +500,11 @@ fun TimeMachine(
 
                                 // Calculate the exact solar altitude at this specific time anchor
                                 val altitude = SolarEphemeris.calculatePosition(currentAnchor, coordinates).altitude
-                                val color = SolarColorMap.getColorForAltitude(altitude, coordinates.sunApparentHorizonAlt)
+                                val color = SolarColorMap.getColorForAltitude(
+                                    altitude = altitude,
+                                    horizonAlt = coordinates.sunApparentHorizonAlt,
+                                    prefs = lightPhasePreferences,
+                                )
 
                                 // Compose brushes require strictly ascending fractions
                                 if (stops.isEmpty() || fraction > stops.last().first) {
@@ -723,20 +731,24 @@ object SolarColorMap {
     private const val LUT_SIZE = 1081
 
     private var cachedHorizonAlt: Double = Double.NaN
+    private var cachedPrefs: LightPhasePreferences? = null
     private var cachedAlts: DoubleArray = DoubleArray(0)
     private var cachedColors: Array<Color> = emptyArray()
     private var cachedArgbLut: IntArray = IntArray(0)
 
-    private fun ensureNodesCached(horizonAlt: Double) {
-        if (horizonAlt == cachedHorizonAlt && cachedAlts.isNotEmpty()) return
+    private fun ensureNodesCached(
+        horizonAlt: Double,
+        prefs: LightPhasePreferences = LightPhasePreferences(),
+    ) {
+        val effectivePrefs = prefs.copy(apparentHorizonAlt = horizonAlt)
+        if (horizonAlt == cachedHorizonAlt && effectivePrefs == cachedPrefs && cachedAlts.isNotEmpty()) return
 
-        val prefs = LightPhasePreferences(apparentHorizonAlt = horizonAlt)
-        val blueStart = prefs.blueHourRange.start
-        val blueEnd = prefs.blueHourRange.endInclusive
-        val pinkStart = prefs.pinkHourRange.start
-        val pinkEnd = prefs.pinkHourRange.endInclusive
-        val goldenStart = prefs.goldenHourRange.start
-        val goldenEnd = prefs.goldenHourRange.endInclusive
+        val blueStart = effectivePrefs.blueHourRange.start
+        val blueEnd = effectivePrefs.blueHourRange.endInclusive
+        val pinkStart = effectivePrefs.pinkHourRange.start
+        val pinkEnd = effectivePrefs.pinkHourRange.endInclusive
+        val goldenStart = effectivePrefs.goldenHourRange.start
+        val goldenEnd = effectivePrefs.goldenHourRange.endInclusive
 
         val nodes = ArrayList<Pair<Double, Color>>(9)
         nodes.add(NIGHT to MaterialColors.Gray900)
@@ -769,6 +781,7 @@ object SolarColorMap {
         cachedAlts = DoubleArray(nodes.size) { nodes[it].first }
         cachedColors = Array(nodes.size) { nodes[it].second }
         cachedHorizonAlt = horizonAlt
+        cachedPrefs = effectivePrefs
         cachedArgbLut = IntArray(LUT_SIZE) { i ->
             val alt = NIGHT + (i / LUT_SCALE)
             sampleColorFromCachedNodes(alt).toArgb()
@@ -792,13 +805,20 @@ object SolarColorMap {
         return colors[colors.lastIndex]
     }
 
-    fun getColorForAltitude(altitude: Double, horizonAlt: Double): Color {
-        ensureNodesCached(horizonAlt)
+    fun getColorForAltitude(
+        altitude: Double,
+        horizonAlt: Double,
+        prefs: LightPhasePreferences = LightPhasePreferences(),
+    ): Color {
+        ensureNodesCached(horizonAlt, prefs)
         return sampleColorFromCachedNodes(altitude)
     }
 
-    fun getArgbLut(horizonAlt: Double): IntArray {
-        ensureNodesCached(horizonAlt)
+    fun getArgbLut(
+        horizonAlt: Double,
+        prefs: LightPhasePreferences = LightPhasePreferences(),
+    ): IntArray {
+        ensureNodesCached(horizonAlt, prefs)
         return cachedArgbLut
     }
 
@@ -831,6 +851,7 @@ private class YearRibbonCache {
     private var cachedCols: Int = 0
     private var cachedLat: Double = Double.NaN
     private var cachedHorizonAlt: Double = Double.NaN
+    private var cachedPrefs: LightPhasePreferences? = null
     private var pixels: IntArray = IntArray(0)
     private var cachedImage: ImageBitmap? = null
 
@@ -839,13 +860,15 @@ private class YearRibbonCache {
         cols: Int,
         latitudeDeg: Double,
         horizonAlt: Double,
+        prefs: LightPhasePreferences = LightPhasePreferences(),
     ): ImageBitmap {
         val existing = cachedImage
         if (existing != null &&
             anchorStartMillis == cachedAnchorStartMillis &&
             cols == cachedCols &&
             latitudeDeg == cachedLat &&
-            horizonAlt == cachedHorizonAlt
+            horizonAlt == cachedHorizonAlt &&
+            prefs == cachedPrefs
         ) {
             return existing
         }
@@ -858,7 +881,7 @@ private class YearRibbonCache {
         val latRad = Math.toRadians(latitudeDeg)
         val sinLat = sin(latRad)
         val cosLat = cos(latRad)
-        val lut = SolarColorMap.getArgbLut(horizonAlt)
+        val lut = SolarColorMap.getArgbLut(horizonAlt, prefs)
 
         for (col in 0 until cols) {
             val colMillis = anchorStartMillis + col * STEP_MILLIS
@@ -882,6 +905,7 @@ private class YearRibbonCache {
         cachedCols = cols
         cachedLat = latitudeDeg
         cachedHorizonAlt = horizonAlt
+        cachedPrefs = prefs
         cachedImage = image
         return image
     }

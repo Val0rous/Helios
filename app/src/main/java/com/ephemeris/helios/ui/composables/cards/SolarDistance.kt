@@ -39,6 +39,7 @@ import com.ephemeris.helios.ui.composables.entries.MetricModePill
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.datastore.DistanceUnit
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 
@@ -75,6 +76,7 @@ fun SolarDistance(
     currentTime: ZonedDateTime,
     modifier: Modifier = Modifier,
     distanceUnit: DistanceUnit = DistanceUnit.KM,
+    resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
     onToggleUnit: () -> Unit = {},
 ) {
     val locale = LocalLocale.current.platformLocale
@@ -109,11 +111,11 @@ fun SolarDistance(
         else -> null
     }
 
-    // AU displays 6 decimal places (e.g., "0.988502"); km displays 3 decimal places as "147.950M km"
+    // AU displays 6 decimal places (e.g., "0.988502"); km/mi displays 3 decimal places as "147.950M km" / "91.932M mi"
     val formattedNumber = if (distanceUnit == DistanceUnit.AU) {
         String.format(locale, "%.6f", currentDistanceAu)
     } else {
-        String.format(locale, "%.3f", currentDistanceKm / 1_000_000.0)
+        String.format(locale, "%.3f", resolvedUnits.kmToDisplay(currentDistanceKm) / 1_000_000.0)
     }
 
     /*
@@ -201,7 +203,7 @@ fun SolarDistance(
                             ) {
                                 append("M")
                             }
-                            append(" km")
+                            append(" ${resolvedUnits.distanceShortLabel}")
                         }
                     },
                     style = MaterialTheme.typography.labelLarge.copy(
@@ -258,7 +260,7 @@ fun SolarDistance(
                     .padding(end = 4.dp),
             )
             MetricModePill(
-                label = distanceUnit.label,
+                label = if (distanceUnit == DistanceUnit.AU) "AU" else resolvedUnits.distanceShortLabel,
                 onClick = onToggleUnit,
             )
         }

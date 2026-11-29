@@ -7,6 +7,7 @@ import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.SunDailyData
 import com.ephemeris.helios.data.SunUiData
 import com.ephemeris.helios.data.TimeRepository
+import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.LocalDayTimeline
 import com.ephemeris.helios.utils.calc.SunLiveSnapshot
 import com.ephemeris.helios.utils.datastore.AppSettings
@@ -14,6 +15,8 @@ import com.ephemeris.helios.utils.datastore.ColorTempMode
 import com.ephemeris.helios.utils.datastore.DistanceUnit
 import com.ephemeris.helios.utils.datastore.IlluminanceMode
 import com.ephemeris.helios.utils.datastore.IrradianceMode
+import com.ephemeris.helios.utils.datastore.MeasurementUnitSystem
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.getSunPhase
 import com.ephemeris.helios.utils.location.Coordinates
@@ -32,6 +35,9 @@ data class SunUiState(
     val illuminanceMode: IlluminanceMode = IlluminanceMode.GLOBAL,
     val colorTempMode: ColorTempMode = ColorTempMode.DIRECT,
     val distanceUnit: DistanceUnit = DistanceUnit.KM,
+    val atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+    val unitSystem: MeasurementUnitSystem = MeasurementUnitSystem.SYSTEM,
+    val customUnits: ResolvedUnits = ResolvedUnits.METRIC,
 )
 
 class SunViewModel(
@@ -133,6 +139,9 @@ class SunViewModel(
             illuminanceMode = settings.illuminanceMode,
             colorTempMode = settings.colorTempMode,
             distanceUnit = settings.distanceUnit,
+            atmosphericConditions = settings.atmosphericConditions,
+            unitSystem = settings.unitSystem,
+            customUnits = settings.customUnits,
         )
     }
 }

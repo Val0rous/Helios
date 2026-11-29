@@ -45,6 +45,7 @@ import com.ephemeris.helios.ui.composables.entries.HeaderEntry
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.utils.calc.SolarEphemeris
+import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.formatDuration
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
@@ -651,10 +652,11 @@ private fun TwilightSlotChip(
     val durationSize = if (isTriple) 9.5.sp else 11.sp
     val nowFontSize = if (isTriple) 7.5.sp else 8.5.sp
 
+    val is24Hour = LocalIs24HourFormat.current
     val rangeText = if (stage.isAllDay) {
         buildAnnotatedString { append("All day") }
     } else {
-        val (startStr, endStr) = formatDecimalHourRange(stage.startHour, stage.endHour, locale)
+        val (startStr, endStr) = formatDecimalHourRange(stage.startHour, stage.endHour, locale, is24Hour)
         buildAnnotatedString {
             append(startStr)
             withStyle(

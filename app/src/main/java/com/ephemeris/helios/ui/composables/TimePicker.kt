@@ -1,7 +1,6 @@
 package com.ephemeris.helios.ui.composables
 
 import android.content.Context
-import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +28,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ephemeris.helios.R
+import com.ephemeris.helios.utils.LocalIs24HourFormat
 import java.time.ZonedDateTime
 import kotlin.math.exp
 
@@ -43,7 +43,7 @@ fun TimePicker(
     context: Context
 ) {
     if (showTimePicker) {
-        val is24Hour = DateFormat.is24HourFormat(context)
+        val is24Hour = LocalIs24HourFormat.current
         val timePickerState = rememberTimePickerState(
             initialHour = time.hour,
             initialMinute = time.minute,

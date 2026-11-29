@@ -52,6 +52,7 @@ import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.utils.EphemerisType
 import com.ephemeris.helios.utils.calc.RiseSetEvent
+import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.formatAzimuth
 import com.ephemeris.helios.utils.formatDecimalHours
 import com.ephemeris.helios.utils.formatDuration
@@ -320,7 +321,8 @@ private fun SingleEventContent(
     riseIconTint: Color,
     setIconTint: Color,
 ) {
-    val formattedTime = event.timeHour.formatDecimalHours()
+    val is24Hour = LocalIs24HourFormat.current
+    val formattedTime = event.timeHour.formatDecimalHours(is24Hour, locale)
     val formattedAzimuth = event.azimuth.formatAzimuth(locale)
     val missingLabel = when (type) {
         EphemerisType.SUN -> if (event.isRise) "No sunset" else "No sunrise"
@@ -407,6 +409,7 @@ private fun TwoEventsContent(
         alignment = LineHeightStyle.Alignment.Center,
         trim = LineHeightStyle.Trim.Both,
     )
+    val is24Hour = LocalIs24HourFormat.current
     Column(
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
@@ -415,7 +418,7 @@ private fun TwoEventsContent(
             .padding(horizontal = 2.dp),
     ) {
         events.forEach { event ->
-            val formattedTime = event.timeHour.formatDecimalHours()
+            val formattedTime = event.timeHour.formatDecimalHours(is24Hour, locale)
             val formattedAzimuth = event.azimuth.formatAzimuth(locale)
 
             Row(
@@ -491,12 +494,13 @@ private fun MultiEventsContent(
     riseIconTint: Color,
     setIconTint: Color,
 ) {
+    val is24Hour = LocalIs24HourFormat.current
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         modifier = Modifier.fillMaxWidth(),
     ) {
         events.forEach { event ->
-            val formattedTime = event.timeHour.formatDecimalHours()
+            val formattedTime = event.timeHour.formatDecimalHours(is24Hour, locale)
             val formattedAzimuth = event.azimuth.formatAzimuth(locale)
 
             Row(

@@ -77,6 +77,7 @@ import com.ephemeris.helios.ui.composables.entries.MetricModePill
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.utils.datastore.CoordinateFormat
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.dmsToDecimal
 import com.ephemeris.helios.utils.formatDecimalDegrees
 import com.ephemeris.helios.utils.formatLatitude
@@ -105,6 +106,7 @@ fun LocationBottomSheet(
     onShowBottomSheetChange: (Boolean) -> Unit,
     isTracking: Boolean,
     onToggleTracking: (Boolean) -> Unit,
+    resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
 ) {
     var isEditing by remember { mutableStateOf(false) }
     var showTimezoneDialog by remember { mutableStateOf(false) }
@@ -170,6 +172,7 @@ fun LocationBottomSheet(
                                 onSaveCoordinates(newCoords, false, autoElevation)
                                 isEditing = false
                             },
+                            resolvedUnits = resolvedUnits,
                         )
                     } else {
                         LocationDetailsContent(
@@ -183,6 +186,7 @@ fun LocationBottomSheet(
                             onTimeZoneClick = { showTimezoneDialog = true },
                             onOpenLocationList = {},
                             onEditCoordinates = { isEditing = true },
+                            resolvedUnits = resolvedUnits,
                         )
                     }
                 }
@@ -231,6 +235,7 @@ internal fun EditCoordinatesContent(
     onToggleCoordinateFormat: () -> Unit,
     onBack: () -> Unit,
     onSave: (Coordinates, Boolean) -> Unit,
+    resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
 ) {
     val initialLatDms = remember(coordinates) { coordinates.latitude.toDmsCoordinate(secondsDecimals = 2) }
     val initialLonDms = remember(coordinates) { coordinates.longitude.toDmsCoordinate(secondsDecimals = 2) }
@@ -248,8 +253,10 @@ internal fun EditCoordinatesContent(
     var lonSec by remember(coordinates) { mutableStateOf(initialLonDms.seconds.printRounded(decimals = 2)) }
     var lonIsEast by remember(coordinates) { mutableStateOf(initialLonDms.isPositive) }
 
-    val initialAltText = remember(coordinates) { coordinates.altitude.printRounded(decimals = 1) }
-    var altInput by remember(coordinates) { mutableStateOf(initialAltText) }
+    val initialAltText = remember(coordinates, resolvedUnits) {
+        resolvedUnits.metersToAltitude(coordinates.altitude).printRounded(decimals = 1)
+    }
+    var altInput by remember(coordinates, resolvedUnits) { mutableStateOf(initialAltText) }
 
     var lastSyncedFormat by remember { mutableStateOf(coordinateFormat) }
     LaunchedEffect(coordinateFormat) {
@@ -293,11 +300,12 @@ internal fun EditCoordinatesContent(
     } else {
         lonInput.toDoubleOrNull()?.takeIf { it in -180.0..180.0 }
     }
-    val altDouble = if (altInput.isBlank()) null else altInput.toDoubleOrNull()
+    val altInputDouble = if (altInput.isBlank()) null else altInput.toDoubleOrNull()
+    val altMeters = altInputDouble?.let { resolvedUnits.altitudeToMeters(it) }
 
     val isLatError = resolvedLat == null
     val isLonError = resolvedLon == null
-    val isAltError = altInput.isNotBlank() && (altDouble == null || altDouble !in -500.0..20000.0)
+    val isAltError = altInput.isNotBlank() && (altMeters == null || altMeters !in -500.0..20000.0)
     val isSaveEnabled = !isLatError && !isLonError && !isAltError
 
     val signedDecimalRegex = remember { Regex("^-?[0-9]*\\.?[0-9]*$") }
@@ -429,10 +437,14 @@ internal fun EditCoordinatesContent(
                 val normalized = raw.replace(',', '.')
                 if (normalized.matches(signedDecimalRegex)) altInput = normalized
             },
-            fieldLabel = "Meters (m)",
+            fieldLabel = if (resolvedUnits.useFeet) "Feet (ft)" else "Meters (m)",
             placeholder = "Auto",
             isError = isAltError,
-            errorText = "Must be between -500 m and 20,000 m",
+            errorText = if (resolvedUnits.useFeet) {
+                "Must be between -1,640 ft and 65,600 ft"
+            } else {
+                "Must be between -500 m and 20,000 m"
+            },
             textStyle = numericInputStyle,
         )
 
@@ -442,7 +454,7 @@ internal fun EditCoordinatesContent(
             onClick = {
                 val altExplicitlyEdited = altInput.isNotBlank() && altInput != initialAltText
                 onSave(
-                    Coordinates(resolvedLat!!, resolvedLon!!, altDouble ?: coordinates.altitude),
+                    Coordinates(resolvedLat!!, resolvedLon!!, altMeters ?: coordinates.altitude),
                     !altExplicitlyEdited,
                 )
             },
@@ -627,6 +639,7 @@ internal fun LocationDetailsContent(
     onTimeZoneClick: () -> Unit,
     onOpenLocationList: () -> Unit,
     onEditCoordinates: () -> Unit,
+    resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
     mapContent: @Composable () -> Unit = {
         MapCard(
             location = coordinates,
@@ -882,7 +895,7 @@ internal fun LocationDetailsContent(
                         )
                     }
                     Text(
-                        text = "${coordinates.altitude.printRounded(decimals = 1)} m",
+                        text = "${resolvedUnits.metersToAltitude(coordinates.altitude).printRounded(decimals = 1)} ${resolvedUnits.altitudeShortLabel}",
                         style = detailValueStyle,
                         color = MaterialTheme.colorScheme.onSurface,
                     )

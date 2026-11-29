@@ -1,0 +1,2274 @@
+package com.ephemeris.helios.utils.calc
+
+import com.ephemeris.helios.utils.datastore.ColorTempMode
+import com.ephemeris.helios.utils.datastore.IlluminanceMode
+import com.ephemeris.helios.utils.datastore.IrradianceMode
+import com.ephemeris.helios.utils.datastore.MoonColorTempMode
+import com.ephemeris.helios.utils.datastore.MoonIlluminanceMode
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
+import com.ephemeris.helios.utils.location.Coordinates
+import com.ephemeris.helios.utils.location.estimateHistoricalOzone
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
+import kotlin.math.*
+
+/** Timeframe selector for main Elevation / Trajectory charts. */
+enum class ChartTimeframe(val shortLabel: String) {
+    DAILY("D"),
+    MONTHLY("M"),
+    YEARLY("Y"),
+}
+
+/** Timeframe selector for Lunar Illumination detail chart. */
+enum class IlluminationTimeframe(val shortLabel: String) {
+    DAILY("D"),
+    WEEKLY("W"),
+    MONTHLY("M"),
+    YEARLY("Y"),
+}
+
+/** Generic 1D series for Daily / Weekly / Monthly / Yearly metric charts. */
+data class MetricSeries(
+    val xValues: FloatArray,
+    val yValues: FloatArray,
+    val minX: Float,
+    val maxX: Float,
+    val currentX: Float,
+    val currentY: Float,
+    val xTicks: List<Pair<Float, String>>,
+    val unit: String,
+    val minValue: Float = yValues.filter { it.isFinite() }.minOrNull() ?: 0f,
+    val maxValue: Float = yValues.filter { it.isFinite() }.maxOrNull() ?: 1f,
+)
+
+/** Trajectory curve (Azimuth 0..360° vs Altitude -90..90°). */
+data class TrajectoryCurve(
+    val label: String,
+    val azimuths: FloatArray,
+    val altitudes: FloatArray,
+)
+
+/** Yearly or Monthly Trajectory overlay bundle (extremes + equinox/equator + today). */
+data class PeriodTrajectoryData(
+    val highExtreme: TrajectoryCurve,
+    val lowExtreme: TrajectoryCurve,
+    val middleCurve: TrajectoryCurve?,
+    val todayCurve: TrajectoryCurve,
+    val shiftToNorthCenter: Boolean,
+    val horizonAltDeg: Float,
+)
+
+/** Yearly Sun Rise/Set, TimeMachine Photo-Light heatmap, and Stacked Daylight/Twilight data. */
+data class YearlySunRiseSetData(
+    val year: Int,
+    val dayCount: Int,
+    val currentDayIndex: Int,
+    /** Sunrise hour (0..24) or NaN if polar day/night. */
+    val sunriseHours: FloatArray,
+    /** Sunset hour (0..24) or NaN if polar day/night. */
+    val sunsetHours: FloatArray,
+    /** True if the Sun remains above the horizon all day. */
+    val isPolarDay: BooleanArray,
+    /** Stacked daily duration components (each sums with others to 24.0h). */
+    val daylightHours: FloatArray,
+    val civilHours: FloatArray,
+    val nauticalHours: FloatArray,
+    val astroHours: FloatArray,
+    val nightHours: FloatArray,
+    /** Vertical samples per day for the photo-light heatmap (00:00..24:00). */
+    val photoRows: Int,
+    /** Flattened [day * photoRows + row] solar altitudes in degrees for SolarColorMap rendering. */
+    val photoAltitudeGrid: FloatArray,
+    val horizonAltDeg: Float,
+)
+
+/** Yearly Moon Rise/Set and daily uptime data. */
+data class YearlyMoonRiseSetData(
+    val year: Int,
+    val dayCount: Int,
+    val currentDayIndex: Int,
+    val moonriseHours: FloatArray,
+    val moonsetHours: FloatArray,
+    val uptimeHours: FloatArray,
+    val isUpAllDay: BooleanArray,
+)
+
+/** Daily angular velocity bundle: °/min curve, 24-hour °/h histogram, and Δv/min 2nd derivative. */
+data class DailyVelocityData(
+    val hours: FloatArray,
+    val degPerMin: FloatArray,
+    val hourlyDeltaBars: FloatArray, // size 24: net elevation change (deg) in each hour [h, h+1]
+    val accelDegPerMin2: FloatArray, // 2nd derivative: Δ(°/min) per minute
+    val currentHour: Float,
+    val currentDegPerMin: Float,
+    val currentAccelDegPerMin2: Float,
+)
+
+/** Yearly Equation of Time curve with zero-crossing day indices & extrema. */
+data class YearlyEotData(
+    val year: Int,
+    val dayCount: Int,
+    val currentDayIndex: Int,
+    val eotMinutes: FloatArray,
+    val currentEotMinutes: Float,
+    val zeroCrossingDays: List<Float>,
+    val maxFastMinutes: Float,
+    val maxSlowMinutes: Float,
+)
+
+/** Orbital snapshot for realistic top-down Keplerian ellipse visualization. */
+data class OrbitSnapshot(
+    val isLunar: Boolean,
+    val eccentricity: Double,
+    val trueAnomalyDeg: Double, // 0° = perihelion/perigee, 180° = aphelion/apogee
+    val currentDistanceKm: Double,
+    val minDistanceKm: Double,
+    val maxDistanceKm: Double,
+    val meanDistanceKm: Double,
+    val nearLabel: String, // "Perihelion" / "Perigee"
+    val farLabel: String,  // "Aphelion" / "Apogee"
+    val nearDateLabel: String,
+    val farDateLabel: String,
+    val centerBodyLabel: String, // "Sun" / "Earth"
+    val orbitingBodyLabel: String, // "Earth" / "Moon"
+)
+
+/** Lunar phase event marker along an Illumination D/W/M/Y series. */
+data class IlluminationPhaseMarker(
+    val x: Float,
+    val y: Float,
+    val label: String,
+    val phase: MoonMetrics.LunarPhase,
+)
+
+data class LunarIlluminationData(
+    val series: MetricSeries,
+    val markers: List<IlluminationPhaseMarker>,
+)
+
+/** Interactive Solar Panel yield simulation result. */
+data class SolarPanelConfig(
+    val tiltDeg: Float = 30f,
+    val azimuthDeg: Float = 180f, // 180° = South, 0° = North
+    val panelPowerW: Float = 400f,
+    val panelCount: Int = 8,
+    val totalAreaM2: Float = 16f,
+    val useAreaMode: Boolean = false,
+    val efficiencyPercent: Float = 85f, // System perf ratio in Panel mode, or module+sys % in Area mode
+)
+
+data class SolarPanelYieldResult(
+    val livePoaWm2: Double,
+    val liveOutputW: Double,
+    val todayPoaKwhPerM2: Double,
+    val todayYieldKwh: Double,
+    val estimatedAnnualKwh: Double,
+    val optimalTiltDeg: Double,
+    val dailyHours: FloatArray,
+    val dailyOutputW: FloatArray,
+)
+
+/**
+ * Pure-Kotlin astronomical engine for Monthly & Yearly top charts and clickable metric detail views.
+ */
+object YearlyChartEngine {
+
+    const val KM_PER_AU = 149_597_870.7
+    const val KM_PER_LD = 384_400.0
+    private const val EARTH_RADIUS_KM = 6378.14
+    private const val MONTH_LABELS = "JFMAMJJASOND"
+    private val MONTH_NAMES = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    // =========================================================================
+    // 1. TOP CHARTS: MONTHLY & YEARLY ELEVATION + TRAJECTORY
+    // =========================================================================
+
+    fun computePeriodSunElevation(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        timeframe: ChartTimeframe,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val lat = coordinates.latitude
+        val lon = coordinates.longitude
+
+        return when (timeframe) {
+            ChartTimeframe.MONTHLY -> {
+                val monthLen = date.lengthOfMonth()
+                val firstDay = date.withDayOfMonth(1)
+                val x = FloatArray(monthLen) { (it + 1).toFloat() }
+                val y = FloatArray(monthLen)
+                for (i in 0 until monthLen) {
+                    val d = firstDay.plusDays(i.toLong())
+                    val tz = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+                    val noonHour = approximateSolarNoonHour(d, lon, tz)
+                    val pos = SolarEphemeris.getPositionAtHour(d, noonHour, lat, lon, tz)
+                    y[i] = pos.altitude.toFloat()
+                }
+                val curIdx = (date.dayOfMonth - 1).coerceIn(0, monthLen - 1)
+                val ticks = buildMonthDayTicks(monthLen)
+                MetricSeries(
+                    xValues = x,
+                    yValues = y,
+                    minX = 1f,
+                    maxX = monthLen.toFloat(),
+                    currentX = date.dayOfMonth.toFloat(),
+                    currentY = y[curIdx],
+                    xTicks = ticks,
+                    unit = "°",
+                )
+            }
+
+            else -> {
+                val year = date.year
+                val jan1 = LocalDate.of(year, 1, 1)
+                val dayCount = jan1.lengthOfYear()
+                val x = FloatArray(dayCount) { it.toFloat() }
+                val y = FloatArray(dayCount)
+                for (i in 0 until dayCount) {
+                    val d = jan1.plusDays(i.toLong())
+                    val tz = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+                    val noonHour = approximateSolarNoonHour(d, lon, tz)
+                    val pos = SolarEphemeris.getPositionAtHour(d, noonHour, lat, lon, tz)
+                    y[i] = pos.altitude.toFloat()
+                }
+                val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+                MetricSeries(
+                    xValues = x,
+                    yValues = y,
+                    minX = 0f,
+                    maxX = (dayCount - 1).toFloat(),
+                    currentX = curIdx.toFloat(),
+                    currentY = y[curIdx],
+                    xTicks = buildYearMonthTicks(year),
+                    unit = "°",
+                )
+            }
+        }
+    }
+
+    fun computePeriodMoonElevation(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        timeframe: ChartTimeframe,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+
+        return when (timeframe) {
+            ChartTimeframe.MONTHLY -> {
+                val monthLen = date.lengthOfMonth()
+                val firstDay = date.withDayOfMonth(1)
+                val x = FloatArray(monthLen) { (it + 1).toFloat() }
+                val y = FloatArray(monthLen)
+                for (i in 0 until monthLen) {
+                    val d = firstDay.plusDays(i.toLong())
+                    y[i] = computeLunarDayPeakAltitude(d, zone, coordinates).toFloat()
+                }
+                val curIdx = (date.dayOfMonth - 1).coerceIn(0, monthLen - 1)
+                MetricSeries(
+                    xValues = x,
+                    yValues = y,
+                    minX = 1f,
+                    maxX = monthLen.toFloat(),
+                    currentX = date.dayOfMonth.toFloat(),
+                    currentY = y[curIdx],
+                    xTicks = buildMonthDayTicks(monthLen),
+                    unit = "°",
+                )
+            }
+
+            else -> {
+                val year = date.year
+                val jan1 = LocalDate.of(year, 1, 1)
+                val dayCount = jan1.lengthOfYear()
+                val x = FloatArray(dayCount) { it.toFloat() }
+                val y = FloatArray(dayCount)
+                for (i in 0 until dayCount) {
+                    val d = jan1.plusDays(i.toLong())
+                    y[i] = approximateLunarMaxAltitudeDeg(d, zone, coordinates).toFloat()
+                }
+                val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+                MetricSeries(
+                    xValues = x,
+                    yValues = y,
+                    minX = 0f,
+                    maxX = (dayCount - 1).toFloat(),
+                    currentX = curIdx.toFloat(),
+                    currentY = y[curIdx],
+                    xTicks = buildYearMonthTicks(year),
+                    unit = "°",
+                )
+            }
+        }
+    }
+
+    fun computePeriodSunTrajectory(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        timeframe: ChartTimeframe,
+    ): PeriodTrajectoryData {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+
+        val todayCurve = sampleSunTrajectory(date, zone, coordinates, "Today")
+        return when (timeframe) {
+            ChartTimeframe.MONTHLY -> {
+                val firstDay = date.withDayOfMonth(1)
+                val lastDay = date.withDayOfMonth(date.lengthOfMonth())
+                val midDay = firstDay.plusDays((date.lengthOfMonth() / 2).toLong())
+                val cStart = sampleSunTrajectory(firstDay, zone, coordinates, "${MONTH_NAMES[date.monthValue - 1]} 1")
+                val cEnd = sampleSunTrajectory(lastDay, zone, coordinates, "${MONTH_NAMES[date.monthValue - 1]} ${date.lengthOfMonth()}")
+                val cMid = sampleSunTrajectory(midDay, zone, coordinates, "${MONTH_NAMES[date.monthValue - 1]} ${midDay.dayOfMonth}")
+                val peakStart = cStart.altitudes.maxOrNull() ?: 0f
+                val peakEnd = cEnd.altitudes.maxOrNull() ?: 0f
+                val (high, low) = if (peakStart >= peakEnd) cStart to cEnd else cEnd to cStart
+                val peakIdx = todayCurve.altitudes.indices.maxByOrNull { todayCurve.altitudes[it] } ?: 0
+                val shiftNorth = todayCurve.azimuths[peakIdx] !in 90f..270f
+                PeriodTrajectoryData(
+                    highExtreme = high,
+                    lowExtreme = low,
+                    middleCurve = cMid,
+                    todayCurve = todayCurve,
+                    shiftToNorthCenter = shiftNorth,
+                    horizonAltDeg = coordinates.sunApparentHorizonAlt.toFloat(),
+                )
+            }
+
+            else -> {
+                val junDate = SeasonalEphemeris.getJuneSolstice(year, zone).toLocalDate()
+                val decDate = SeasonalEphemeris.getDecemberSolstice(year, zone).toLocalDate()
+                val eqDate = SeasonalEphemeris.getMarchEquinox(year, zone).toLocalDate()
+
+                val junCurve = sampleSunTrajectory(junDate, zone, coordinates, "Jun Solstice")
+                val decCurve = sampleSunTrajectory(decDate, zone, coordinates, "Dec Solstice")
+                val eqCurve = sampleSunTrajectory(eqDate, zone, coordinates, "Equinox")
+
+                val junPeak = junCurve.altitudes.maxOrNull() ?: 0f
+                val decPeak = decCurve.altitudes.maxOrNull() ?: 0f
+                val (high, low) = if (junPeak >= decPeak) junCurve to decCurve else decCurve to junCurve
+
+                val peakIdx = eqCurve.altitudes.indices.maxByOrNull { eqCurve.altitudes[it] } ?: 0
+                val shiftNorth = if (abs(coordinates.latitude) < 0.5) {
+                    false
+                } else {
+                    eqCurve.azimuths[peakIdx] !in 90f..270f
+                }
+
+                PeriodTrajectoryData(
+                    highExtreme = high,
+                    lowExtreme = low,
+                    middleCurve = eqCurve,
+                    todayCurve = todayCurve,
+                    shiftToNorthCenter = shiftNorth,
+                    horizonAltDeg = coordinates.sunApparentHorizonAlt.toFloat(),
+                )
+            }
+        }
+    }
+
+    fun computePeriodMoonTrajectory(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        timeframe: ChartTimeframe,
+    ): PeriodTrajectoryData {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+
+        val todayCurve = sampleMoonTrajectory(date, zone, coordinates, "Today")
+        val searchDays = if (timeframe == ChartTimeframe.MONTHLY) date.lengthOfMonth() else date.lengthOfYear()
+        val startDate = if (timeframe == ChartTimeframe.MONTHLY) date.withDayOfMonth(1) else LocalDate.of(date.year, 1, 1)
+        val step = if (timeframe == ChartTimeframe.MONTHLY) 1 else 2
+
+        var maxDecDate = startDate
+        var minDecDate = startDate
+        var eqDate = startDate
+        var maxDec = -90.0
+        var minDec = 90.0
+        var minAbsDec = 90.0
+
+        var dIdx = 0
+        while (dIdx < searchDays) {
+            val d = startDate.plusDays(dIdx.toLong())
+            val zdt = d.atTime(12, 0).atZone(zone)
+            val dec = LunarEphemeris.calculateDeclinationDeg(zdt)
+            if (dec > maxDec) {
+                maxDec = dec
+                maxDecDate = d
+            }
+            if (dec < minDec) {
+                minDec = dec
+                minDecDate = d
+            }
+            if (abs(dec) < minAbsDec) {
+                minAbsDec = abs(dec)
+                eqDate = d
+            }
+            dIdx += step
+        }
+
+        val northCurve = sampleMoonTrajectory(maxDecDate, zone, coordinates, "North Lunistice")
+        val southCurve = sampleMoonTrajectory(minDecDate, zone, coordinates, "South Lunistice")
+        val eqCurve = sampleMoonTrajectory(eqDate, zone, coordinates, "Equatorial")
+
+        val northPeak = northCurve.altitudes.maxOrNull() ?: 0f
+        val southPeak = southCurve.altitudes.maxOrNull() ?: 0f
+        val (high, low) = if (northPeak >= southPeak) northCurve to southCurve else southCurve to northCurve
+        val peakIdx = eqCurve.altitudes.indices.maxByOrNull { eqCurve.altitudes[it] } ?: 0
+        val shiftNorth = eqCurve.azimuths[peakIdx] !in 90f..270f
+
+        return PeriodTrajectoryData(
+            highExtreme = high,
+            lowExtreme = low,
+            middleCurve = eqCurve,
+            todayCurve = todayCurve,
+            shiftToNorthCenter = shiftNorth,
+            horizonAltDeg = coordinates.moonApparentHorizonAlt.toFloat(),
+        )
+    }
+
+    // =========================================================================
+    // 2. YEARLY RISE & SET (SUN & MOON)
+    // =========================================================================
+
+    fun computeYearlySunRiseSet(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+    ): YearlySunRiseSetData {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val latRad = Math.toRadians(coordinates.latitude)
+        val sinLat = sin(latRad)
+        val cosLat = cos(latRad)
+        val lon = coordinates.longitude
+        val horizonAlt = coordinates.sunApparentHorizonAlt
+
+        val sunriseHours = FloatArray(dayCount) { Float.NaN }
+        val sunsetHours = FloatArray(dayCount) { Float.NaN }
+        val isPolarDay = BooleanArray(dayCount)
+
+        val daylightHours = FloatArray(dayCount)
+        val civilHours = FloatArray(dayCount)
+        val nauticalHours = FloatArray(dayCount)
+        val astroHours = FloatArray(dayCount)
+        val nightHours = FloatArray(dayCount)
+
+        val photoRows = 96 // 15-minute vertical resolution
+        val photoGrid = FloatArray(dayCount * photoRows)
+
+        for (dayIdx in 0 until dayCount) {
+            val d = jan1.plusDays(dayIdx.toLong())
+            val tzOffset = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+            val posNoon = SolarEphemeris.getPositionAtHour(d, 12.0, coordinates.latitude, lon, tzOffset)
+            val decRad = Math.toRadians(posNoon.declination)
+            val sinDec = sin(decRad)
+            val cosDec = cos(decRad)
+            val eot = posNoon.eotMinutes
+
+            var daySamples = 0
+            var civilSamples = 0
+            var nautSamples = 0
+            var astroSamples = 0
+            var nightSamples = 0
+
+            var prevAlt = Double.NaN
+            var prevHour = 0.0
+            var riseH = Float.NaN
+            var setH = Float.NaN
+            var allAbove = true
+
+            for (row in 0 until photoRows) {
+                val hour = (row + 0.5) * (24.0 / photoRows)
+                val tst = (hour * 60.0) + eot + (4.0 * lon) - (60.0 * tzOffset)
+                var haDeg = (tst / 4.0) - 180.0
+                while (haDeg < -180.0) haDeg += 360.0
+                while (haDeg > 180.0) haDeg -= 360.0
+                val sinAlt = (sinLat * sinDec + cosLat * cosDec * cos(Math.toRadians(haDeg))).coerceIn(-1.0, 1.0)
+                val altDeg = Math.toDegrees(asin(sinAlt))
+
+                photoGrid[dayIdx * photoRows + row] = altDeg.toFloat()
+
+                when {
+                    altDeg >= horizonAlt -> daySamples++
+                    altDeg >= SolarEphemeris.ALT_CIVIL_TWILIGHT -> civilSamples++
+                    altDeg >= SolarEphemeris.ALT_NAUTICAL_TWILIGHT -> nautSamples++
+                    altDeg >= SolarEphemeris.ALT_ASTRONOMICAL_TWILIGHT -> astroSamples++
+                    else -> nightSamples++
+                }
+                if (altDeg < horizonAlt) allAbove = false
+
+                if (!prevAlt.isNaN()) {
+                    val prevDiff = prevAlt - horizonAlt
+                    val curDiff = altDeg - horizonAlt
+                    if (prevDiff < 0.0 && curDiff >= 0.0 && riseH.isNaN()) {
+                        val frac = (-prevDiff / (curDiff - prevDiff)).coerceIn(0.0, 1.0)
+                        riseH = (prevHour + frac * (hour - prevHour)).toFloat()
+                    } else if (prevDiff >= 0.0 && curDiff < 0.0 && setH.isNaN()) {
+                        val frac = (prevDiff / (prevDiff - curDiff)).coerceIn(0.0, 1.0)
+                        setH = (prevHour + frac * (hour - prevHour)).toFloat()
+                    }
+                }
+                prevAlt = altDeg
+                prevHour = hour
+            }
+
+            sunriseHours[dayIdx] = riseH
+            sunsetHours[dayIdx] = setH
+            isPolarDay[dayIdx] = allAbove
+
+            val scale = 24f / photoRows
+            daylightHours[dayIdx] = daySamples * scale
+            civilHours[dayIdx] = civilSamples * scale
+            nauticalHours[dayIdx] = nautSamples * scale
+            astroHours[dayIdx] = astroSamples * scale
+            nightHours[dayIdx] = nightSamples * scale
+        }
+
+        return YearlySunRiseSetData(
+            year = year,
+            dayCount = dayCount,
+            currentDayIndex = (date.dayOfYear - 1).coerceIn(0, dayCount - 1),
+            sunriseHours = sunriseHours,
+            sunsetHours = sunsetHours,
+            isPolarDay = isPolarDay,
+            daylightHours = daylightHours,
+            civilHours = civilHours,
+            nauticalHours = nauticalHours,
+            astroHours = astroHours,
+            nightHours = nightHours,
+            photoRows = photoRows,
+            photoAltitudeGrid = photoGrid,
+            horizonAltDeg = horizonAlt.toFloat(),
+        )
+    }
+
+    fun computeYearlyMoonRiseSet(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+    ): YearlyMoonRiseSetData {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val horizonAlt = coordinates.moonApparentHorizonAlt
+
+        val riseHours = FloatArray(dayCount) { Float.NaN }
+        val setHours = FloatArray(dayCount) { Float.NaN }
+        val uptimeHours = FloatArray(dayCount)
+        val isUpAllDay = BooleanArray(dayCount)
+
+        val latRad = Math.toRadians(coordinates.latitude)
+        val sinLat = sin(latRad)
+        val cosLat = cos(latRad)
+        val lon = coordinates.longitude
+        val samples = 48
+
+        for (dayIdx in 0 until dayCount) {
+            val d = jan1.plusDays(dayIdx.toLong())
+            val tzOffset = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+            val t0 = calculateJulianCentury(d, 0.0, tzOffset)
+            val t24 = calculateJulianCentury(d, 24.0, tzOffset)
+            val g0 = LunarEphemeris.calculateApparentGeocentric(t0)
+            val g24 = LunarEphemeris.calculateApparentGeocentric(t24)
+
+            val ra0 = g0.raRad
+            var dRa = g24.raRad - ra0
+            while (dRa < -PI) dRa += 2 * PI
+            while (dRa > PI) dRa -= 2 * PI
+            val dec0 = g0.decRad
+            val dDec = g24.decRad - dec0
+            val dist0 = g0.distanceKm
+            val dDist = g24.distanceKm - dist0
+
+            val jd0 = calculateJulianDayUtc(d, 0.0, tzOffset)
+            val tUtc0 = (jd0 - 2451545.0) / 36525.0
+            val gmst0Deg = 280.46061837 + 360.98564736629 * (jd0 - 2451545.0) +
+                0.000387933 * tUtc0 * tUtc0 - (tUtc0 * tUtc0 * tUtc0) / 38710000.0
+            val lst0Rad = Math.toRadians(gmst0Deg + lon + g0.equationOfEquinoxesDeg)
+            val siderealRadPerHour = Math.toRadians(15.0 * 1.00273790935)
+
+            var prevAlt = Double.NaN
+            var prevH = 0.0
+            var riseH = Float.NaN
+            var setH = Float.NaN
+            var upCount = 0
+            var allAbove = true
+
+            for (s in 0 until samples) {
+                val hour = (s + 0.5) * (24.0 / samples)
+                val frac = hour / 24.0
+                val ra = ra0 + frac * dRa
+                val dec = dec0 + frac * dDec
+                val dist = dist0 + frac * dDist
+                val lst = lst0Rad + hour * siderealRadPerHour
+                val ha = lst - ra
+                val sinGeoAlt = (sinLat * sin(dec) + cosLat * cos(dec) * cos(ha)).coerceIn(-1.0, 1.0)
+                val geoAltRad = asin(sinGeoAlt)
+                val parallaxRad = asin((EARTH_RADIUS_KM / dist).coerceIn(0.0, 0.1)) * cos(geoAltRad)
+                val altDeg = Math.toDegrees(geoAltRad - parallaxRad)
+
+                if (altDeg >= horizonAlt) upCount++ else allAbove = false
+
+                if (!prevAlt.isNaN()) {
+                    val prevDiff = prevAlt - horizonAlt
+                    val curDiff = altDeg - horizonAlt
+                    if (prevDiff < 0.0 && curDiff >= 0.0 && riseH.isNaN()) {
+                        val f = (-prevDiff / (curDiff - prevDiff)).coerceIn(0.0, 1.0)
+                        riseH = (prevH + f * (hour - prevH)).toFloat()
+                    } else if (prevDiff >= 0.0 && curDiff < 0.0 && setH.isNaN()) {
+                        val f = (prevDiff / (prevDiff - curDiff)).coerceIn(0.0, 1.0)
+                        setH = (prevH + f * (hour - prevH)).toFloat()
+                    }
+                }
+                prevAlt = altDeg
+                prevH = hour
+            }
+
+            riseHours[dayIdx] = riseH
+            setHours[dayIdx] = setH
+            uptimeHours[dayIdx] = upCount * (24f / samples)
+            isUpAllDay[dayIdx] = allAbove
+        }
+
+        return YearlyMoonRiseSetData(
+            year = year,
+            dayCount = dayCount,
+            currentDayIndex = (date.dayOfYear - 1).coerceIn(0, dayCount - 1),
+            moonriseHours = riseHours,
+            moonsetHours = setHours,
+            uptimeHours = uptimeHours,
+            isUpAllDay = isUpAllDay,
+        )
+    }
+
+    // =========================================================================
+    // 3. IRRADIANCE (DAILY & YEARLY MAX / DAILY ENERGY + SOLAR PANEL YIELD)
+    // =========================================================================
+
+    enum class IrradianceYearlyStat(val label: String) {
+        DAILY_MAX("Daily Max"),
+        DAILY_ENERGY("Daily Energy"),
+    }
+
+    fun computeDailySunIrradiance(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: IrradianceMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val timeline = LocalDayTimeline(date, zone)
+        val anchorOffset = timeline.startUtcAnchorOffsetHours
+        val n = 289
+        val hours = FloatArray(n) { it * (24f / (n - 1)) }
+        val alts = DoubleArray(n)
+        val dists = DoubleArray(n)
+        for (i in 0 until n) {
+            val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+            val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
+            alts[i] = pos.altitude
+            dists[i] = pos.distanceAu
+        }
+        val dni = FloatArray(n)
+        val ghi = FloatArray(n)
+        val dhi = FloatArray(n)
+        val dummy = FloatArray(n)
+        val ozone = estimateHistoricalOzone(coordinates.latitude, date)
+        SunMetrics.calculateMetrics(
+            sunElevationsDeg = alts,
+            observerAltitudeMeters = coordinates.altitude,
+            distancesAu = dists,
+            ozoneDU = ozone,
+            horizonAltDeg = coordinates.sunApparentHorizonAlt,
+            outIrradiance = dni,
+            outUvi = dummy,
+            outIlluminance = dummy,
+            outShadowRatio = dummy,
+            outAirMass = dummy,
+            outColorTemp = dummy,
+            outGlobalIrradiance = ghi,
+            outDiffuseIrradiance = dhi,
+            conditions = conditions,
+        )
+        val y = when (mode) {
+            IrradianceMode.DIRECT -> dni
+            IrradianceMode.GLOBAL -> ghi
+            IrradianceMode.DIFFUSE -> dhi
+        }
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        val curY = interpolateAt(hours, y, curH)
+        return MetricSeries(
+            xValues = hours,
+            yValues = y,
+            minX = 0f,
+            maxX = 24f,
+            currentX = curH,
+            currentY = curY,
+            xTicks = DAILY_HOUR_TICKS,
+            unit = "W/m²",
+        )
+    }
+
+    fun computeYearlySunIrradiance(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: IrradianceMode,
+        stat: IrradianceYearlyStat,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val x = FloatArray(dayCount) { it.toFloat() }
+        val y = FloatArray(dayCount)
+
+        val latRad = Math.toRadians(coordinates.latitude)
+        val sinLat = sin(latRad)
+        val cosLat = cos(latRad)
+        val lon = coordinates.longitude
+        val samples = 48
+        val dtHours = 24.0 / samples
+        val alts = DoubleArray(samples)
+        val dists = DoubleArray(samples)
+        val dni = FloatArray(samples)
+        val ghi = FloatArray(samples)
+        val dhi = FloatArray(samples)
+        val dummy = FloatArray(samples)
+
+        for (dayIdx in 0 until dayCount) {
+            val d = jan1.plusDays(dayIdx.toLong())
+            val tz = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+            val posNoon = SolarEphemeris.getPositionAtHour(d, 12.0, coordinates.latitude, lon, tz)
+            val decRad = Math.toRadians(posNoon.declination)
+            val sinDec = sin(decRad)
+            val cosDec = cos(decRad)
+            val eot = posNoon.eotMinutes
+            val dist = posNoon.distanceAu
+            val ozone = estimateHistoricalOzone(coordinates.latitude, d)
+
+            for (s in 0 until samples) {
+                val hour = (s + 0.5) * dtHours
+                val tst = (hour * 60.0) + eot + (4.0 * lon) - (60.0 * tz)
+                var haDeg = (tst / 4.0) - 180.0
+                while (haDeg < -180.0) haDeg += 360.0
+                while (haDeg > 180.0) haDeg -= 360.0
+                val sinAlt = (sinLat * sinDec + cosLat * cosDec * cos(Math.toRadians(haDeg))).coerceIn(-1.0, 1.0)
+                alts[s] = Math.toDegrees(asin(sinAlt))
+                dists[s] = dist
+            }
+
+            SunMetrics.calculateMetrics(
+                sunElevationsDeg = alts,
+                observerAltitudeMeters = coordinates.altitude,
+                distancesAu = dists,
+                ozoneDU = ozone,
+                horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                outIrradiance = dni,
+                outUvi = dummy,
+                outIlluminance = dummy,
+                outShadowRatio = dummy,
+                outAirMass = dummy,
+                outColorTemp = dummy,
+                outGlobalIrradiance = ghi,
+                outDiffuseIrradiance = dhi,
+                conditions = conditions,
+            )
+
+            val selected = when (mode) {
+                IrradianceMode.DIRECT -> dni
+                IrradianceMode.GLOBAL -> ghi
+                IrradianceMode.DIFFUSE -> dhi
+            }
+
+            y[dayIdx] = when (stat) {
+                IrradianceYearlyStat.DAILY_MAX -> selected.maxOrNull() ?: 0f
+                IrradianceYearlyStat.DAILY_ENERGY -> {
+                    var wh = 0.0
+                    for (v in selected) if (v.isFinite() && v > 0f) wh += v * dtHours
+                    (wh / 1000.0).toFloat() // kWh/m²/day
+                }
+            }
+        }
+
+        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        return MetricSeries(
+            xValues = x,
+            yValues = y,
+            minX = 0f,
+            maxX = (dayCount - 1).toFloat(),
+            currentX = curIdx.toFloat(),
+            currentY = y[curIdx],
+            xTicks = buildYearMonthTicks(year),
+            unit = if (stat == IrradianceYearlyStat.DAILY_MAX) "W/m²" else "kWh/m²",
+        )
+    }
+
+    fun computeSolarPanelYield(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        config: SolarPanelConfig,
+        conditions: AtmosphericConditions,
+    ): SolarPanelYieldResult {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val timeline = LocalDayTimeline(date, zone)
+        val anchorOffset = timeline.startUtcAnchorOffsetHours
+        val ozone = estimateHistoricalOzone(coordinates.latitude, date)
+        val albedo = conditions.groundSurface.shortwaveAlbedo
+        val effFrac = (config.efficiencyPercent.coerceIn(1f, 100f) / 100.0)
+
+        fun poaToWatts(poaWm2: Double): Double = if (config.useAreaMode) {
+            config.totalAreaM2.coerceAtLeast(0.1f) * poaWm2 * effFrac
+        } else {
+            config.panelCount.coerceAtLeast(1) * config.panelPowerW.coerceAtLeast(1f) * (poaWm2 / 1000.0) * effFrac
+        }
+
+        // 1. Live instantaneous POA & output
+        val livePos = SolarEphemeris.calculatePosition(currentTime, coordinates)
+        val liveMetrics = SunMetrics.calculateMetrics(
+            sunElevationDeg = livePos.altitude,
+            observerAltitudeMeters = coordinates.altitude,
+            distanceAu = livePos.distanceAu,
+            ozoneDU = ozone,
+            horizonAltDeg = coordinates.sunApparentHorizonAlt,
+            conditions = conditions,
+        )
+        val livePoa = SunMetrics.calculateSolarPanelPoa(
+            dni = liveMetrics.irradiance,
+            ghi = liveMetrics.globalIrradiance,
+            dhi = liveMetrics.diffuseIrradiance,
+            sunAltDeg = livePos.altitude,
+            sunAzDeg = livePos.azimuth,
+            panelTiltDeg = config.tiltDeg.toDouble(),
+            panelAzimuthDeg = config.azimuthDeg.toDouble(),
+            groundAlbedo = albedo,
+        )
+        val liveOutputW = poaToWatts(livePoa)
+
+        // 2. Today's 24h POA curve & daily kWh
+        val n = 145 // every 10 min
+        val hours = FloatArray(n) { it * (24f / (n - 1)) }
+        val alts = DoubleArray(n)
+        val azs = DoubleArray(n)
+        val dists = DoubleArray(n)
+        for (i in 0 until n) {
+            val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+            val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
+            alts[i] = pos.altitude
+            azs[i] = pos.azimuth
+            dists[i] = pos.distanceAu
+        }
+        val dni = FloatArray(n)
+        val ghi = FloatArray(n)
+        val dhi = FloatArray(n)
+        val dummy = FloatArray(n)
+        SunMetrics.calculateMetrics(
+            sunElevationsDeg = alts,
+            observerAltitudeMeters = coordinates.altitude,
+            distancesAu = dists,
+            ozoneDU = ozone,
+            horizonAltDeg = coordinates.sunApparentHorizonAlt,
+            outIrradiance = dni,
+            outUvi = dummy,
+            outIlluminance = dummy,
+            outShadowRatio = dummy,
+            outAirMass = dummy,
+            outColorTemp = dummy,
+            outGlobalIrradiance = ghi,
+            outDiffuseIrradiance = dhi,
+            conditions = conditions,
+        )
+        val outputCurve = FloatArray(n)
+        val dtHours = 24.0 / (n - 1)
+        var todayPoaWhPerM2 = 0.0
+        for (i in 0 until n) {
+            val poa = SunMetrics.calculateSolarPanelPoa(
+                dni = dni[i].toDouble(),
+                ghi = ghi[i].toDouble(),
+                dhi = dhi[i].toDouble(),
+                sunAltDeg = alts[i],
+                sunAzDeg = azs[i],
+                panelTiltDeg = config.tiltDeg.toDouble(),
+                panelAzimuthDeg = config.azimuthDeg.toDouble(),
+                groundAlbedo = albedo,
+            )
+            outputCurve[i] = poaToWatts(poa).toFloat()
+            val weight = if (i == 0 || i == n - 1) 0.5 else 1.0
+            todayPoaWhPerM2 += poa * dtHours * weight
+        }
+        val todayPoaKwhPerM2 = todayPoaWhPerM2 / 1000.0
+        val todayYieldKwh = poaToWatts(todayPoaKwhPerM2)
+
+        // 3. Estimated annual yield sampled across 12 mid-month representative days (fast & accurate)
+        var annualPoaKwhPerM2 = 0.0
+        val year = date.year
+        val samples = 24
+        val dtAnn = 24.0 / samples
+        val annAlts = DoubleArray(samples)
+        val annAzs = DoubleArray(samples)
+        val annDists = DoubleArray(samples)
+        val annDni = FloatArray(samples)
+        val annGhi = FloatArray(samples)
+        val annDhi = FloatArray(samples)
+        val annDummy = FloatArray(samples)
+        for (m in 1..12) {
+            val repDate = LocalDate.of(year, m, 15)
+            val daysInMonth = repDate.lengthOfMonth()
+            val tz = repDate.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+            val mOzone = estimateHistoricalOzone(coordinates.latitude, repDate)
+            for (s in 0 until samples) {
+                val h = (s + 0.5) * dtAnn
+                val pos = SolarEphemeris.getPositionAtHour(repDate, h, coordinates.latitude, coordinates.longitude, tz)
+                annAlts[s] = pos.altitude
+                annAzs[s] = pos.azimuth
+                annDists[s] = pos.distanceAu
+            }
+            SunMetrics.calculateMetrics(
+                sunElevationsDeg = annAlts,
+                observerAltitudeMeters = coordinates.altitude,
+                distancesAu = annDists,
+                ozoneDU = mOzone,
+                horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                outIrradiance = annDni,
+                outUvi = annDummy,
+                outIlluminance = annDummy,
+                outShadowRatio = annDummy,
+                outAirMass = annDummy,
+                outColorTemp = annDummy,
+                outGlobalIrradiance = annGhi,
+                outDiffuseIrradiance = annDhi,
+                conditions = conditions,
+            )
+            var dayPoaWh = 0.0
+            for (s in 0 until samples) {
+                dayPoaWh += SunMetrics.calculateSolarPanelPoa(
+                    dni = annDni[s].toDouble(),
+                    ghi = annGhi[s].toDouble(),
+                    dhi = annDhi[s].toDouble(),
+                    sunAltDeg = annAlts[s],
+                    sunAzDeg = annAzs[s],
+                    panelTiltDeg = config.tiltDeg.toDouble(),
+                    panelAzimuthDeg = config.azimuthDeg.toDouble(),
+                    groundAlbedo = albedo,
+                ) * dtAnn
+            }
+            annualPoaKwhPerM2 += (dayPoaWh / 1000.0) * daysInMonth
+        }
+        val estimatedAnnualKwh = poaToWatts(annualPoaKwhPerM2)
+        // Rule-of-thumb annual optimal tilt ≈ |latitude| * 0.87 (clamped 5°..65°)
+        val optimalTilt = (abs(coordinates.latitude) * 0.87).coerceIn(5.0, 65.0)
+
+        return SolarPanelYieldResult(
+            livePoaWm2 = livePoa,
+            liveOutputW = liveOutputW,
+            todayPoaKwhPerM2 = todayPoaKwhPerM2,
+            todayYieldKwh = todayYieldKwh,
+            estimatedAnnualKwh = estimatedAnnualKwh,
+            optimalTiltDeg = optimalTilt,
+            dailyHours = hours,
+            dailyOutputW = outputCurve,
+        )
+    }
+
+    // =========================================================================
+    // 4. UV INDEX / UVA / UVB (DAILY & YEARLY MAX)
+    // =========================================================================
+
+    enum class UvBand(val label: String) {
+        UVI("Total"),
+        UVA("UVA"),
+        UVB("UVB"),
+    }
+
+    enum class UvDisplayUnit(val label: String) {
+        UVI("UVI"),
+        MW_M2("mW/m²"),
+    }
+
+    fun computeDailyUv(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        band: UvBand,
+        conditions: AtmosphericConditions,
+        displayUnit: UvDisplayUnit = UvDisplayUnit.UVI,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val timeline = LocalDayTimeline(date, zone)
+        val anchorOffset = timeline.startUtcAnchorOffsetHours
+        val ozone = estimateHistoricalOzone(coordinates.latitude, date)
+
+        val n = 289
+        val hours = FloatArray(n) { it * (24f / (n - 1)) }
+        val y = FloatArray(n)
+        for (i in 0 until n) {
+            val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+            val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
+            y[i] = evaluateUvSample(pos.altitude, pos.distanceAu, ozone, coordinates, conditions, band, displayUnit)
+        }
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(
+            xValues = hours,
+            yValues = y,
+            minX = 0f,
+            maxX = 24f,
+            currentX = curH,
+            currentY = interpolateAt(hours, y, curH),
+            xTicks = DAILY_HOUR_TICKS,
+            unit = displayUnit.label,
+        )
+    }
+
+    fun computeYearlyUvMax(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        band: UvBand,
+        conditions: AtmosphericConditions,
+        displayUnit: UvDisplayUnit = UvDisplayUnit.UVI,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val x = FloatArray(dayCount) { it.toFloat() }
+        val y = FloatArray(dayCount)
+        val lon = coordinates.longitude
+
+        for (dayIdx in 0 until dayCount) {
+            val d = jan1.plusDays(dayIdx.toLong())
+            val tz = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+            val noonH = approximateSolarNoonHour(d, lon, tz)
+            val pos = SolarEphemeris.getPositionAtHour(d, noonH, coordinates.latitude, lon, tz)
+            val ozone = estimateHistoricalOzone(coordinates.latitude, d)
+            y[dayIdx] = evaluateUvSample(pos.altitude, pos.distanceAu, ozone, coordinates, conditions, band, displayUnit)
+        }
+        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        return MetricSeries(
+            xValues = x,
+            yValues = y,
+            minX = 0f,
+            maxX = (dayCount - 1).toFloat(),
+            currentX = curIdx.toFloat(),
+            currentY = y[curIdx],
+            xTicks = buildYearMonthTicks(year),
+            unit = displayUnit.label,
+        )
+    }
+
+    private fun evaluateUvSample(
+        sunElevationDeg: Double,
+        distanceAu: Double,
+        ozoneDU: Double,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+        band: UvBand,
+        displayUnit: UvDisplayUnit,
+    ): Float {
+        return when (band) {
+            UvBand.UVI -> {
+                val uvi = SunMetrics.calculateMetrics(
+                    sunElevationDeg = sunElevationDeg,
+                    observerAltitudeMeters = coordinates.altitude,
+                    distanceAu = distanceAu,
+                    ozoneDU = ozoneDU,
+                    horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                    conditions = conditions,
+                ).uvIntensity
+                when (displayUnit) {
+                    UvDisplayUnit.UVI -> uvi.toFloat()
+                    UvDisplayUnit.MW_M2 -> (uvi * 25.0).toFloat()
+                }
+            }
+
+            UvBand.UVA -> {
+                val res = SunMetrics.calculateUvaUvb(
+                    sunElevationDeg = sunElevationDeg,
+                    observerAltitudeMeters = coordinates.altitude,
+                    distanceAu = distanceAu,
+                    ozoneDU = ozoneDU,
+                    horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                    conditions = conditions,
+                )
+                when (displayUnit) {
+                    UvDisplayUnit.UVI -> res.uvaUvi.toFloat()
+                    UvDisplayUnit.MW_M2 -> res.uvaMwPerM2.toFloat()
+                }
+            }
+
+            UvBand.UVB -> {
+                val res = SunMetrics.calculateUvaUvb(
+                    sunElevationDeg = sunElevationDeg,
+                    observerAltitudeMeters = coordinates.altitude,
+                    distanceAu = distanceAu,
+                    ozoneDU = ozoneDU,
+                    horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                    conditions = conditions,
+                )
+                when (displayUnit) {
+                    UvDisplayUnit.UVI -> res.uvbUvi.toFloat()
+                    UvDisplayUnit.MW_M2 -> res.uvbMwPerM2.toFloat()
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // 5. ILLUMINANCE, SHADOWS, COLOR TEMP, AIR MASS (SUN & MOON — DAILY & YEARLY)
+    // =========================================================================
+
+    fun computeDailySunIlluminance(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: IlluminanceMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val (hours, alts, dists) = sampleSunDay(currentTime, coordinates)
+        val n = hours.size
+        val global = FloatArray(n)
+        val direct = FloatArray(n)
+        val diffuse = FloatArray(n)
+        val dummy = FloatArray(n)
+        val ozone = estimateHistoricalOzone(coordinates.latitude, currentTime.toLocalDate())
+        SunMetrics.calculateMetrics(
+            sunElevationsDeg = alts,
+            observerAltitudeMeters = coordinates.altitude,
+            distancesAu = dists,
+            ozoneDU = ozone,
+            horizonAltDeg = coordinates.sunApparentHorizonAlt,
+            outIrradiance = dummy,
+            outUvi = dummy,
+            outIlluminance = global,
+            outShadowRatio = dummy,
+            outAirMass = dummy,
+            outColorTemp = dummy,
+            outDirectIlluminance = direct,
+            outDiffuseIlluminance = diffuse,
+            conditions = conditions,
+        )
+        val y = when (mode) {
+            IlluminanceMode.GLOBAL -> global
+            IlluminanceMode.DIRECT -> direct
+            IlluminanceMode.DIFFUSE -> diffuse
+        }
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(hours, y, 0f, 24f, curH, interpolateAt(hours, y, curH), DAILY_HOUR_TICKS, "lx")
+    }
+
+    fun computeYearlySunIlluminanceMax(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: IlluminanceMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries = computeYearlySunNoonMetric(currentTime, coordinates, conditions, "lx") { m ->
+        m.illuminanceFor(mode).toFloat()
+    }
+
+    fun computeDailySunShadows(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val (hours, alts, dists) = sampleSunDay(currentTime, coordinates)
+        val n = hours.size
+        val shadows = FloatArray(n)
+        val dummy = FloatArray(n)
+        SunMetrics.calculateMetrics(
+            sunElevationsDeg = alts,
+            observerAltitudeMeters = coordinates.altitude,
+            distancesAu = dists,
+            horizonAltDeg = coordinates.sunApparentHorizonAlt,
+            outIrradiance = dummy,
+            outUvi = dummy,
+            outIlluminance = dummy,
+            outShadowRatio = shadows,
+            outAirMass = dummy,
+            outColorTemp = dummy,
+            conditions = conditions,
+        )
+        // Replace 0 (below horizon) with NaN so the curve breaks cleanly at sunrise/sunset
+        for (i in 0 until n) if (shadows[i] <= 0f) shadows[i] = Float.NaN
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(hours, shadows, 0f, 24f, curH, interpolateAt(hours, shadows, curH), DAILY_HOUR_TICKS, "×")
+    }
+
+    fun computeYearlySunShadowsMin(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+    ): MetricSeries = computeYearlySunNoonMetric(currentTime, coordinates, conditions, "×") { m ->
+        if (m.shadowRatio > 0.0) m.shadowRatio.toFloat() else Float.NaN
+    }
+
+    fun computeDailySunColorTemp(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: ColorTempMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val (hours, alts, dists) = sampleSunDay(currentTime, coordinates)
+        val n = hours.size
+        val direct = FloatArray(n)
+        val global = FloatArray(n)
+        val diffuse = FloatArray(n)
+        val dummy = FloatArray(n)
+        SunMetrics.calculateMetrics(
+            sunElevationsDeg = alts,
+            observerAltitudeMeters = coordinates.altitude,
+            distancesAu = dists,
+            horizonAltDeg = coordinates.sunApparentHorizonAlt,
+            outIrradiance = dummy,
+            outUvi = dummy,
+            outIlluminance = dummy,
+            outShadowRatio = dummy,
+            outAirMass = dummy,
+            outColorTemp = direct,
+            outGlobalColorTemp = global,
+            outDiffuseColorTemp = diffuse,
+            conditions = conditions,
+        )
+        val y = when (mode) {
+            ColorTempMode.DIRECT -> direct
+            ColorTempMode.GLOBAL -> global
+            ColorTempMode.DIFFUSE -> diffuse
+        }
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(hours, y, 0f, 24f, curH, interpolateAt(hours, y, curH), DAILY_HOUR_TICKS, "K")
+    }
+
+    fun computeYearlySunColorTempMax(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: ColorTempMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries = computeYearlySunNoonMetric(currentTime, coordinates, conditions, "K") { m ->
+        val v = m.colorTempFor(mode)
+        if (v.isFinite()) v.toFloat() else Float.NaN
+    }
+
+    fun computeDailySunAirMass(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val (hours, alts, dists) = sampleSunDay(currentTime, coordinates)
+        val n = hours.size
+        val airMass = FloatArray(n)
+        val dummy = FloatArray(n)
+        SunMetrics.calculateMetrics(
+            sunElevationsDeg = alts,
+            observerAltitudeMeters = coordinates.altitude,
+            distancesAu = dists,
+            horizonAltDeg = coordinates.sunApparentHorizonAlt,
+            outIrradiance = dummy,
+            outUvi = dummy,
+            outIlluminance = dummy,
+            outShadowRatio = dummy,
+            outAirMass = airMass,
+            outColorTemp = dummy,
+            conditions = conditions,
+        )
+        for (i in 0 until n) if (airMass[i] <= 0f) airMass[i] = Float.NaN
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(hours, airMass, 0f, 24f, curH, interpolateAt(hours, airMass, curH), DAILY_HOUR_TICKS, "AM")
+    }
+
+    fun computeYearlySunAirMassMin(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+    ): MetricSeries = computeYearlySunNoonMetric(currentTime, coordinates, conditions, "AM") { m ->
+        if (m.airMass > 0.0) m.airMass.toFloat() else Float.NaN
+    }
+
+    // --- Moon Daily & Yearly Metrics ---
+
+    fun computeDailyMoonIlluminance(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: MoonIlluminanceMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val (hours, alts, dists) = sampleMoonDay(currentTime, coordinates)
+        val n = hours.size
+        val hoursD = DoubleArray(n) { hours[it].toDouble() }
+        val global = FloatArray(n)
+        val direct = FloatArray(n)
+        val dummy = FloatArray(n)
+        MoonMetrics.calculateMetrics(
+            date = currentTime.toLocalDate(),
+            hoursCalc = hoursD,
+            zoneId = currentTime.zone,
+            moonElevationsDeg = alts,
+            distancesKm = dists,
+            observerAltitudeMeters = coordinates.altitude,
+            horizonAltDeg = coordinates.moonApparentHorizonAlt,
+            outIlluminance = global,
+            outShadowRatio = dummy,
+            outColorTemp = dummy,
+            outAirMass = dummy,
+            outDirectIlluminance = direct,
+            conditions = conditions,
+        )
+        val y = when (mode) {
+            MoonIlluminanceMode.GLOBAL -> global
+            MoonIlluminanceMode.DIRECT -> direct
+        }
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(hours, y, 0f, 24f, curH, interpolateAt(hours, y, curH), DAILY_HOUR_TICKS, "lx")
+    }
+
+    fun computeYearlyMoonIlluminanceMax(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: MoonIlluminanceMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries = computeYearlyMoonCulminationMetric(currentTime, coordinates, conditions, "lx") { altDeg, distKm, zdt ->
+        if (altDeg <= coordinates.moonApparentHorizonAlt) {
+            0f
+        } else {
+            val res = computeMoonPeakMetricsAt(altDeg, distKm, zdt, coordinates, conditions)
+            res.illuminanceFor(mode).toFloat()
+        }
+    }
+
+    fun computeDailyMoonShadows(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val (hours, alts, dists) = sampleMoonDay(currentTime, coordinates)
+        val n = hours.size
+        val hoursD = DoubleArray(n) { hours[it].toDouble() }
+        val shadows = FloatArray(n)
+        val dummy = FloatArray(n)
+        MoonMetrics.calculateMetrics(
+            date = currentTime.toLocalDate(),
+            hoursCalc = hoursD,
+            zoneId = currentTime.zone,
+            moonElevationsDeg = alts,
+            distancesKm = dists,
+            observerAltitudeMeters = coordinates.altitude,
+            horizonAltDeg = coordinates.moonApparentHorizonAlt,
+            outIlluminance = dummy,
+            outShadowRatio = shadows,
+            outColorTemp = dummy,
+            outAirMass = dummy,
+            conditions = conditions,
+        )
+        for (i in 0 until n) if (shadows[i] <= 0f) shadows[i] = Float.NaN
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(hours, shadows, 0f, 24f, curH, interpolateAt(hours, shadows, curH), DAILY_HOUR_TICKS, "×")
+    }
+
+    fun computeYearlyMoonShadowsMin(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+    ): MetricSeries = computeYearlyMoonCulminationMetric(currentTime, coordinates, conditions, "×") { altDeg, _, _ ->
+        if (altDeg <= coordinates.moonApparentHorizonAlt || conditions.isDirectShadowOccluded()) {
+            Float.NaN
+        } else {
+            computeShadowRatio(
+                geometricAltDeg = altDeg,
+                horizonAltDeg = coordinates.moonApparentHorizonAlt,
+                semiDiameterDeg = LunarEphemeris.MEAN_SEMI_DIAMETER_DEG,
+            ).toFloat()
+        }
+    }
+
+    fun computeDailyMoonColorTemp(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: MoonColorTempMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val (hours, alts, dists) = sampleMoonDay(currentTime, coordinates)
+        val n = hours.size
+        val hoursD = DoubleArray(n) { hours[it].toDouble() }
+        val globalLux = FloatArray(n)
+        val directCt = FloatArray(n)
+        val dummy = FloatArray(n)
+        MoonMetrics.calculateMetrics(
+            date = currentTime.toLocalDate(),
+            hoursCalc = hoursD,
+            zoneId = currentTime.zone,
+            moonElevationsDeg = alts,
+            distancesKm = dists,
+            observerAltitudeMeters = coordinates.altitude,
+            horizonAltDeg = coordinates.moonApparentHorizonAlt,
+            outIlluminance = globalLux,
+            outShadowRatio = dummy,
+            outColorTemp = directCt,
+            outAirMass = dummy,
+            conditions = conditions,
+        )
+        val y = if (mode == MoonColorTempMode.DIRECT) {
+            directCt
+        } else {
+            FloatArray(n) { i ->
+                val phys = directCt[i].toDouble()
+                val lux = globalLux[i].toDouble()
+                if (phys.isNaN() || lux <= 0.0) {
+                    Float.NaN
+                } else {
+                    val smoothSin = SunMetrics.smoothDiffuseSinElev(sin(Math.toRadians(alts[i].toDouble())))
+                    MoonMetrics.computePerceivedColorTempKelvin(
+                        physicalColorTempKelvin = phys,
+                        illuminanceLux = lux,
+                        landscapeReflectance = conditions.effectiveLunarReflectance(smoothSin),
+                    ).toFloat()
+                }
+            }
+        }
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(hours, y, 0f, 24f, curH, interpolateAt(hours, y, curH), DAILY_HOUR_TICKS, "K")
+    }
+
+    fun computeYearlyMoonColorTempMax(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: MoonColorTempMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries = computeYearlyMoonCulminationMetric(currentTime, coordinates, conditions, "K") { altDeg, distKm, zdt ->
+        if (altDeg <= coordinates.moonApparentHorizonAlt) {
+            Float.NaN
+        } else {
+            val res = computeMoonPeakMetricsAt(altDeg, distKm, zdt, coordinates, conditions)
+            val v = res.colorTempFor(mode)
+            if (v.isFinite()) v.toFloat() else Float.NaN
+        }
+    }
+
+    fun computeDailyMoonAirMass(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val (hours, alts, dists) = sampleMoonDay(currentTime, coordinates)
+        val n = hours.size
+        val hoursD = DoubleArray(n) { hours[it].toDouble() }
+        val airMass = FloatArray(n)
+        val dummy = FloatArray(n)
+        MoonMetrics.calculateMetrics(
+            date = currentTime.toLocalDate(),
+            hoursCalc = hoursD,
+            zoneId = currentTime.zone,
+            moonElevationsDeg = alts,
+            distancesKm = dists,
+            observerAltitudeMeters = coordinates.altitude,
+            horizonAltDeg = coordinates.moonApparentHorizonAlt,
+            outIlluminance = dummy,
+            outShadowRatio = dummy,
+            outColorTemp = dummy,
+            outAirMass = airMass,
+            conditions = conditions,
+        )
+        for (i in 0 until n) if (airMass[i] <= 0f) airMass[i] = Float.NaN
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(hours, airMass, 0f, 24f, curH, interpolateAt(hours, airMass, curH), DAILY_HOUR_TICKS, "AM")
+    }
+
+    fun computeYearlyMoonAirMassMin(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+    ): MetricSeries = computeYearlyMoonCulminationMetric(currentTime, coordinates, conditions, "AM") { altDeg, _, _ ->
+        if (altDeg <= coordinates.moonApparentHorizonAlt) {
+            Float.NaN
+        } else {
+            val amElev = exp(-coordinates.altitude / 8434.0)
+            val relAm = if (altDeg >= 0.0) {
+                1.0 / (sin(Math.toRadians(altDeg)) + 0.50572 * (altDeg + 6.07995).pow(-1.6364))
+            } else {
+                val a = abs(altDeg)
+                37.92 + 14.891 * a + 5.0 * a * a
+            }
+            (relAm * amElev).toFloat()
+        }
+    }
+
+    // =========================================================================
+    // 6. DISTANCE & REALISTIC KEPLERIAN ORBIT (SUN & MOON — YEARLY ONLY)
+    // =========================================================================
+
+    enum class DistanceDetailUnit(val label: String) {
+        KM("km"),
+        MI("mi"),
+        AU("AU"),
+        LD("LD"),
+    }
+
+    fun computeYearlyDistance(
+        currentTime: ZonedDateTime,
+        isLunar: Boolean,
+        unit: DistanceDetailUnit,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val x = FloatArray(dayCount) { it.toFloat() }
+        val y = FloatArray(dayCount)
+
+        for (i in 0 until dayCount) {
+            val d = jan1.plusDays(i.toLong())
+            val zdt = d.atTime(12, 0).atZone(zone)
+            val km = if (isLunar) {
+                LunarEphemeris.calculateDistanceKm(zdt)
+            } else {
+                val tz = zdt.offset.totalSeconds / 3600.0
+                val t = calculateJulianCentury(d, 12.0, tz)
+                SolarEphemeris.calculateEcliptic(t).distanceAu * KM_PER_AU
+            }
+            y[i] = convertDistanceKm(km, unit).toFloat()
+        }
+
+        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        return MetricSeries(
+            xValues = x,
+            yValues = y,
+            minX = 0f,
+            maxX = (dayCount - 1).toFloat(),
+            currentX = curIdx.toFloat(),
+            currentY = y[curIdx],
+            xTicks = buildYearMonthTicks(year),
+            unit = unit.label,
+        )
+    }
+
+    fun computeOrbitSnapshot(
+        currentTime: ZonedDateTime,
+        isLunar: Boolean,
+    ): OrbitSnapshot {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val tz = currentTime.offset.totalSeconds / 3600.0
+        val decHour = currentTime.hour + currentTime.minute / 60.0 + currentTime.second / 3600.0
+        val t = calculateJulianCentury(date, decHour, tz)
+
+        return if (!isLunar) {
+            // Earth's heliocentric orbit around the Sun
+            val e = 0.016708634 - 0.000042037 * t
+            val mDeg = ((357.52911 + 35999.05029 * t - 0.0001537 * t * t) % 360.0 + 360.0) % 360.0
+            val mRad = Math.toRadians(mDeg)
+            // Equation of center -> true anomaly ν (0° = perihelion, 180° = aphelion)
+            val eqCenterDeg = (1.914602 - 0.004817 * t) * sin(mRad) +
+                (0.019993 - 0.000101 * t) * sin(2 * mRad) +
+                0.000289 * sin(3 * mRad)
+            val trueAnomalyDeg = ((mDeg + eqCenterDeg) % 360.0 + 360.0) % 360.0
+            val curKm = SolarEphemeris.calculateEcliptic(t).distanceAu * KM_PER_AU
+
+            // Find exact perihelion & aphelion days in this year
+            val jan1 = LocalDate.of(year, 1, 1)
+            val days = jan1.lengthOfYear()
+            var minKm = Double.MAX_VALUE
+            var maxKm = Double.MIN_VALUE
+            var minDate = jan1
+            var maxDate = jan1
+            for (i in 0 until days) {
+                val d = jan1.plusDays(i.toLong())
+                val tDay = calculateJulianCentury(d, 12.0, 0.0)
+                val km = SolarEphemeris.calculateEcliptic(tDay).distanceAu * KM_PER_AU
+                if (km < minKm) { minKm = km; minDate = d }
+                if (km > maxKm) { maxKm = km; maxDate = d }
+            }
+
+            OrbitSnapshot(
+                isLunar = false,
+                eccentricity = e,
+                trueAnomalyDeg = trueAnomalyDeg,
+                currentDistanceKm = curKm,
+                minDistanceKm = minKm,
+                maxDistanceKm = maxKm,
+                meanDistanceKm = KM_PER_AU,
+                nearLabel = "Perihelion",
+                farLabel = "Aphelion",
+                nearDateLabel = "${MONTH_NAMES[minDate.monthValue - 1]} ${minDate.dayOfMonth}",
+                farDateLabel = "${MONTH_NAMES[maxDate.monthValue - 1]} ${maxDate.dayOfMonth}",
+                centerBodyLabel = "Sun",
+                orbitingBodyLabel = "Earth",
+            )
+        } else {
+            // Moon's geocentric orbit around Earth (anomalistic month ≈ 27.55455d)
+            val mPrimeDeg = ((134.9633964 + 477198.8675055 * t) % 360.0 + 360.0) % 360.0
+            val mPrimeRad = Math.toRadians(mPrimeDeg)
+            val eqCenterDeg = 6.288774 * sin(mPrimeRad) + 0.213618 * sin(2 * mPrimeRad)
+            val trueAnomalyDeg = ((mPrimeDeg + eqCenterDeg) % 360.0 + 360.0) % 360.0
+            val curKm = LunarEphemeris.calculateDistanceKm(currentTime)
+
+            // Scan ±15 days around current date to find this anomalistic cycle's perigee & apogee
+            var minKm = Double.MAX_VALUE
+            var maxKm = Double.MIN_VALUE
+            var minDate = date
+            var maxDate = date
+            for (offset in -14..14) {
+                val d = date.plusDays(offset.toLong())
+                val km = LunarEphemeris.calculateDistanceKm(d.atTime(12, 0).atZone(zone))
+                if (km < minKm) { minKm = km; minDate = d }
+                if (km > maxKm) { maxKm = km; maxDate = d }
+            }
+
+            OrbitSnapshot(
+                isLunar = true,
+                eccentricity = 0.0549,
+                trueAnomalyDeg = trueAnomalyDeg,
+                currentDistanceKm = curKm,
+                minDistanceKm = minKm,
+                maxDistanceKm = maxKm,
+                meanDistanceKm = KM_PER_LD,
+                nearLabel = "Perigee",
+                farLabel = "Apogee",
+                nearDateLabel = "${MONTH_NAMES[minDate.monthValue - 1]} ${minDate.dayOfMonth}",
+                farDateLabel = "${MONTH_NAMES[maxDate.monthValue - 1]} ${maxDate.dayOfMonth}",
+                centerBodyLabel = "Earth",
+                orbitingBodyLabel = "Moon",
+            )
+        }
+    }
+
+    // =========================================================================
+    // 7. VELOCITY (DAILY ONLY: °/min, °/h HISTOGRAM, Δv/min ACCELERATION)
+    // =========================================================================
+
+    fun computeDailyVelocity(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        isLunar: Boolean,
+    ): DailyVelocityData {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val timeline = LocalDayTimeline(date, zone)
+        val anchorOffset = timeline.startUtcAnchorOffsetHours
+
+        val n = 289 // every 5 minutes
+        val hours = FloatArray(n) { it * (24f / (n - 1)) }
+        val alts = DoubleArray(n)
+        val degPerMin = FloatArray(n)
+
+        if (!isLunar) {
+            for (i in 0 until n) {
+                val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+                val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
+                alts[i] = pos.altitude
+                degPerMin[i] = pos.solarSpeedDegPerMin.toFloat()
+            }
+        } else {
+            val model = LunarEphemeris.createDailyModel(date, coordinates, zone)
+            val dtMin = 24.0 * 60.0 / (n - 1) // 5 min
+            for (i in 0 until n) {
+                val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+                val pos = model.evaluateAtHour(elapsed)
+                alts[i] = pos.altitude
+                degPerMin[i] = pos.lunarSpeedDegPerMin.toFloat()
+            }
+            // Fallback central difference if speed is unavailable
+            if (degPerMin.all { it == 0f }) {
+                for (i in 0 until n) {
+                    val prev = max(0, i - 1)
+                    val next = min(n - 1, i + 1)
+                    degPerMin[i] = ((alts[next] - alts[prev]) / ((next - prev) * dtMin)).toFloat()
+                }
+            }
+        }
+
+        // 24 hourly histogram bars: net vertical travel (°/hour) during each hour [h, h+1]
+        val stepPerHour = (n - 1) / 24 // 12
+        val hourlyBars = FloatArray(24) { h ->
+            val i0 = h * stepPerHour
+            val i1 = ((h + 1) * stepPerHour).coerceAtMost(n - 1)
+            (alts[i1] - alts[i0]).toFloat()
+        }
+
+        // 2nd derivative: Δv/min (in °/min², scaled nicely for display as °/min per hour or °/min²)
+        // User asked for "deltaV/min": rate of change of (°/min) per minute = d²Alt/dt² in °/min².
+        val dtMin = 24.0 * 60.0 / (n - 1) // 5.0 min
+        val accel = FloatArray(n)
+        for (i in 0 until n) {
+            val prev = max(0, i - 1)
+            val next = min(n - 1, i + 1)
+            accel[i] = ((degPerMin[next] - degPerMin[prev]) / ((next - prev) * dtMin)).toFloat()
+        }
+
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return DailyVelocityData(
+            hours = hours,
+            degPerMin = degPerMin,
+            hourlyDeltaBars = hourlyBars,
+            accelDegPerMin2 = accel,
+            currentHour = curH,
+            currentDegPerMin = interpolateAt(hours, degPerMin, curH),
+            currentAccelDegPerMin2 = interpolateAt(hours, accel, curH),
+        )
+    }
+
+    // =========================================================================
+    // 8. DECLINATION (YEARLY ONLY) & EQUATION OF TIME (YEARLY 4-SEGMENT)
+    // =========================================================================
+
+    enum class MoonDeclinationMode(val label: String) {
+        GEOCENTRIC("Geocentric"),
+        TOPOCENTRIC("Topocentric"),
+    }
+
+    fun computeYearlyDeclination(
+        currentTime: ZonedDateTime,
+        isLunar: Boolean,
+        coordinates: Coordinates? = null,
+        moonMode: MoonDeclinationMode = MoonDeclinationMode.GEOCENTRIC,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val x = FloatArray(dayCount) { it.toFloat() }
+        val y = FloatArray(dayCount)
+        val localTime = currentTime.toLocalTime()
+
+        for (i in 0 until dayCount) {
+            val d = jan1.plusDays(i.toLong())
+            val zdt = d.atTime(localTime).atZone(zone)
+            y[i] = if (isLunar) {
+                if (moonMode == MoonDeclinationMode.TOPOCENTRIC && coordinates != null) {
+                    LunarEphemeris.calculatePosition(zdt, coordinates).topocentricDeclination.toFloat()
+                } else {
+                    LunarEphemeris.calculateDeclinationDeg(zdt).toFloat()
+                }
+            } else {
+                val tz = zdt.offset.totalSeconds / 3600.0
+                SolarEphemeris.getPositionAtHour(d, 12.0, 0.0, 0.0, tz).declination.toFloat()
+            }
+        }
+        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        return MetricSeries(
+            xValues = x,
+            yValues = y,
+            minX = 0f,
+            maxX = (dayCount - 1).toFloat(),
+            currentX = curIdx.toFloat(),
+            currentY = y[curIdx],
+            xTicks = buildYearMonthTicks(year),
+            unit = "°",
+        )
+    }
+
+    fun computeYearlyEquationOfTime(currentTime: ZonedDateTime): YearlyEotData {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val eot = FloatArray(dayCount)
+        val zeroCrossings = mutableListOf<Float>()
+
+        for (i in 0 until dayCount) {
+            val d = jan1.plusDays(i.toLong())
+            val tz = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+            val v = SolarEphemeris.getPositionAtHour(d, 12.0, 0.0, 0.0, tz).eotMinutes.toFloat()
+            eot[i] = v
+            if (i > 0) {
+                val prev = eot[i - 1]
+                if ((prev < 0f && v >= 0f) || (prev > 0f && v <= 0f)) {
+                    val frac = if (v != prev) abs(prev) / abs(v - prev) else 0f
+                    zeroCrossings.add((i - 1) + frac)
+                }
+            }
+        }
+        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        return YearlyEotData(
+            year = year,
+            dayCount = dayCount,
+            currentDayIndex = curIdx,
+            eotMinutes = eot,
+            currentEotMinutes = eot[curIdx],
+            zeroCrossingDays = zeroCrossings,
+            maxFastMinutes = eot.maxOrNull() ?: 16.4f,
+            maxSlowMinutes = eot.minOrNull() ?: -14.3f,
+        )
+    }
+
+    // =========================================================================
+    // 9. LUNAR ILLUMINATION (D / W / M / Y)
+    // =========================================================================
+
+    fun computeLunarIllumination(
+        currentTime: ZonedDateTime,
+        timeframe: IlluminationTimeframe,
+    ): LunarIlluminationData {
+        val zone = currentTime.zone
+        val markers = mutableListOf<IlluminationPhaseMarker>()
+
+        fun evalIllumAndElong(zdt: ZonedDateTime): Pair<Float, Double> {
+            val decHour = zdt.hour + zdt.minute / 60.0 + zdt.second / 3600.0
+            val tz = zdt.offset.totalSeconds / 3600.0
+            val t = calculateJulianCentury(zdt.toLocalDate(), decHour, tz)
+            val moonEcl = LunarEphemeris.calculateGeocentricEcliptic(t)
+            val sunEcl = SolarEphemeris.calculateEcliptic(t)
+            var elong = (moonEcl.longitudeDeg - (sunEcl.trueLongitudeDeg - 0.00569)) % 360.0
+            if (elong < 0.0) elong += 360.0
+            val psiRad = acos((cos(Math.toRadians(moonEcl.latitudeDeg)) * cos(Math.toRadians(elong))).coerceIn(-1.0, 1.0))
+            val sunDistKm = sunEcl.distanceAu * KM_PER_AU
+            val phaseAngleRad = atan2(sunDistKm * sin(psiRad), moonEcl.distanceKm - sunDistKm * cos(psiRad))
+            val illumPct = ((1.0 + cos(phaseAngleRad)) * 50.0).toFloat()
+            return illumPct to elong
+        }
+
+        val startZdt: ZonedDateTime
+        val totalHours: Double
+        val sampleCount: Int
+        val currentX: Float
+        val xTicks: List<Pair<Float, String>>
+
+        when (timeframe) {
+            IlluminationTimeframe.DAILY -> {
+                startZdt = currentTime.toLocalDate().atStartOfDay(zone)
+                totalHours = 24.0
+                sampleCount = 97
+                currentX = currentTime.hour + currentTime.minute / 60f
+                xTicks = DAILY_HOUR_TICKS
+            }
+
+            IlluminationTimeframe.WEEKLY -> {
+                val startDate = currentTime.toLocalDate().minusDays(3)
+                startZdt = startDate.atStartOfDay(zone)
+                totalHours = 7.0 * 24.0
+                sampleCount = 169
+                currentX = (ChronoUnit.MINUTES.between(startZdt, currentTime) / (24.0 * 60.0)).toFloat()
+                xTicks = (0..6).map { day ->
+                    val d = startDate.plusDays(day.toLong())
+                    day.toFloat() to "${MONTH_NAMES[d.monthValue - 1]} ${d.dayOfMonth}"
+                }
+            }
+
+            IlluminationTimeframe.MONTHLY -> {
+                val startDate = currentTime.toLocalDate().minusDays(15)
+                startZdt = startDate.atStartOfDay(zone)
+                totalHours = 30.0 * 24.0
+                sampleCount = 241
+                currentX = (ChronoUnit.MINUTES.between(startZdt, currentTime) / (24.0 * 60.0)).toFloat()
+                xTicks = listOf(0, 7, 15, 22, 29).map { day ->
+                    val d = startDate.plusDays(day.toLong())
+                    day.toFloat() to "${MONTH_NAMES[d.monthValue - 1]} ${d.dayOfMonth}"
+                }
+            }
+
+            IlluminationTimeframe.YEARLY -> {
+                val year = currentTime.year
+                val jan1 = LocalDate.of(year, 1, 1)
+                val days = jan1.lengthOfYear()
+                startZdt = jan1.atStartOfDay(zone)
+                totalHours = days * 24.0
+                sampleCount = days
+                currentX = (currentTime.dayOfYear - 1).toFloat()
+                xTicks = buildYearMonthTicks(year)
+            }
+        }
+
+        val xMax = when (timeframe) {
+            IlluminationTimeframe.DAILY -> 24f
+            IlluminationTimeframe.WEEKLY -> 7f
+            IlluminationTimeframe.MONTHLY -> 30f
+            IlluminationTimeframe.YEARLY -> (sampleCount - 1).toFloat()
+        }
+
+        val xValues = FloatArray(sampleCount)
+        val yValues = FloatArray(sampleCount)
+        val elongs = DoubleArray(sampleCount)
+
+        for (i in 0 until sampleCount) {
+            val frac = i.toDouble() / (sampleCount - 1).coerceAtLeast(1)
+            val zdt = startZdt.plusMinutes((frac * totalHours * 60.0).roundToLong())
+            val (illum, elong) = evalIllumAndElong(zdt)
+            xValues[i] = (frac * xMax).toFloat()
+            yValues[i] = illum
+            elongs[i] = elong
+        }
+
+        // Detect New Moon (0°), First Quarter (90°), Full Moon (180°), Last Quarter (270°) in W/M views
+        if (timeframe == IlluminationTimeframe.WEEKLY || timeframe == IlluminationTimeframe.MONTHLY) {
+            for (i in 1 until sampleCount) {
+                val e0 = elongs[i - 1]
+                val e1 = elongs[i]
+                // Check wrap-around crossing 0° (New Moon)
+                if (e0 > 300.0 && e1 < 60.0) {
+                    val f = ((360.0 - e0) / (360.0 - e0 + e1)).coerceIn(0.0, 1.0)
+                    val mx = (xValues[i - 1] + f * (xValues[i] - xValues[i - 1])).toFloat()
+                    markers.add(IlluminationPhaseMarker(mx, 0f, "New", MoonMetrics.LunarPhase.NEW_MOON))
+                } else {
+                    val targets = listOf(
+                        90.0 to ("1Q" to MoonMetrics.LunarPhase.FIRST_QUARTER),
+                        180.0 to ("Full" to MoonMetrics.LunarPhase.FULL_MOON),
+                        270.0 to ("3Q" to MoonMetrics.LunarPhase.LAST_QUARTER),
+                    )
+                    for ((target, info) in targets) {
+                        if (e0 < target && e1 >= target) {
+                            val f = ((target - e0) / (e1 - e0)).coerceIn(0.0, 1.0)
+                            val mx = (xValues[i - 1] + f * (xValues[i] - xValues[i - 1])).toFloat()
+                            val my = (yValues[i - 1] + f * (yValues[i] - yValues[i - 1])).toFloat()
+                            markers.add(IlluminationPhaseMarker(mx, my, info.first, info.second))
+                        }
+                    }
+                }
+            }
+        }
+
+        val curY = interpolateAt(xValues, yValues, currentX)
+        return LunarIlluminationData(
+            series = MetricSeries(
+                xValues = xValues,
+                yValues = yValues,
+                minX = 0f,
+                maxX = xMax,
+                currentX = currentX,
+                currentY = curY,
+                xTicks = xTicks,
+                unit = "%",
+                minValue = 0f,
+                maxValue = 100f,
+            ),
+            markers = markers,
+        )
+    }
+
+    // =========================================================================
+    // INTERNAL HELPERS
+    // =========================================================================
+
+    private val DAILY_HOUR_TICKS = listOf(
+        0f to "00",
+        6f to "06",
+        12f to "12",
+        18f to "18",
+        24f to "24",
+    )
+
+    private fun buildYearMonthTicks(year: Int): List<Pair<Float, String>> {
+        val ticks = mutableListOf<Pair<Float, String>>()
+        for (m in 1..12) {
+            val d = LocalDate.of(year, m, 1)
+            ticks.add((d.dayOfYear - 1).toFloat() to MONTH_LABELS[m - 1].toString())
+        }
+        return ticks
+    }
+
+    private fun buildMonthDayTicks(monthLen: Int): List<Pair<Float, String>> = listOf(
+        1f to "1",
+        8f to "8",
+        15f to "15",
+        22f to "22",
+        monthLen.toFloat() to monthLen.toString(),
+    )
+
+    private fun convertDistanceKm(km: Double, unit: DistanceDetailUnit): Double = when (unit) {
+        DistanceDetailUnit.KM -> km
+        DistanceDetailUnit.MI -> km * ResolvedUnits.KM_TO_MILES
+        DistanceDetailUnit.AU -> km / KM_PER_AU
+        DistanceDetailUnit.LD -> km / KM_PER_LD
+    }
+
+    private fun approximateSolarNoonHour(date: LocalDate, lon: Double, tzOffset: Double): Double {
+        val rough = 12.0 - (lon / 15.0) + tzOffset
+        val pos = SolarEphemeris.getPositionAtHour(date, rough.coerceIn(0.0, 24.0), 0.0, lon, tzOffset)
+        return (12.0 - (lon / 15.0) - (pos.eotMinutes / 60.0) + tzOffset).coerceIn(0.0, 24.0)
+    }
+
+    private fun sampleSunDay(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+    ): Triple<FloatArray, DoubleArray, DoubleArray> {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val timeline = LocalDayTimeline(date, zone)
+        val anchorOffset = timeline.startUtcAnchorOffsetHours
+        val n = 289
+        val hours = FloatArray(n) { it * (24f / (n - 1)) }
+        val alts = DoubleArray(n)
+        val dists = DoubleArray(n)
+        for (i in 0 until n) {
+            val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+            val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
+            alts[i] = pos.altitude
+            dists[i] = pos.distanceAu
+        }
+        return Triple(hours, alts, dists)
+    }
+
+    private fun sampleMoonDay(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+    ): Triple<FloatArray, FloatArray, DoubleArray> {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val model = LunarEphemeris.createDailyModel(date, coordinates, zone)
+        val n = 289
+        val hours = FloatArray(n) { it * (24f / (n - 1)) }
+        val hoursD = DoubleArray(n) { hours[it].toDouble() }
+        val alts = FloatArray(n)
+        val azs = FloatArray(n)
+        val dists = DoubleArray(n)
+        model.fillDailyCurve(hoursD, alts, azs, dists)
+        return Triple(hours, alts, dists)
+    }
+
+    private fun sampleSunTrajectory(
+        date: LocalDate,
+        zone: ZoneId,
+        coordinates: Coordinates,
+        label: String,
+    ): TrajectoryCurve {
+        val timeline = LocalDayTimeline(date, zone)
+        val anchorOffset = timeline.startUtcAnchorOffsetHours
+        val n = 241
+        val az = FloatArray(n)
+        val alt = FloatArray(n)
+        for (i in 0 until n) {
+            val h = i * (24.0 / (n - 1))
+            val elapsed = timeline.wallClockHourToElapsedHour(h)
+            val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
+            az[i] = pos.azimuth.toFloat()
+            alt[i] = pos.altitude.toFloat()
+        }
+        return TrajectoryCurve(label, az, alt)
+    }
+
+    private fun sampleMoonTrajectory(
+        date: LocalDate,
+        zone: ZoneId,
+        coordinates: Coordinates,
+        label: String,
+    ): TrajectoryCurve {
+        val model = LunarEphemeris.createDailyModel(date, coordinates, zone)
+        val n = 241
+        val hours = DoubleArray(n) { it * (24.0 / (n - 1)) }
+        val alt = FloatArray(n)
+        val az = FloatArray(n)
+        val dist = DoubleArray(n)
+        model.fillDailyCurve(hours, alt, az, dist)
+        return TrajectoryCurve(label, az, alt)
+    }
+
+    private fun computeLunarDayPeakAltitude(
+        date: LocalDate,
+        zone: ZoneId,
+        coordinates: Coordinates,
+    ): Double {
+        val model = LunarEphemeris.createDailyModel(date, coordinates, zone)
+        val n = 73 // every 20 minutes
+        val hours = DoubleArray(n) { it * (24.0 / (n - 1)) }
+        val alts = FloatArray(n)
+        val azs = FloatArray(n)
+        val dists = DoubleArray(n)
+        model.fillDailyCurve(hours, alts, azs, dists)
+        return (alts.maxOrNull() ?: -90f).toDouble()
+    }
+
+    private fun approximateLunarMaxAltitudeDeg(
+        date: LocalDate,
+        zone: ZoneId,
+        coordinates: Coordinates,
+    ): Double {
+        val tz = date.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+        val t = calculateJulianCentury(date, 12.0, tz)
+        val geo = LunarEphemeris.calculateApparentGeocentric(t)
+        val decDeg = Math.toDegrees(geo.decRad)
+        val geoMaxAltDeg = 90.0 - abs(coordinates.latitude - decDeg)
+        val parallaxDeg = Math.toDegrees(asin((EARTH_RADIUS_KM / geo.distanceKm).coerceIn(0.0, 0.1))) *
+            cos(Math.toRadians(geoMaxAltDeg.coerceIn(-90.0, 90.0)))
+        return (geoMaxAltDeg - parallaxDeg).coerceIn(-90.0, 90.0)
+    }
+
+    private fun computeYearlySunNoonMetric(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+        unit: String,
+        extractor: (SunMetrics.SunMetricsResult) -> Float,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val x = FloatArray(dayCount) { it.toFloat() }
+        val y = FloatArray(dayCount)
+        val lon = coordinates.longitude
+
+        for (i in 0 until dayCount) {
+            val d = jan1.plusDays(i.toLong())
+            val tz = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+            val noonH = approximateSolarNoonHour(d, lon, tz)
+            val pos = SolarEphemeris.getPositionAtHour(d, noonH, coordinates.latitude, lon, tz)
+            val ozone = estimateHistoricalOzone(coordinates.latitude, d)
+            val metrics = SunMetrics.calculateMetrics(
+                sunElevationDeg = pos.altitude,
+                observerAltitudeMeters = coordinates.altitude,
+                distanceAu = pos.distanceAu,
+                ozoneDU = ozone,
+                horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                conditions = conditions,
+            )
+            y[i] = extractor(metrics)
+        }
+        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        return MetricSeries(
+            xValues = x,
+            yValues = y,
+            minX = 0f,
+            maxX = (dayCount - 1).toFloat(),
+            currentX = curIdx.toFloat(),
+            currentY = y[curIdx],
+            xTicks = buildYearMonthTicks(year),
+            unit = unit,
+        )
+    }
+
+    private fun computeYearlyMoonCulminationMetric(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+        unit: String,
+        extractor: (peakAltDeg: Double, distKm: Double, zdt: ZonedDateTime) -> Float,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val x = FloatArray(dayCount) { it.toFloat() }
+        val y = FloatArray(dayCount)
+
+        for (i in 0 until dayCount) {
+            val d = jan1.plusDays(i.toLong())
+            val zdt = d.atTime(12, 0).atZone(zone)
+            val tz = zdt.offset.totalSeconds / 3600.0
+            val t = calculateJulianCentury(d, 12.0, tz)
+            val geo = LunarEphemeris.calculateApparentGeocentric(t)
+            val decDeg = Math.toDegrees(geo.decRad)
+            val geoMaxAlt = 90.0 - abs(coordinates.latitude - decDeg)
+            val parallax = Math.toDegrees(asin((EARTH_RADIUS_KM / geo.distanceKm).coerceIn(0.0, 0.1))) *
+                cos(Math.toRadians(geoMaxAlt.coerceIn(-90.0, 90.0)))
+            val peakAlt = (geoMaxAlt - parallax).coerceIn(-90.0, 90.0)
+            y[i] = extractor(peakAlt, geo.distanceKm, zdt)
+        }
+        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        return MetricSeries(
+            xValues = x,
+            yValues = y,
+            minX = 0f,
+            maxX = (dayCount - 1).toFloat(),
+            currentX = curIdx.toFloat(),
+            currentY = y[curIdx],
+            xTicks = buildYearMonthTicks(year),
+            unit = unit,
+        )
+    }
+
+    private fun computeMoonPeakMetricsAt(
+        peakAltDeg: Double,
+        distKm: Double,
+        zdt: ZonedDateTime,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+    ): MoonMetrics.LunarMetricsResult {
+        val globalLux = FloatArray(1)
+        val directLux = FloatArray(1)
+        val shadow = FloatArray(1)
+        val directCt = FloatArray(1)
+        val airMass = FloatArray(1)
+        MoonMetrics.calculateMetrics(
+            date = zdt.toLocalDate(),
+            hoursCalc = doubleArrayOf(12.0),
+            zoneId = zdt.zone,
+            moonElevationsDeg = floatArrayOf(peakAltDeg.toFloat()),
+            distancesKm = doubleArrayOf(distKm),
+            observerAltitudeMeters = coordinates.altitude,
+            horizonAltDeg = coordinates.moonApparentHorizonAlt,
+            outIlluminance = globalLux,
+            outShadowRatio = shadow,
+            outColorTemp = directCt,
+            outAirMass = airMass,
+            outDirectIlluminance = directLux,
+            conditions = conditions,
+        )
+        val smoothSin = SunMetrics.smoothDiffuseSinElev(sin(Math.toRadians(peakAltDeg)))
+        val physK = directCt[0].toDouble()
+        val perceivedK = if (physK.isFinite() && globalLux[0] > 0f) {
+            MoonMetrics.computePerceivedColorTempKelvin(
+                physicalColorTempKelvin = physK,
+                illuminanceLux = globalLux[0].toDouble(),
+                landscapeReflectance = conditions.effectiveLunarReflectance(smoothSin),
+            )
+        } else {
+            Double.NaN
+        }
+        return MoonMetrics.LunarMetricsResult(
+            illuminationPercent = 0.0,
+            isWaxing = true,
+            ageDays = 0.0,
+            phase = MoonMetrics.LunarPhase.FULL_MOON,
+            distanceKm = distKm,
+            angularDiameterDegrees = 0.5,
+            isSupermoon = false,
+            illuminanceLux = globalLux[0].toDouble(),
+            directIlluminanceLux = directLux[0].toDouble(),
+            globalIlluminanceLux = globalLux[0].toDouble(),
+            shadowRatio = shadow[0].toDouble(),
+            airMass = airMass[0].toDouble(),
+            colorTempKelvin = physK,
+            perceivedColorTempKelvin = perceivedK,
+        )
+    }
+
+    private fun interpolateAt(x: FloatArray, y: FloatArray, targetX: Float): Float {
+        if (x.isEmpty() || y.isEmpty()) return Float.NaN
+        if (targetX <= x.first()) return y.first()
+        if (targetX >= x.last()) return y.last()
+        var lo = 0
+        var hi = x.lastIndex
+        while (lo + 1 < hi) {
+            val mid = (lo + hi) ushr 1
+            if (x[mid] <= targetX) lo = mid else hi = mid
+        }
+        val y0 = y[lo]
+        val y1 = y[hi]
+        if (!y0.isFinite()) return y1
+        if (!y1.isFinite()) return y0
+        val dx = x[hi] - x[lo]
+        if (dx == 0f) return y0
+        val f = ((targetX - x[lo]) / dx).coerceIn(0f, 1f)
+        return y0 + f * (y1 - y0)
+    }
+
+    private fun calculateJulianDayUtc(date: LocalDate, decimalHour: Double, tzOffsetHours: Double): Double {
+        var y = date.year
+        var m = date.monthValue
+        if (m <= 2) {
+            y -= 1
+            m += 12
+        }
+        val a = y / 100
+        val b = 2 - a + (a / 4)
+        val jdMidnight = floor(365.25 * (y + 4716)) + floor(30.6001 * (m + 1)) + date.dayOfMonth + b - 1524.5
+        return jdMidnight + ((decimalHour - tzOffsetHours) / 24.0)
+    }
+
+    private fun calculateJulianCentury(date: LocalDate, decimalHour: Double, tzOffsetHours: Double): Double {
+        val jd = calculateJulianDayUtc(date, decimalHour, tzOffsetHours)
+        val deltaT = calculateDeltaT(date.year, date.monthValue)
+        return (jd + deltaT / 86400.0 - 2451545.0) / 36525.0
+    }
+}

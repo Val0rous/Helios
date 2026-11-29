@@ -50,6 +50,7 @@ import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.utils.EphemerisType
 import com.ephemeris.helios.utils.calc.SolarEphemeris
+import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.formatAzimuth
 import com.ephemeris.helios.utils.formatDecimalHours
 import com.ephemeris.helios.utils.formatDuration
@@ -340,7 +341,7 @@ fun Night(
                                 val formattedAz = event.azimuth.formatAzimuth(locale)
 
                                 Text(
-                                    text = event.time.formatDecimalHours(),
+                                    text = event.time.formatDecimalHours(LocalIs24HourFormat.current, locale),
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontFamily = GoogleSansFlexRounded,
                                         lineHeight = 1.08.em,
@@ -487,7 +488,7 @@ fun Night(
                                                     .padding(horizontal = 2.dp),
                                             ) {
                                                 Text(
-                                                    text = event.time.formatDecimalHours(),
+                                                    text = event.time.formatDecimalHours(LocalIs24HourFormat.current, locale),
                                                     style = MaterialTheme.typography.bodyMedium.copy(
                                                         fontFamily = GoogleSansFlexRounded,
                                                         lineHeight = 13.sp,

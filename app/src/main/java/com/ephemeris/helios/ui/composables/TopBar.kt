@@ -63,6 +63,7 @@ import com.ephemeris.helios.utils.LocationStatus
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.GroundSurface
 import com.ephemeris.helios.utils.datastore.CoordinateFormat
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.formatShortLatitude
 import com.ephemeris.helios.utils.formatShortLongitude
 import com.ephemeris.helios.utils.formatTimeZone
@@ -87,6 +88,8 @@ fun TopBar(
     onToggleTracking: (Boolean) -> Unit,
     atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
     onAtmosphericConditionsChange: (AtmosphericConditions) -> Unit = {},
+    resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
+    onSettingsClick: () -> Unit = {},
     onBackClick: (() -> Unit)? = null,
     onMapClick: (() -> Unit)? = null,
     showLocationButton: Boolean = true,
@@ -133,7 +136,7 @@ fun TopBar(
                 val formattedTimeZone = remember(currentTime.zone, currentTime.offset, locale) {
                     currentTime.formatTimeZone(locale)
                 }
-                val formattedAlt = "${coordinates.altitude.roundToInt()}m"
+                val formattedAlt = "${resolvedUnits.metersToAltitude(coordinates.altitude).roundToInt()}${resolvedUnits.altitudeShortLabel}"
 
                 Surface(
                     onClick = { showBottomSheet = true },
@@ -219,7 +222,7 @@ fun TopBar(
                 },
             )
             IconButton(
-                onClick = {}
+                onClick = onSettingsClick,
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_page_info),
@@ -246,6 +249,7 @@ fun TopBar(
             onShowBottomSheetChange = { showBottomSheet = it },
             isTracking = isTracking,
             onToggleTracking = onToggleTracking,
+            resolvedUnits = resolvedUnits,
         )
     }
 

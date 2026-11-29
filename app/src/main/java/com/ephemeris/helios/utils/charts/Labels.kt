@@ -188,6 +188,7 @@ fun Density.prepareXLabels(
     labelStyle: TextStyle,
     context: Context,
     isShiftTrajectory: Boolean = false,
+    is24HourOverride: Boolean? = null,
 ): PreparedXLabels {
     val verticalGridDashEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 0.dp.toPx()), 0f)
     val verticalGridlineColor = materialTheme.outlineVariant.copy(alpha = ChartAlphas.GRID_VERTICAL)
@@ -210,7 +211,7 @@ fun Density.prepareXLabels(
             val formatted = realAzimuth.toInt()
             "${if (formatted == 360 || formatted == 0) 0 else formatted}°"
         } else {
-            formatHour(value, true, context)
+            formatHour(value, true, context, is24HourOverride)
         }
         val textLayout = textMeasurer.measure(text, labelStyle)
         preparedLabels.add(

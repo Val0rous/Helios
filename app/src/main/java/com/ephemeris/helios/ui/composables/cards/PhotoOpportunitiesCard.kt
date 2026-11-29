@@ -49,6 +49,7 @@ import com.ephemeris.helios.utils.calc.CameraExposureCalculator
 import com.ephemeris.helios.utils.calc.MilkyWayEphemeris
 import com.ephemeris.helios.utils.calc.PhotoAstronomyEngine
 import com.ephemeris.helios.utils.calc.SolarEphemeris
+import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.formatDirection
 import com.ephemeris.helios.utils.formatDuration
 import com.ephemeris.helios.utils.location.Coordinates
@@ -832,10 +833,12 @@ fun PhotoOpportunitiesCard(
                     !astronomy.milkyWay.hasAstronomicalNight ->
                         listOfNotNull("No astronomical dark sky (< −18°) today.", seasonSummary).joinToString(" ")
                     astronomy.milkyWay.coreCulminationHour != null -> {
+                        val is24Hour = LocalIs24HourFormat.current
                         val (peakTime, _) = formatDecimalHourRange(
                             astronomy.milkyWay.coreCulminationHour,
                             astronomy.milkyWay.coreCulminationHour,
                             locale,
+                            is24Hour,
                         )
                         val base = "Core peaks in daylight ($peakTime, ${astronomy.milkyWay.coreCulminationAltitude.roundToInt()}°)."
                         listOfNotNull(base, seasonSummary).joinToString(" ")
@@ -933,10 +936,11 @@ private fun PhotoOpportunityRow(
         null
     }
 
+    val is24Hour = LocalIs24HourFormat.current
     val timeLabel = when {
         item.isAllDay -> stringResource(R.string.all_day)
         item.startHour != null && item.endHour != null -> {
-            val (startStr, endStr) = formatDecimalHourRange(item.startHour, item.endHour, locale)
+            val (startStr, endStr) = formatDecimalHourRange(item.startHour, item.endHour, locale, is24Hour)
             "$startStr – $endStr"
         }
         else -> item.durationHours.formatDuration()
