@@ -21,11 +21,14 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -110,6 +113,8 @@ fun GenericMetricLineChart(
     isSigned: Boolean = false,
     fixedMinY: Float? = null,
     fixedMaxY: Float? = null,
+    explicitYTicks: List<Float>? = null,
+    yAxisUnit: String? = null,
     logAxis: LogAxisConfig? = null,
     fillStyle: MetricChartFillStyle = MetricChartFillStyle.Solid,
     formatY: (Float) -> String = { formatSmartNumber(it) },
@@ -134,6 +139,14 @@ fun GenericMetricLineChart(
             fontFeatureSettings = "tnum",
         )
     }
+    val unitStyle = remember(colors.chartLabel) {
+        TextStyle(
+            color = colors.chartLabel.copy(alpha = 0.82f),
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = GoogleSansFlexRounded,
+        )
+    }
 
     val finiteValues = remember(series.yValues) {
         series.yValues.filter { it.isFinite() }
@@ -156,8 +169,9 @@ fun GenericMetricLineChart(
                 val bound = max(abs(rawMin), abs(rawMax)).coerceAtLeast(1e-4f) * 1.12f
                 -bound to bound
             } else {
-                val lo = fixedMinY ?: if (rawMin >= 0f && rawMin < rawMax * 0.35f) 0f else (rawMin - (rawMax - rawMin) * 0.12f)
-                val hi = fixedMaxY ?: (rawMax + (rawMax - rawMin).coerceAtLeast(rawMax * 0.1f).coerceAtLeast(1e-4f) * 0.12f)
+                val span = (rawMax - rawMin).takeIf { it > 1e-4f } ?: (rawMax.coerceAtLeast(1e-4f) * 0.1f)
+                val lo = fixedMinY ?: if (rawMin >= 0f && rawMin < rawMax * 0.35f) 0f else (rawMin - span * 0.12f)
+                val hi = fixedMaxY ?: (rawMax + span * 0.12f)
                 lo to hi.coerceAtLeast(lo + 1e-4f)
             }
         }
@@ -166,9 +180,9 @@ fun GenericMetricLineChart(
     Canvas(
         modifier = modifier.fillMaxSize(),
     ) {
-        val leftPad = 42.dp.toPx()
+        val leftPad = 46.dp.toPx()
         val rightPad = 12.dp.toPx()
-        val topPad = 12.dp.toPx()
+        val topPad = if (yAxisUnit != null) 20.dp.toPx() else 12.dp.toPx()
         val bottomPad = 20.dp.toPx()
         val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
         val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
@@ -190,15 +204,28 @@ fun GenericMetricLineChart(
 
         val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
 
-        // Y-axis gridlines & labels
-        val yTickValues: List<Float> = if (logAxis != null) {
-            logAxis.ticks.filter { it <= maxY * 1.001f }
-        } else {
-            val ySteps = 4
-            (0..ySteps).map { s -> minY + (s.toFloat() / ySteps) * (maxY - minY) }
+        if (!yAxisUnit.isNullOrBlank()) {
+            val unitLbl = textMeasurer.measure(yAxisUnit, unitStyle)
+            drawText(
+                textLayoutResult = unitLbl,
+                topLeft = Offset(
+                    (leftPad - unitLbl.size.width - 4.dp.toPx()).coerceAtLeast(0f),
+                    1.dp.toPx(),
+                ),
+            )
         }
 
-        val minLabelGapPx = 12.dp.toPx()
+        // Y-axis gridlines & labels
+        val yTickValues: List<Float> = when {
+            explicitYTicks != null -> explicitYTicks.filter { it in (minY - yRange * 0.015f)..(maxY + yRange * 0.015f) }
+            logAxis != null -> logAxis.ticks.filter { it <= maxY * 1.001f }
+            else -> {
+                val ySteps = 4
+                (0..ySteps).map { s -> minY + (s.toFloat() / ySteps) * (maxY - minY) }
+            }
+        }
+
+        val minLabelGapPx = if (explicitYTicks != null) 7.dp.toPx() else 9.dp.toPx()
         var lastLabelY = Float.POSITIVE_INFINITY
         for (v in yTickValues) {
             val yPx = mapY(v)
@@ -717,7 +744,7 @@ fun YearlySunRiseSetChart(
     val monthLetters = "JFMAMJJASOND"
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        val leftPad = if (is24Hour || mode == SunRiseSetChartMode.DAY_LENGTH) 32.dp.toPx() else 36.dp.toPx()
+        val leftPad = if (is24Hour) 32.dp.toPx() else 36.dp.toPx()
         val rightPad = 10.dp.toPx()
         val topPad = 10.dp.toPx()
         val bottomPad = 20.dp.toPx()
@@ -916,7 +943,7 @@ fun YearlyMoonRiseSetChart(
     val monthLetters = "JFMAMJJASOND"
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        val leftPad = if (is24Hour || mode == MoonRiseSetChartMode.UPTIME) 32.dp.toPx() else 36.dp.toPx()
+        val leftPad = if (is24Hour) 32.dp.toPx() else 36.dp.toPx()
         val rightPad = 10.dp.toPx()
         val topPad = 10.dp.toPx()
         val bottomPad = 20.dp.toPx()
@@ -1042,9 +1069,12 @@ fun EllipticalOrbitChart(
 
     val colors = LocalCustomColors.current
     val colorScheme = MaterialTheme.colorScheme
+    val isDarkSurface = colorScheme.surface.luminance() < 0.5f
     val textMeasurer = rememberTextMeasurer()
     val earthPainter = painterResource(id = R.drawable.ic_public)
-    val earthColor = Color(0xFF1E88E5)
+    val oceanColor = if (isDarkSurface) Color(0xFF29B6F6) else Color(0xFF1E88E5)
+    val landColor = if (isDarkSurface) Color(0xFF66BB6A) else Color(0xFF43A047)
+    val rimColor = if (isDarkSurface) Color(0xFF4FC3F7) else Color(0xFF1565C0)
 
     val labelStyle = remember(colors.chartLabel) {
         TextStyle(
@@ -1137,17 +1167,15 @@ fun EllipticalOrbitChart(
             drawCircle(color = colors.sun.copy(alpha = 0.22f), radius = 15.dp.toPx(), center = Offset(focusX, focusY))
             drawCircle(color = colors.sun, radius = 9.dp.toPx(), center = Offset(focusX, focusY))
         } else {
-            val earthIconSize = 22.dp.toPx()
-            drawCircle(color = earthColor.copy(alpha = 0.20f), radius = 14.dp.toPx(), center = Offset(focusX, focusY))
-            drawCircle(color = colorScheme.surface, radius = 10.5.dp.toPx(), center = Offset(focusX, focusY))
-            translate(left = focusX - earthIconSize / 2f, top = focusY - earthIconSize / 2f) {
-                with(earthPainter) {
-                    draw(
-                        size = Size(earthIconSize, earthIconSize),
-                        colorFilter = ColorFilter.tint(earthColor),
-                    )
-                }
-            }
+            drawEarthGlobeIcon(
+                center = Offset(focusX, focusY),
+                earthSize = 23.dp.toPx(),
+                earthPainter = earthPainter,
+                oceanColor = oceanColor,
+                landColor = landColor,
+                rimColor = rimColor,
+                cutoutColor = colorScheme.surface,
+            )
         }
         val centerLbl = textMeasurer.measure(orbit.centerBodyLabel, tinyStyle)
         drawText(
@@ -1156,17 +1184,15 @@ fun EllipticalOrbitChart(
         )
 
         if (!orbit.isLunar) {
-            val earthIconSize = 19.dp.toPx()
-            drawCircle(color = earthColor.copy(alpha = 0.20f), radius = 11.5.dp.toPx(), center = Offset(bodyX, bodyY))
-            drawCircle(color = colorScheme.surface, radius = 9.dp.toPx(), center = Offset(bodyX, bodyY))
-            translate(left = bodyX - earthIconSize / 2f, top = bodyY - earthIconSize / 2f) {
-                with(earthPainter) {
-                    draw(
-                        size = Size(earthIconSize, earthIconSize),
-                        colorFilter = ColorFilter.tint(earthColor),
-                    )
-                }
-            }
+            drawEarthGlobeIcon(
+                center = Offset(bodyX, bodyY),
+                earthSize = 19.dp.toPx(),
+                earthPainter = earthPainter,
+                oceanColor = oceanColor,
+                landColor = landColor,
+                rimColor = rimColor,
+                cutoutColor = colorScheme.surface,
+            )
         } else {
             drawCircle(color = colorScheme.surface, radius = 7.5.dp.toPx(), center = Offset(bodyX, bodyY))
             drawCircle(color = colors.moon, radius = 5.5.dp.toPx(), center = Offset(bodyX, bodyY))
@@ -1212,6 +1238,49 @@ fun EllipticalOrbitChart(
             topLeft = Offset((size.width - eccMeas.size.width) / 2f, size.height - eccMeas.size.height - 2.dp.toPx()),
         )
     }
+}
+
+/**
+ * Draws the exact same upright Earth globe icon used in [SolarDistanceBar] and [LunarDistanceBar]:
+ * surface cutout halo, ocean circle, green `ic_public` continents, and crisp blue rim.
+ */
+private fun DrawScope.drawEarthGlobeIcon(
+    center: Offset,
+    earthSize: Float,
+    earthPainter: Painter,
+    oceanColor: Color,
+    landColor: Color,
+    rimColor: Color,
+    cutoutColor: Color,
+) {
+    val cutoutRadius = earthSize * 0.42f + 2.dp.toPx()
+    drawCircle(
+        color = cutoutColor,
+        radius = cutoutRadius,
+        center = center,
+    )
+    drawCircle(
+        color = oceanColor,
+        radius = earthSize * 0.39f,
+        center = center,
+    )
+    translate(
+        left = center.x - earthSize / 2f,
+        top = center.y - earthSize / 2f,
+    ) {
+        with(earthPainter) {
+            draw(
+                size = Size(earthSize, earthSize),
+                colorFilter = ColorFilter.tint(landColor),
+            )
+        }
+    }
+    drawCircle(
+        color = rimColor,
+        radius = earthSize * 0.375f,
+        center = center,
+        style = Stroke(width = earthSize * 0.09f),
+    )
 }
 
 // =========================================================================
@@ -1356,7 +1425,7 @@ fun YearlyEquationOfTimeChart(
     val monthLetters = "JFMAMJJASOND"
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        val leftPad = 36.dp.toPx()
+        val leftPad = 38.dp.toPx()
         val rightPad = 10.dp.toPx()
         val topPad = 14.dp.toPx()
         val bottomPad = 20.dp.toPx()
@@ -1373,7 +1442,7 @@ fun YearlyEquationOfTimeChart(
         val zeroY = mapY(0f)
         val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
 
-        for (m in listOf(-15, -5, 0, 5, 15)) {
+        for (m in listOf(-15, -10, -5, 0, 5, 10, 15)) {
             val yPx = mapY(m.toFloat())
             val isZero = m == 0
             drawLine(
@@ -1383,21 +1452,19 @@ fun YearlyEquationOfTimeChart(
                 strokeWidth = if (isZero) 1.2.dp.toPx() else 0.75.dp.toPx(),
                 pathEffect = if (isZero) null else dash,
             )
-            if (m == 0 || abs(m) == 15) {
-                val txt = when {
-                    m > 0 -> "+${m}m"
-                    m < 0 -> "\u2212${abs(m)}m"
-                    else -> "0m"
-                }
-                val meas = textMeasurer.measure(txt, labelStyle)
-                drawText(
-                    textLayoutResult = meas,
-                    topLeft = Offset(
-                        (leftPad - meas.size.width - 4.dp.toPx()).coerceAtLeast(0f),
-                        yPx - meas.size.height / 2f,
-                    ),
-                )
+            val txt = when {
+                m > 0 -> "+${m}m"
+                m < 0 -> "\u2212${abs(m)}m"
+                else -> "0m"
             }
+            val meas = textMeasurer.measure(txt, labelStyle)
+            drawText(
+                textLayoutResult = meas,
+                topLeft = Offset(
+                    (leftPad - meas.size.width - 4.dp.toPx()).coerceAtLeast(0f),
+                    yPx - meas.size.height / 2f,
+                ),
+            )
         }
 
         for (zcDay in data.zeroCrossingDays) {

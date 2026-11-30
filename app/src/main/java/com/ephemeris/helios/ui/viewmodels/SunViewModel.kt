@@ -7,6 +7,7 @@ import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.SunDailyData
 import com.ephemeris.helios.data.SunUiData
 import com.ephemeris.helios.data.TimeRepository
+import com.ephemeris.helios.data.WeatherRepository
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.LocalDayTimeline
 import com.ephemeris.helios.utils.calc.SunLiveSnapshot
@@ -44,6 +45,7 @@ class SunViewModel(
     locationRepository: LocationRepository,
     private val timeRepository: TimeRepository,
     ephemerisRepository: EphemerisRepository,
+    weatherRepository: WeatherRepository,
     private val settingsDataStore: SettingsDataStore,
 ) : ViewModel() {
 
@@ -52,9 +54,12 @@ class SunViewModel(
         locationRepository.coordinates,
         ephemerisRepository.dailyData,
         ephemerisRepository.liveUpdates,
-        settingsDataStore.settingsFlow,
-    ) { time, coords, daily, live, settings ->
-        buildState(time, coords, daily?.sun, live?.sun, settings)
+        combine(
+            settingsDataStore.settingsFlow,
+            weatherRepository.effectiveAtmosphericConditions,
+        ) { settings, effectiveConditions -> settings to effectiveConditions },
+    ) { time, coords, daily, live, (settings, effectiveConditions) ->
+        buildState(time, coords, daily?.sun, live?.sun, settings, effectiveConditions)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -64,6 +69,7 @@ class SunViewModel(
             sunDaily = ephemerisRepository.dailyData.value?.sun,
             sunLive = ephemerisRepository.liveUpdates.value?.sun,
             settings = AppSettings(),
+            effectiveConditions = weatherRepository.effectiveAtmosphericConditions.value,
         ),
     )
 
@@ -125,6 +131,7 @@ class SunViewModel(
         sunDaily: SunDailyData?,
         sunLive: SunLiveSnapshot?,
         settings: AppSettings,
+        effectiveConditions: AtmosphericConditions,
     ): SunUiState? {
         if (coords == null || sunDaily == null || sunLive == null) return null
         return SunUiState(
@@ -139,7 +146,7 @@ class SunViewModel(
             illuminanceMode = settings.illuminanceMode,
             colorTempMode = settings.colorTempMode,
             distanceUnit = settings.distanceUnit,
-            atmosphericConditions = settings.atmosphericConditions,
+            atmosphericConditions = effectiveConditions,
             unitSystem = settings.unitSystem,
             customUnits = settings.customUnits,
         )

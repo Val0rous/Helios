@@ -7,6 +7,7 @@ import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.MoonDailyData
 import com.ephemeris.helios.data.MoonUiData
 import com.ephemeris.helios.data.TimeRepository
+import com.ephemeris.helios.data.WeatherRepository
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.LocalDayTimeline
 import com.ephemeris.helios.utils.calc.MoonLiveSnapshot
@@ -43,6 +44,7 @@ class MoonViewModel(
     locationRepository: LocationRepository,
     private val timeRepository: TimeRepository,
     ephemerisRepository: EphemerisRepository,
+    weatherRepository: WeatherRepository,
     private val settingsDataStore: SettingsDataStore,
 ) : ViewModel() {
 
@@ -51,9 +53,12 @@ class MoonViewModel(
         locationRepository.coordinates,
         ephemerisRepository.dailyData,
         ephemerisRepository.liveUpdates,
-        settingsDataStore.settingsFlow,
-    ) { time, coords, daily, live, settings ->
-        buildState(time, coords, daily?.moon, live?.moon, settings)
+        combine(
+            settingsDataStore.settingsFlow,
+            weatherRepository.effectiveAtmosphericConditions,
+        ) { settings, effectiveConditions -> settings to effectiveConditions },
+    ) { time, coords, daily, live, (settings, effectiveConditions) ->
+        buildState(time, coords, daily?.moon, live?.moon, settings, effectiveConditions)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -63,6 +68,7 @@ class MoonViewModel(
             moonDaily = ephemerisRepository.dailyData.value?.moon,
             moonLive = ephemerisRepository.liveUpdates.value?.moon,
             settings = AppSettings(),
+            effectiveConditions = weatherRepository.effectiveAtmosphericConditions.value,
         ),
     )
 
@@ -114,6 +120,7 @@ class MoonViewModel(
         moonDaily: MoonDailyData?,
         moonLive: MoonLiveSnapshot?,
         settings: AppSettings,
+        effectiveConditions: AtmosphericConditions,
     ): MoonUiState? {
         if (coords == null || moonDaily == null || moonLive == null) return null
         return MoonUiState(
@@ -127,7 +134,7 @@ class MoonViewModel(
             colorTempMode = settings.moonColorTempMode,
             declinationMode = settings.moonDeclinationMode,
             distanceUnit = settings.moonDistanceUnit,
-            atmosphericConditions = settings.atmosphericConditions,
+            atmosphericConditions = effectiveConditions,
             unitSystem = settings.unitSystem,
             customUnits = settings.customUnits,
         )

@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
@@ -28,6 +29,11 @@
 
         <activity
             android:name=".MapsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Helios" />
+
+        <activity
+            android:name=".ExposureActivity"
             android:exported="false"
             android:theme="@style/Theme.Helios" />
 

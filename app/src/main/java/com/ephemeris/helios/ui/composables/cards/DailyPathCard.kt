@@ -686,6 +686,62 @@ fun CollapsibleDailyPathScaffold(
     }
 }
 
+/**
+ * Pinned compact telemetry recap row displayed directly beneath the TopBar (always collapsed,
+ * without the 1D elevation ribbon), matching the collapsed telemetry row styling of
+ * [CollapsibleDailyPathScaffold].
+ */
+@Composable
+fun PinnedCompactTelemetryHeader(
+    currentAltitude: Double,
+    currentAzimuth: Double,
+    modifier: Modifier = Modifier,
+    body: CelestialBodyTelemetry = CelestialBodyTelemetry.SUN,
+    phase: String = "",
+    moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
+    onClick: (() -> Unit)? = null,
+) {
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
+    val tapModifier = if (onClick != null) {
+        Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+        )
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .drawWithContent {
+                drawContent()
+                val strokePx = 1.dp.toPx()
+                drawLine(
+                    color = dividerColor.copy(alpha = 0.45f),
+                    start = Offset(0f, size.height - strokePx / 2f),
+                    end = Offset(size.width, size.height - strokePx / 2f),
+                    strokeWidth = strokePx,
+                )
+            }
+            .then(tapModifier),
+    ) {
+        ChartTelemetryRow(
+            body = body,
+            altitude = currentAltitude,
+            azimuth = currentAzimuth,
+            phase = phase,
+            moonPhase = moonPhase,
+            collapseFraction = 1f,
+            drawBottomDivider = false,
+            shape = RoundedCornerShape(0.dp),
+            modifier = Modifier.padding(horizontal = ColumnHorizontalPadding),
+        )
+    }
+}
+
 @Composable
 private fun PinnedRibbonOverlay(
     currentTime: ZonedDateTime,
@@ -693,13 +749,13 @@ private fun PinnedRibbonOverlay(
     type: Charts,
     chartArrays: ChartArrays?,
     progress: Float,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val p = progress.coerceIn(0f, 1f)
     val backdropAlpha = (p * 1.4f).coerceIn(0f, 1f)
     val ribbonShape = RoundedCornerShape(RibbonCornerRadius)
-    val tapModifier = if (p > 0.9f) {
+    val tapModifier = if (onClick != null && p > 0.9f) {
         Modifier.clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,

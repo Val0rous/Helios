@@ -57,6 +57,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ephemeris.helios.R
+import com.ephemeris.helios.data.WeatherState
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.utils.LocationStatus
@@ -87,7 +88,14 @@ fun TopBar(
     isTracking: Boolean,
     onToggleTracking: (Boolean) -> Unit,
     atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+    effectiveAtmosphericConditions: AtmosphericConditions = atmosphericConditions,
     onAtmosphericConditionsChange: (AtmosphericConditions) -> Unit = {},
+    useLiveWeather: Boolean = false,
+    onUseLiveWeatherChange: (Boolean) -> Unit = {},
+    weatherState: WeatherState = WeatherState.Idle,
+    isLiveWeatherApplied: Boolean = false,
+    isLiveWeatherPausedByTimeMachine: Boolean = false,
+    onRefreshWeather: () -> Unit = {},
     resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
     onSettingsClick: () -> Unit = {},
     onBackClick: (() -> Unit)? = null,
@@ -213,9 +221,13 @@ fun TopBar(
                 }
             }
             WeatherConditionIconButton(
-                conditions = atmosphericConditions,
+                conditions = effectiveAtmosphericConditions,
+                isLiveWeatherApplied = isLiveWeatherApplied,
                 onClick = { showWeatherSheet = true },
                 onLongClick = {
+                    if (useLiveWeather) {
+                        onUseLiveWeatherChange(false)
+                    }
                     if (!atmosphericConditions.isDefault) {
                         onAtmosphericConditionsChange(AtmosphericConditions.DEFAULT)
                     }
@@ -258,6 +270,14 @@ fun TopBar(
         onConditionsChange = onAtmosphericConditionsChange,
         showBottomSheet = showWeatherSheet,
         onShowBottomSheetChange = { showWeatherSheet = it },
+        effectiveConditions = effectiveAtmosphericConditions,
+        useLiveWeather = useLiveWeather,
+        onUseLiveWeatherChange = onUseLiveWeatherChange,
+        weatherState = weatherState,
+        isLiveWeatherApplied = isLiveWeatherApplied,
+        isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
+        resolvedUnits = resolvedUnits,
+        onRefreshWeather = onRefreshWeather,
     )
 }
 
@@ -265,11 +285,12 @@ fun TopBar(
 @Composable
 private fun WeatherConditionIconButton(
     conditions: AtmosphericConditions,
+    isLiveWeatherApplied: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val isModified = !conditions.isDefault
+    val isModified = !conditions.isDefault || isLiveWeatherApplied
     val containerColor by animateColorAsState(
         targetValue = if (isModified) {
             MaterialTheme.colorScheme.secondaryContainer

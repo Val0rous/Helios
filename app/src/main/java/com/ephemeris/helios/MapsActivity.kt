@@ -71,6 +71,10 @@ class MapsActivity : ComponentActivity() {
             val isAutoUpdateEnabled by vm.isAutoUpdateEnabled.collectAsStateWithLifecycle()
             val isEphemerisReady by vm.isEphemerisReady.collectAsStateWithLifecycle()
             val appSettings by vm.appSettings.collectAsStateWithLifecycle()
+            val effectiveAtmosphericConditions by vm.effectiveAtmosphericConditions.collectAsStateWithLifecycle()
+            val weatherState by vm.weatherState.collectAsStateWithLifecycle()
+            val isLiveWeatherApplied by vm.isLiveWeatherApplied.collectAsStateWithLifecycle()
+            val isLiveWeatherPausedByTimeMachine by vm.isLiveWeatherPausedByTimeMachine.collectAsStateWithLifecycle()
             val coordinateFormat = appSettings.coordinateFormat
             val customTimezoneId = appSettings.customTimezoneId
             val atmosphericConditions = appSettings.atmosphericConditions
@@ -115,7 +119,14 @@ class MapsActivity : ComponentActivity() {
                                     }
                                 },
                                 atmosphericConditions = atmosphericConditions,
+                                effectiveAtmosphericConditions = effectiveAtmosphericConditions,
                                 onAtmosphericConditionsChange = vm::setAtmosphericConditions,
+                                useLiveWeather = appSettings.useLiveWeather,
+                                onUseLiveWeatherChange = vm::setUseLiveWeather,
+                                weatherState = weatherState,
+                                isLiveWeatherApplied = isLiveWeatherApplied,
+                                isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
+                                onRefreshWeather = vm::refreshWeather,
                                 resolvedUnits = resolvedUnits,
                                 onSettingsClick = { showSettingsSheet = true },
                                 onBackClick = { finish() },

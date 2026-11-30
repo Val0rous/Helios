@@ -12,6 +12,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.*
 
 /** Timeframe selector for main Elevation / Trajectory charts. */
@@ -41,6 +42,12 @@ data class MetricSeries(
     val unit: String,
     val minValue: Float = yValues.filter { it.isFinite() }.minOrNull() ?: 0f,
     val maxValue: Float = yValues.filter { it.isFinite() }.maxOrNull() ?: 1f,
+)
+
+/** Paired UVI and mW/m² series computed in a single pass for instantaneous unit toggling. */
+data class UvDualSeries(
+    val uviSeries: MetricSeries,
+    val mwSeries: MetricSeries,
 )
 
 /** Trajectory curve (Azimuth 0..360° vs Altitude -90..90°). */
@@ -1124,6 +1131,156 @@ object YearlyChartEngine {
         }
     }
 
+    fun computeDailyUvPair(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        band: UvBand,
+        conditions: AtmosphericConditions,
+    ): UvDualSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val timeline = LocalDayTimeline(date, zone)
+        val anchorOffset = timeline.startUtcAnchorOffsetHours
+        val ozone = estimateHistoricalOzone(coordinates.latitude, date)
+
+        val n = 289
+        val hours = FloatArray(n) { it * (24f / (n - 1)) }
+        val yUvi = FloatArray(n)
+        val yMw = FloatArray(n)
+        for (i in 0 until n) {
+            val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+            val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
+            evaluateUvPairSample(pos.altitude, pos.distanceAu, ozone, coordinates, conditions, band) { uvi, mw ->
+                yUvi[i] = uvi
+                yMw[i] = mw
+            }
+        }
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return UvDualSeries(
+            uviSeries = MetricSeries(
+                xValues = hours,
+                yValues = yUvi,
+                minX = 0f,
+                maxX = 24f,
+                currentX = curH,
+                currentY = interpolateAt(hours, yUvi, curH),
+                xTicks = DAILY_HOUR_TICKS,
+                unit = UvDisplayUnit.UVI.label,
+            ),
+            mwSeries = MetricSeries(
+                xValues = hours,
+                yValues = yMw,
+                minX = 0f,
+                maxX = 24f,
+                currentX = curH,
+                currentY = interpolateAt(hours, yMw, curH),
+                xTicks = DAILY_HOUR_TICKS,
+                unit = UvDisplayUnit.MW_M2.label,
+            ),
+        )
+    }
+
+    fun computeYearlyUvMaxPair(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        band: UvBand,
+        conditions: AtmosphericConditions,
+    ): UvDualSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val x = FloatArray(dayCount) { it.toFloat() }
+        val yUvi = FloatArray(dayCount)
+        val yMw = FloatArray(dayCount)
+        val lon = coordinates.longitude
+
+        for (dayIdx in 0 until dayCount) {
+            val d = jan1.plusDays(dayIdx.toLong())
+            val tz = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
+            val noonH = approximateSolarNoonHour(d, lon, tz)
+            val pos = SolarEphemeris.getPositionAtHour(d, noonH, coordinates.latitude, lon, tz)
+            val ozone = estimateHistoricalOzone(coordinates.latitude, d)
+            evaluateUvPairSample(pos.altitude, pos.distanceAu, ozone, coordinates, conditions, band) { uvi, mw ->
+                yUvi[dayIdx] = uvi
+                yMw[dayIdx] = mw
+            }
+        }
+        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        val monthTicks = buildYearMonthTicks(year)
+        return UvDualSeries(
+            uviSeries = MetricSeries(
+                xValues = x,
+                yValues = yUvi,
+                minX = 0f,
+                maxX = (dayCount - 1).toFloat(),
+                currentX = curIdx.toFloat(),
+                currentY = yUvi[curIdx],
+                xTicks = monthTicks,
+                unit = UvDisplayUnit.UVI.label,
+            ),
+            mwSeries = MetricSeries(
+                xValues = x,
+                yValues = yMw,
+                minX = 0f,
+                maxX = (dayCount - 1).toFloat(),
+                currentX = curIdx.toFloat(),
+                currentY = yMw[curIdx],
+                xTicks = monthTicks,
+                unit = UvDisplayUnit.MW_M2.label,
+            ),
+        )
+    }
+
+    private inline fun evaluateUvPairSample(
+        sunElevationDeg: Double,
+        distanceAu: Double,
+        ozoneDU: Double,
+        coordinates: Coordinates,
+        conditions: AtmosphericConditions,
+        band: UvBand,
+        onValues: (uvi: Float, mwPerM2: Float) -> Unit,
+    ) {
+        when (band) {
+            UvBand.UVI -> {
+                val uvi = SunMetrics.calculateMetrics(
+                    sunElevationDeg = sunElevationDeg,
+                    observerAltitudeMeters = coordinates.altitude,
+                    distanceAu = distanceAu,
+                    ozoneDU = ozoneDU,
+                    horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                    conditions = conditions,
+                ).uvIntensity
+                onValues(uvi.toFloat(), (uvi * 25.0).toFloat())
+            }
+
+            UvBand.UVA -> {
+                val res = SunMetrics.calculateUvaUvb(
+                    sunElevationDeg = sunElevationDeg,
+                    observerAltitudeMeters = coordinates.altitude,
+                    distanceAu = distanceAu,
+                    ozoneDU = ozoneDU,
+                    horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                    conditions = conditions,
+                )
+                onValues(res.uvaUvi.toFloat(), res.uvaMwPerM2.toFloat())
+            }
+
+            UvBand.UVB -> {
+                val res = SunMetrics.calculateUvaUvb(
+                    sunElevationDeg = sunElevationDeg,
+                    observerAltitudeMeters = coordinates.altitude,
+                    distanceAu = distanceAu,
+                    ozoneDU = ozoneDU,
+                    horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                    conditions = conditions,
+                )
+                onValues(res.uvbUvi.toFloat(), res.uvbMwPerM2.toFloat())
+            }
+        }
+    }
+
     // =========================================================================
     // 5. ILLUMINANCE, SHADOWS, COLOR TEMP, AIR MASS (SUN & MOON — DAILY & YEARLY)
     // =========================================================================
@@ -1549,6 +1706,16 @@ object YearlyChartEngine {
         )
     }
 
+    private data class OrbitApsides(
+        val minKm: Double,
+        val maxKm: Double,
+        val nearDateLabel: String,
+        val farDateLabel: String,
+    )
+
+    private val sunYearApsidesCache = ConcurrentHashMap<Int, OrbitApsides>()
+    private val moonDayApsidesCache = ConcurrentHashMap<String, OrbitApsides>()
+
     fun computeOrbitSnapshot(
         currentTime: ZonedDateTime,
         isLunar: Boolean,
@@ -1572,19 +1739,26 @@ object YearlyChartEngine {
             val trueAnomalyDeg = ((mDeg + eqCenterDeg) % 360.0 + 360.0) % 360.0
             val curKm = SolarEphemeris.calculateEcliptic(t).distanceAu * KM_PER_AU
 
-            // Find exact perihelion & aphelion days in this year
-            val jan1 = LocalDate.of(year, 1, 1)
-            val days = jan1.lengthOfYear()
-            var minKm = Double.MAX_VALUE
-            var maxKm = Double.MIN_VALUE
-            var minDate = jan1
-            var maxDate = jan1
-            for (i in 0 until days) {
-                val d = jan1.plusDays(i.toLong())
-                val tDay = calculateJulianCentury(d, 12.0, 0.0)
-                val km = SolarEphemeris.calculateEcliptic(tDay).distanceAu * KM_PER_AU
-                if (km < minKm) { minKm = km; minDate = d }
-                if (km > maxKm) { maxKm = km; maxDate = d }
+            val apsides = sunYearApsidesCache.computeIfAbsent(year) { y ->
+                val jan1 = LocalDate.of(y, 1, 1)
+                val days = jan1.lengthOfYear()
+                var minKm = Double.MAX_VALUE
+                var maxKm = Double.MIN_VALUE
+                var minDate = jan1
+                var maxDate = jan1
+                for (i in 0 until days) {
+                    val d = jan1.plusDays(i.toLong())
+                    val tDay = calculateJulianCentury(d, 12.0, 0.0)
+                    val km = SolarEphemeris.calculateEcliptic(tDay).distanceAu * KM_PER_AU
+                    if (km < minKm) { minKm = km; minDate = d }
+                    if (km > maxKm) { maxKm = km; maxDate = d }
+                }
+                OrbitApsides(
+                    minKm = minKm,
+                    maxKm = maxKm,
+                    nearDateLabel = "${MONTH_NAMES[minDate.monthValue - 1]} ${minDate.dayOfMonth}",
+                    farDateLabel = "${MONTH_NAMES[maxDate.monthValue - 1]} ${maxDate.dayOfMonth}",
+                )
             }
 
             OrbitSnapshot(
@@ -1592,13 +1766,13 @@ object YearlyChartEngine {
                 eccentricity = e,
                 trueAnomalyDeg = trueAnomalyDeg,
                 currentDistanceKm = curKm,
-                minDistanceKm = minKm,
-                maxDistanceKm = maxKm,
+                minDistanceKm = apsides.minKm,
+                maxDistanceKm = apsides.maxKm,
                 meanDistanceKm = KM_PER_AU,
                 nearLabel = "Perihelion",
                 farLabel = "Aphelion",
-                nearDateLabel = "${MONTH_NAMES[minDate.monthValue - 1]} ${minDate.dayOfMonth}",
-                farDateLabel = "${MONTH_NAMES[maxDate.monthValue - 1]} ${maxDate.dayOfMonth}",
+                nearDateLabel = apsides.nearDateLabel,
+                farDateLabel = apsides.farDateLabel,
                 centerBodyLabel = "Sun",
                 orbitingBodyLabel = "Earth",
             )
@@ -1610,16 +1784,25 @@ object YearlyChartEngine {
             val trueAnomalyDeg = ((mPrimeDeg + eqCenterDeg) % 360.0 + 360.0) % 360.0
             val curKm = LunarEphemeris.calculateDistanceKm(currentTime)
 
-            // Scan ±15 days around current date to find this anomalistic cycle's perigee & apogee
-            var minKm = Double.MAX_VALUE
-            var maxKm = Double.MIN_VALUE
-            var minDate = date
-            var maxDate = date
-            for (offset in -14..14) {
-                val d = date.plusDays(offset.toLong())
-                val km = LunarEphemeris.calculateDistanceKm(d.atTime(12, 0).atZone(zone))
-                if (km < minKm) { minKm = km; minDate = d }
-                if (km > maxKm) { maxKm = km; maxDate = d }
+            val cacheKey = "${date}_${zone.id}"
+            if (moonDayApsidesCache.size > 64) moonDayApsidesCache.clear()
+            val apsides = moonDayApsidesCache.computeIfAbsent(cacheKey) {
+                var minKm = Double.MAX_VALUE
+                var maxKm = Double.MIN_VALUE
+                var minDate = date
+                var maxDate = date
+                for (offset in -14..14) {
+                    val d = date.plusDays(offset.toLong())
+                    val km = LunarEphemeris.calculateDistanceKm(d.atTime(12, 0).atZone(zone))
+                    if (km < minKm) { minKm = km; minDate = d }
+                    if (km > maxKm) { maxKm = km; maxDate = d }
+                }
+                OrbitApsides(
+                    minKm = minKm,
+                    maxKm = maxKm,
+                    nearDateLabel = "${MONTH_NAMES[minDate.monthValue - 1]} ${minDate.dayOfMonth}",
+                    farDateLabel = "${MONTH_NAMES[maxDate.monthValue - 1]} ${maxDate.dayOfMonth}",
+                )
             }
 
             OrbitSnapshot(
@@ -1627,13 +1810,13 @@ object YearlyChartEngine {
                 eccentricity = 0.0549,
                 trueAnomalyDeg = trueAnomalyDeg,
                 currentDistanceKm = curKm,
-                minDistanceKm = minKm,
-                maxDistanceKm = maxKm,
+                minDistanceKm = apsides.minKm,
+                maxDistanceKm = apsides.maxKm,
                 meanDistanceKm = KM_PER_LD,
                 nearLabel = "Perigee",
                 farLabel = "Apogee",
-                nearDateLabel = "${MONTH_NAMES[minDate.monthValue - 1]} ${minDate.dayOfMonth}",
-                farDateLabel = "${MONTH_NAMES[maxDate.monthValue - 1]} ${maxDate.dayOfMonth}",
+                nearDateLabel = apsides.nearDateLabel,
+                farDateLabel = apsides.farDateLabel,
                 centerBodyLabel = "Earth",
                 orbitingBodyLabel = "Moon",
             )

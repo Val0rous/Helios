@@ -24,14 +24,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Domain
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -55,11 +60,14 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.ephemeris.helios.R
+import com.ephemeris.helios.data.WeatherApiClient
+import com.ephemeris.helios.data.WeatherState
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.CloudType
 import com.ephemeris.helios.utils.calc.GroundSurface
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -77,6 +85,14 @@ fun WeatherBottomSheet(
     onConditionsChange: (AtmosphericConditions) -> Unit,
     showBottomSheet: Boolean,
     onShowBottomSheetChange: (Boolean) -> Unit,
+    effectiveConditions: AtmosphericConditions = conditions,
+    useLiveWeather: Boolean = false,
+    onUseLiveWeatherChange: (Boolean) -> Unit = {},
+    weatherState: WeatherState = WeatherState.Idle,
+    isLiveWeatherApplied: Boolean = false,
+    isLiveWeatherPausedByTimeMachine: Boolean = false,
+    resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
+    onRefreshWeather: () -> Unit = {},
 ) {
     if (showBottomSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -103,6 +119,14 @@ fun WeatherBottomSheet(
             WeatherBottomSheetContent(
                 conditions = conditions,
                 onConditionsChange = onConditionsChange,
+                effectiveConditions = effectiveConditions,
+                useLiveWeather = useLiveWeather,
+                onUseLiveWeatherChange = onUseLiveWeatherChange,
+                weatherState = weatherState,
+                isLiveWeatherApplied = isLiveWeatherApplied,
+                isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
+                resolvedUnits = resolvedUnits,
+                onRefreshWeather = onRefreshWeather,
             )
         }
     }
@@ -112,13 +136,31 @@ fun WeatherBottomSheet(
 internal fun WeatherBottomSheetContent(
     conditions: AtmosphericConditions,
     onConditionsChange: (AtmosphericConditions) -> Unit,
+    effectiveConditions: AtmosphericConditions = conditions,
+    useLiveWeather: Boolean = false,
+    onUseLiveWeatherChange: (Boolean) -> Unit = {},
+    weatherState: WeatherState = WeatherState.Idle,
+    isLiveWeatherApplied: Boolean = false,
+    isLiveWeatherPausedByTimeMachine: Boolean = false,
+    resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
+    onRefreshWeather: () -> Unit = {},
 ) {
     var draft by remember { mutableStateOf(conditions) }
     LaunchedEffect(conditions) {
         draft = conditions
     }
 
-    val commit: (AtmosphericConditions) -> Unit = { updated ->
+    val displayedSky = if (isLiveWeatherApplied) effectiveConditions else draft
+
+    val commitSkyManual: (AtmosphericConditions) -> Unit = { updated ->
+        draft = updated
+        if (useLiveWeather) {
+            onUseLiveWeatherChange(false)
+        }
+        onConditionsChange(updated)
+    }
+
+    val commitGround: (AtmosphericConditions) -> Unit = { updated ->
         draft = updated
         onConditionsChange(updated)
     }
@@ -140,8 +182,9 @@ internal fun WeatherBottomSheetContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f),
             ) {
+                val isModified = !displayedSky.isDefault || isLiveWeatherApplied
                 val badgeContainer by animateColorAsState(
-                    targetValue = if (draft.isDefault) {
+                    targetValue = if (!isModified) {
                         MaterialTheme.colorScheme.surfaceContainerHighest
                     } else {
                         MaterialTheme.colorScheme.primaryContainer
@@ -149,7 +192,7 @@ internal fun WeatherBottomSheetContent(
                     label = "weatherHeaderBadgeContainer",
                 )
                 val badgeContent by animateColorAsState(
-                    targetValue = if (draft.isDefault) {
+                    targetValue = if (!isModified) {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     } else {
                         MaterialTheme.colorScheme.onPrimaryContainer
@@ -164,7 +207,7 @@ internal fun WeatherBottomSheetContent(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         AnimatedContent(
-                            targetState = draft.weatherIconFilledRes,
+                            targetState = displayedSky.weatherIconFilledRes,
                             transitionSpec = {
                                 fadeIn(tween(150)).togetherWith(fadeOut(tween(120)))
                             },
@@ -172,7 +215,7 @@ internal fun WeatherBottomSheetContent(
                         ) { iconRes ->
                             Icon(
                                 painter = painterResource(id = iconRes),
-                                contentDescription = draft.skyConditionLabel,
+                                contentDescription = displayedSky.skyConditionLabel,
                                 modifier = Modifier.size(24.dp),
                             )
                         }
@@ -182,25 +225,45 @@ internal fun WeatherBottomSheetContent(
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = draft.skyConditionLabel,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val subtitle = if (draft.isDefault) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = displayedSky.skyConditionLabel,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isLiveWeatherApplied) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                shape = CircleShape,
+                            ) {
+                                Text(
+                                    text = "LIVE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    val subtitle = if (!isLiveWeatherApplied && displayedSky.isDefault) {
                         "Clear sky · Default ground"
                     } else {
                         buildString {
-                            if (draft.hasClouds) {
-                                append("${draft.clampedCloudCover}% ${draft.cloudType.label.lowercase()} clouds")
+                            if (displayedSky.hasClouds) {
+                                append("${displayedSky.clampedCloudCover}% ${displayedSky.cloudType.label.lowercase()} clouds")
                             } else {
                                 append("0% clouds")
                             }
                             append(" · ")
-                            append(draft.groundSurface.label)
+                            append(displayedSky.groundSurface.label)
                         }
                     }
                     Text(
@@ -217,7 +280,7 @@ internal fun WeatherBottomSheetContent(
             }
 
             AnimatedVisibility(
-                visible = !draft.isDefault,
+                visible = !draft.isDefault || useLiveWeather,
                 enter = fadeIn(tween(150)),
                 exit = fadeOut(tween(120)),
             ) {
@@ -229,7 +292,7 @@ internal fun WeatherBottomSheetContent(
                         .padding(start = 8.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button) {
-                            commit(AtmosphericConditions.DEFAULT)
+                            commitSkyManual(AtmosphericConditions.DEFAULT)
                         },
                 ) {
                     Row(
@@ -259,15 +322,21 @@ internal fun WeatherBottomSheetContent(
             verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
+            // Card 0: Live Current Weather (WeatherAPI)
+            LiveWeatherSettingsCard(
+                useLiveWeather = useLiveWeather,
+                onUseLiveWeatherChange = onUseLiveWeatherChange,
+                weatherState = weatherState,
+                isLiveWeatherApplied = isLiveWeatherApplied,
+                isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
+                resolvedUnits = resolvedUnits,
+                onRefreshWeather = onRefreshWeather,
+            )
+
             // Card 1: Cloud Cover Slider + Quick Presets
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(
-                    topStart = 18.dp,
-                    topEnd = 18.dp,
-                    bottomStart = 5.dp,
-                    bottomEnd = 5.dp,
-                ),
+                shape = RoundedCornerShape(5.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -296,12 +365,12 @@ internal fun WeatherBottomSheetContent(
                             )
                         }
                         Surface(
-                            color = if (draft.hasClouds) {
+                            color = if (displayedSky.hasClouds) {
                                 MaterialTheme.colorScheme.secondaryContainer
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHighest
                             },
-                            contentColor = if (draft.hasClouds) {
+                            contentColor = if (displayedSky.hasClouds) {
                                 MaterialTheme.colorScheme.onSecondaryContainer
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -309,7 +378,7 @@ internal fun WeatherBottomSheetContent(
                             shape = CircleShape,
                         ) {
                             Text(
-                                text = "${draft.clampedCloudCover}%",
+                                text = "${displayedSky.clampedCloudCover}%",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = GoogleSansFlexRounded,
                                     fontWeight = FontWeight.Bold,
@@ -323,15 +392,18 @@ internal fun WeatherBottomSheetContent(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Slider(
-                        value = draft.clampedCloudCover.toFloat(),
+                        value = displayedSky.clampedCloudCover.toFloat(),
                         onValueChange = { raw ->
                             val pct = raw.roundToInt().coerceIn(0, 100)
+                            if (useLiveWeather) {
+                                onUseLiveWeatherChange(false)
+                            }
                             if (pct != draft.clampedCloudCover) {
-                                draft = draft.copy(cloudCoverPercent = pct)
+                                draft = displayedSky.copy(cloudCoverPercent = pct)
                             }
                         },
                         onValueChangeFinished = {
-                            onConditionsChange(draft)
+                            commitSkyManual(draft)
                         },
                         valueRange = 0f..100f,
                         modifier = Modifier.fillMaxWidth(),
@@ -344,7 +416,7 @@ internal fun WeatherBottomSheetContent(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         CLOUD_PRESETS.forEach { (label, presetPct) ->
-                            val isSelected = draft.clampedCloudCover == presetPct
+                            val isSelected = !isLiveWeatherApplied && draft.clampedCloudCover == presetPct
                             val chipContainer by animateColorAsState(
                                 targetValue = if (isSelected) {
                                     MaterialTheme.colorScheme.primaryContainer
@@ -369,7 +441,7 @@ internal fun WeatherBottomSheetContent(
                                     .weight(1f)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) {
-                                        commit(draft.copy(cloudCoverPercent = presetPct))
+                                        commitSkyManual(draft.copy(cloudCoverPercent = presetPct))
                                     },
                             ) {
                                 Box(
@@ -421,7 +493,7 @@ internal fun WeatherBottomSheetContent(
                             )
                         }
                         Text(
-                            text = draft.cloudType.layerLabel,
+                            text = displayedSky.cloudType.layerLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -432,11 +504,11 @@ internal fun WeatherBottomSheetContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .alpha(if (draft.hasClouds) 1f else 0.55f),
+                            .alpha(if (displayedSky.hasClouds) 1f else 0.55f),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         CloudType.entries.forEach { type ->
-                            val isSelected = draft.cloudType == type
+                            val isSelected = displayedSky.cloudType == type
                             val itemContainer by animateColorAsState(
                                 targetValue = if (isSelected) {
                                     MaterialTheme.colorScheme.primaryContainer
@@ -467,7 +539,7 @@ internal fun WeatherBottomSheetContent(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable(role = Role.Button) {
-                                        commit(draft.copy(cloudType = type))
+                                        commitSkyManual(displayedSky.copy(cloudType = type))
                                     },
                             ) {
                                 Column(
@@ -494,8 +566,8 @@ internal fun WeatherBottomSheetContent(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = if (draft.hasClouds) {
-                            draft.cloudType.description
+                        text = if (displayedSky.hasClouds) {
+                            displayedSky.cloudType.description
                         } else {
                             "Applies when cloud cover is above 0%"
                         },
@@ -591,7 +663,7 @@ internal fun WeatherBottomSheetContent(
                                             .weight(1f)
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable(role = Role.Button) {
-                                                commit(draft.copy(groundSurface = surface))
+                                                commitGround(draft.copy(groundSurface = surface))
                                             },
                                     ) {
                                         Row(
@@ -632,7 +704,237 @@ internal fun WeatherBottomSheetContent(
         Spacer(modifier = Modifier.height(12.dp))
 
         // Live optical impact summary at nominal high-sun (60° elevation, sin = 0.866)
-        OpticalImpactSummaryRow(conditions = draft)
+        OpticalImpactSummaryRow(conditions = displayedSky)
+    }
+}
+
+@Composable
+private fun LiveWeatherSettingsCard(
+    useLiveWeather: Boolean,
+    onUseLiveWeatherChange: (Boolean) -> Unit,
+    weatherState: WeatherState,
+    isLiveWeatherApplied: Boolean,
+    isLiveWeatherPausedByTimeMachine: Boolean,
+    resolvedUnits: ResolvedUnits,
+    onRefreshWeather: () -> Unit,
+) {
+    val snapshot = weatherState.snapshotOrNull
+    val isMissingKey = weatherState is WeatherState.MissingApiKey
+    val isLoading = weatherState is WeatherState.Loading
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(
+            topStart = 18.dp,
+            topEnd = 18.dp,
+            bottomStart = 5.dp,
+            bottomEnd = 5.dp,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_partly_cloudy_day),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Live Weather (WeatherAPI)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = when {
+                                isMissingKey -> "Add WEATHER_API_KEY in secrets.properties"
+                                isLiveWeatherPausedByTimeMachine -> "Auto-disabled while using TimeMachine"
+                                isLiveWeatherApplied -> "Applying current sky conditions (Now only)"
+                                else -> "Pull current weather when TimeMachine is Now"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Switch(
+                    checked = useLiveWeather && !isMissingKey,
+                    onCheckedChange = onUseLiveWeatherChange,
+                    enabled = !isMissingKey,
+                )
+            }
+
+            if (isLiveWeatherPausedByTimeMachine) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "TimeMachine active — live weather paused. Reset to Now to resume.",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            } else if (useLiveWeather && snapshot != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            val iconRes = WeatherApiClient.iconResForCondition(
+                                conditionCode = snapshot.current.conditionCode,
+                                isDay = snapshot.current.isDay,
+                                cloudCoverPercent = snapshot.current.cloudCoverPercent,
+                            )
+                            Icon(
+                                painter = painterResource(id = iconRes),
+                                contentDescription = snapshot.current.conditionText,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                val tempVal = if (resolvedUnits.useFahrenheit) {
+                                    snapshot.current.tempF.roundToInt()
+                                } else {
+                                    snapshot.current.tempC.roundToInt()
+                                }
+                                Text(
+                                    text = "$tempVal${resolvedUnits.tempShortLabel} · ${snapshot.current.conditionText}",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = GoogleSansFlexRounded,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "Clouds ${snapshot.current.cloudCoverPercent}% · Humidity ${snapshot.current.humidityPercent}% · UV ${"%.1f".format(snapshot.current.uv)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = GoogleSansFlexRounded,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp)
+                                    .size(18.dp),
+                            )
+                        } else {
+                            IconButton(
+                                onClick = onRefreshWeather,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Refresh live weather",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (useLiveWeather && isLoading) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = "Fetching live conditions from WeatherAPI…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if (useLiveWeather && weatherState is WeatherState.Error) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = weatherState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClick = onRefreshWeather),
+                    ) {
+                        Text(
+                            text = "Retry",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

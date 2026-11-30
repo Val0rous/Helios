@@ -159,6 +159,7 @@ class EphemerisRepository(
     private val locationRepository: LocationRepository,
     private val timeRepository: TimeRepository,
     settingsDataStore: SettingsDataStore,
+    weatherRepository: WeatherRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -190,9 +191,7 @@ class EphemerisRepository(
         initialValue = false,
     )
 
-    private val atmosphericConditionsFlow = settingsDataStore.settingsFlow
-        .map { it.atmosphericConditions }
-        .distinctUntilChanged()
+    private val atmosphericConditionsFlow = weatherRepository.effectiveAtmosphericConditions
 
     private val lightPhasePrefsFlow = settingsDataStore.settingsFlow
         .map { it.lightPhasePreferences }

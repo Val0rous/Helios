@@ -3,8 +3,12 @@
 
     <string name="home">Home</string>
     <string name="exposure">Exposure</string>
+    <string name="vitamin_d">Vitamin D</string>
+    <string name="activity">Activity</string>
     <string name="sun">Sun</string>
     <string name="moon">Moon</string>
+    <string name="space">Space</string>
+    <string name="milky_way">Milky Way</string>
     <string name="planets">Planets</string>
     <string name="photo">Photo</string>
     <string name="photo_opportunities">Photo Opportunities</string>

@@ -8,8 +8,17 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.calc.ClothingCoverage
 import com.ephemeris.helios.utils.calc.CloudType
+import com.ephemeris.helios.utils.calc.ExposureEngine
+import com.ephemeris.helios.utils.calc.FitzpatrickSkinType
 import com.ephemeris.helios.utils.calc.GroundSurface
+import com.ephemeris.helios.utils.calc.HorizontalSunAlignment
+import com.ephemeris.helios.utils.calc.OutdoorActivity
+import com.ephemeris.helios.utils.calc.ProtectionAccessory
+import com.ephemeris.helios.utils.calc.RotationTimerMode
+import com.ephemeris.helios.utils.calc.SpfOption
+import com.ephemeris.helios.utils.calc.SunbathingPosition
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -161,12 +170,15 @@ data class ResolvedUnits(
     val useFeet: Boolean,
     val useFootCandles: Boolean,
     val useSquareFeet: Boolean,
+    val useFahrenheit: Boolean = false,
 ) {
     val distanceShortLabel: String get() = if (useMiles) "mi" else "km"
     val altitudeShortLabel: String get() = if (useFeet) "ft" else "m"
     val areaShortLabel: String get() = if (useSquareFeet) "ft²" else "m²"
     val illuminanceShortLabel: String get() = if (useFootCandles) "fc" else "lx"
     val lunarIlluminanceShortLabel: String get() = if (useFootCandles) "mfc" else "mlx"
+    val tempShortLabel: String get() = if (useFahrenheit) "°F" else "°C"
+    val windShortLabel: String get() = if (useMiles) "mph" else "km/h"
 
     fun kmToDisplay(km: Double): Double = if (useMiles) km * KM_TO_MILES else km
     fun metersToAltitude(meters: Double): Double = if (useFeet) meters * METERS_TO_FEET else meters
@@ -183,10 +195,10 @@ data class ResolvedUnits(
         const val LUX_TO_FOOT_CANDLES = 0.09290304
         const val M2_TO_FT2 = 10.763910416709722
 
-        val METRIC = ResolvedUnits(useMiles = false, useFeet = false, useFootCandles = false, useSquareFeet = false)
-        val US = ResolvedUnits(useMiles = true, useFeet = true, useFootCandles = true, useSquareFeet = true)
-        val UK = ResolvedUnits(useMiles = true, useFeet = true, useFootCandles = false, useSquareFeet = false)
-        val CANADA = ResolvedUnits(useMiles = false, useFeet = true, useFootCandles = false, useSquareFeet = false)
+        val METRIC = ResolvedUnits(useMiles = false, useFeet = false, useFootCandles = false, useSquareFeet = false, useFahrenheit = false)
+        val US = ResolvedUnits(useMiles = true, useFeet = true, useFootCandles = true, useSquareFeet = true, useFahrenheit = true)
+        val UK = ResolvedUnits(useMiles = true, useFeet = true, useFootCandles = false, useSquareFeet = false, useFahrenheit = false)
+        val CANADA = ResolvedUnits(useMiles = false, useFeet = true, useFootCandles = false, useSquareFeet = false, useFahrenheit = false)
     }
 }
 
@@ -261,9 +273,24 @@ data class AppSettings(
     val timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     val customTimezoneId: String? = null,
     val atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+    val useLiveWeather: Boolean = false,
     val unitSystem: MeasurementUnitSystem = MeasurementUnitSystem.SYSTEM,
     val customUnits: ResolvedUnits = ResolvedUnits.METRIC,
     val lightPhasePreferences: LightPhasePreferences = LightPhasePreferences(),
+    val exposureSkinType: FitzpatrickSkinType = FitzpatrickSkinType.TYPE_III,
+    val exposureMedMultiplier: Double = 1.0,
+    val exposureSpf: SpfOption = SpfOption.SPF_30,
+    val exposureClothing: ClothingCoverage = ClothingCoverage.SHORTS_AND_TEE,
+    val exposureAccessories: Set<ProtectionAccessory> = setOf(ProtectionAccessory.SUNGLASSES),
+    val exposureActivity: OutdoorActivity = OutdoorActivity.SUNBATHING,
+    val exposureVitaminDGoalIu: Int = 1000,
+    val exposureTimerMode: RotationTimerMode = RotationTimerMode.FIXED,
+    val exposureSunAlignment: HorizontalSunAlignment = HorizontalSunAlignment.INLINE,
+    val exposureTimerIntervalMinutes: Int = 20,
+    val exposureTimerPositions: List<SunbathingPosition> = SunbathingPosition.entries.toList(),
+    val exposureTanningTargetFraction: Double? = null,
+    val exposureBreakEnabled: Boolean = false,
+    val exposureBreakMinutes: Int = 4,
 ) {
     fun resolvedUnits(locale: Locale = Locale.getDefault()): ResolvedUnits =
         unitSystem.resolve(locale = locale, customUnits = customUnits)
@@ -290,6 +317,7 @@ class SettingsDataStore(private val context: Context) {
     private val cloudCoverPercentKey = intPreferencesKey("cloud_cover_percent")
     private val cloudTypeKey = stringPreferencesKey("cloud_type")
     private val groundSurfaceKey = stringPreferencesKey("ground_surface")
+    private val useLiveWeatherKey = booleanPreferencesKey("use_live_weather")
     private val unitSystemKey = stringPreferencesKey("unit_system")
     private val customUseMilesKey = booleanPreferencesKey("custom_use_miles")
     private val customUseFeetKey = booleanPreferencesKey("custom_use_feet")
@@ -299,6 +327,20 @@ class SettingsDataStore(private val context: Context) {
     private val pinkHourLowerKey = doublePreferencesKey("pink_hour_lower")
     private val blueHourLowerKey = doublePreferencesKey("blue_hour_lower")
     private val alpenglowHalfWidthKey = doublePreferencesKey("alpenglow_half_width")
+    private val exposureSkinTypeKey = intPreferencesKey("exposure_skin_type")
+    private val exposureMedMultiplierKey = doublePreferencesKey("exposure_med_multiplier")
+    private val exposureSpfKey = intPreferencesKey("exposure_spf")
+    private val exposureClothingKey = stringPreferencesKey("exposure_clothing")
+    private val exposureAccessoriesKey = stringPreferencesKey("exposure_accessories")
+    private val exposureActivityKey = stringPreferencesKey("exposure_activity")
+    private val exposureVitaminDGoalIuKey = intPreferencesKey("exposure_vitamin_d_goal_iu")
+    private val exposureTimerModeKey = stringPreferencesKey("exposure_timer_mode")
+    private val exposureSunAlignmentKey = stringPreferencesKey("exposure_sun_alignment")
+    private val exposureTimerIntervalMinutesKey = intPreferencesKey("exposure_timer_interval_minutes")
+    private val exposureTimerPositionsKey = stringPreferencesKey("exposure_timer_positions")
+    private val exposureTanningTargetFractionKey = doublePreferencesKey("exposure_tanning_target_fraction")
+    private val exposureBreakEnabledKey = booleanPreferencesKey("exposure_break_enabled")
+    private val exposureBreakMinutesKey = intPreferencesKey("exposure_break_minutes")
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data
         .map { preferences ->
@@ -322,6 +364,7 @@ class SettingsDataStore(private val context: Context) {
                     cloudType = CloudType.fromName(preferences[cloudTypeKey]),
                     groundSurface = GroundSurface.fromName(preferences[groundSurfaceKey]),
                 ),
+                useLiveWeather = preferences[useLiveWeatherKey] ?: false,
                 unitSystem = MeasurementUnitSystem.fromName(preferences[unitSystemKey]),
                 customUnits = ResolvedUnits(
                     useMiles = preferences[customUseMilesKey] ?: false,
@@ -336,6 +379,33 @@ class SettingsDataStore(private val context: Context) {
                     alpenglowUpper = alpenglowHalf,
                     alpenglowLower = -alpenglowHalf,
                 ),
+                exposureSkinType = FitzpatrickSkinType.fromNumber(preferences[exposureSkinTypeKey] ?: 3),
+                exposureMedMultiplier = (preferences[exposureMedMultiplierKey] ?: 1.0)
+                    .coerceIn(ExposureEngine.MIN_MED_MULTIPLIER, ExposureEngine.MAX_MED_MULTIPLIER),
+                exposureSpf = SpfOption.fromValue(preferences[exposureSpfKey] ?: 30),
+                exposureClothing = ClothingCoverage.fromName(preferences[exposureClothingKey]),
+                exposureAccessories = if (preferences.contains(exposureAccessoriesKey)) {
+                    ProtectionAccessory.parseSet(preferences[exposureAccessoriesKey])
+                } else {
+                    setOf(ProtectionAccessory.SUNGLASSES)
+                },
+                exposureActivity = OutdoorActivity.fromName(preferences[exposureActivityKey]),
+                exposureVitaminDGoalIu = (preferences[exposureVitaminDGoalIuKey] ?: 1000)
+                    .coerceIn(400, 5000),
+                exposureTimerMode = RotationTimerMode.fromName(preferences[exposureTimerModeKey]),
+                exposureSunAlignment = HorizontalSunAlignment.fromName(preferences[exposureSunAlignmentKey]),
+                exposureTimerIntervalMinutes = (preferences[exposureTimerIntervalMinutesKey] ?: 20)
+                    .coerceIn(5, 60),
+                exposureTimerPositions = if (preferences.contains(exposureTimerPositionsKey)) {
+                    SunbathingPosition.parseList(preferences[exposureTimerPositionsKey])
+                } else {
+                    SunbathingPosition.entries.toList()
+                },
+                exposureTanningTargetFraction = preferences[exposureTanningTargetFractionKey]
+                    ?.coerceIn(0.25, 1.0),
+                exposureBreakEnabled = preferences[exposureBreakEnabledKey] ?: false,
+                exposureBreakMinutes = (preferences[exposureBreakMinutesKey] ?: 4)
+                    .coerceIn(1, 180),
             )
         }
 
@@ -405,6 +475,13 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    suspend fun toggleCoordinateFormat() {
+        context.dataStore.edit { preferences ->
+            val current = CoordinateFormat.fromName(preferences[coordinateFormatKey])
+            preferences[coordinateFormatKey] = current.next().name
+        }
+    }
+
     suspend fun setTimeFormat(format: TimeFormatPreference) {
         context.dataStore.edit { preferences ->
             preferences[timeFormatKey] = format.name
@@ -450,6 +527,101 @@ class SettingsDataStore(private val context: Context) {
             preferences[pinkHourLowerKey] = prefs.pinkHourLower.coerceIn(-5.0, -2.0)
             preferences[blueHourLowerKey] = prefs.blueHourLower.coerceIn(-10.0, -4.5)
             preferences[alpenglowHalfWidthKey] = prefs.alpenglowUpper.coerceIn(1.0, 4.0)
+        }
+    }
+
+    suspend fun setUseLiveWeather(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[useLiveWeatherKey] = enabled
+        }
+    }
+
+    suspend fun setExposureSkinType(skinType: FitzpatrickSkinType) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureSkinTypeKey] = skinType.typeNumber
+        }
+    }
+
+    suspend fun setExposureMedMultiplier(multiplier: Double) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureMedMultiplierKey] = multiplier
+                .coerceIn(ExposureEngine.MIN_MED_MULTIPLIER, ExposureEngine.MAX_MED_MULTIPLIER)
+        }
+    }
+
+    suspend fun setExposureSpf(spf: SpfOption) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureSpfKey] = spf.spfValue.coerceIn(SpfOption.MIN_SPF, SpfOption.MAX_SPF)
+        }
+    }
+
+    suspend fun setExposureClothing(clothing: ClothingCoverage) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureClothingKey] = clothing.name
+        }
+    }
+
+    suspend fun setExposureAccessories(accessories: Set<ProtectionAccessory>) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureAccessoriesKey] = ProtectionAccessory.serializeSet(accessories)
+        }
+    }
+
+    suspend fun setExposureActivity(activity: OutdoorActivity) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureActivityKey] = activity.name
+        }
+    }
+
+    suspend fun setExposureVitaminDGoalIu(goalIu: Int) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureVitaminDGoalIuKey] = goalIu.coerceIn(400, 5000)
+        }
+    }
+
+    suspend fun setExposureTimerMode(mode: RotationTimerMode) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureTimerModeKey] = mode.name
+        }
+    }
+
+    suspend fun setExposureSunAlignment(alignment: HorizontalSunAlignment) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureSunAlignmentKey] = alignment.name
+        }
+    }
+
+    suspend fun setExposureTimerIntervalMinutes(minutes: Int) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureTimerIntervalMinutesKey] = minutes.coerceIn(5, 60)
+        }
+    }
+
+    suspend fun setExposureTimerPositions(positions: List<SunbathingPosition>) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureTimerPositionsKey] = SunbathingPosition.serializeList(positions)
+        }
+    }
+
+    suspend fun setExposureTanningTargetFraction(fraction: Double?) {
+        context.dataStore.edit { preferences ->
+            if (fraction == null) {
+                preferences.remove(exposureTanningTargetFractionKey)
+            } else {
+                preferences[exposureTanningTargetFractionKey] = fraction.coerceIn(0.25, 1.0)
+            }
+        }
+    }
+
+    suspend fun setExposureBreakEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureBreakEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setExposureBreakMinutes(minutes: Int) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureBreakMinutesKey] = minutes.coerceIn(1, 180)
         }
     }
 }

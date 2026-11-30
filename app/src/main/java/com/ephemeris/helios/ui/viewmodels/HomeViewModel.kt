@@ -8,65 +8,154 @@ import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.MoonUiData
 import com.ephemeris.helios.data.SunUiData
 import com.ephemeris.helios.data.TimeRepository
+import com.ephemeris.helios.data.WeatherRepository
+import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.calc.BurnTimeEstimate
+import com.ephemeris.helios.utils.calc.ExposureEngine
+import com.ephemeris.helios.utils.calc.FitzpatrickSkinType
 import com.ephemeris.helios.utils.calc.LiveUpdatesData
+import com.ephemeris.helios.utils.calc.OutdoorActivity
+import com.ephemeris.helios.utils.calc.SpfOption
+import com.ephemeris.helios.utils.datastore.AppSettings
+import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.getSunPhase
 import com.ephemeris.helios.utils.location.Coordinates
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import java.time.ZonedDateTime
 
 data class HomeUiState(
     val currentTime: ZonedDateTime,
+    val isAutoUpdateEnabled: Boolean,
     val coordinates: Coordinates,
     val sun: SunUiData,
     val moon: MoonUiData,
+    val burnEstimate: BurnTimeEstimate,
+    val skinType: FitzpatrickSkinType,
+    val medMultiplier: Double,
+    val spf: SpfOption,
+    val isLiveWeatherApplied: Boolean,
+    val effectiveConditions: AtmosphericConditions,
+)
+
+private data class HomeEphemerisBundle(
+    val time: ZonedDateTime,
+    val isAutoUpdate: Boolean,
+    val coords: Coordinates?,
+    val daily: DailyEphemerisBundle?,
+    val live: LiveUpdatesData?,
+)
+
+private data class HomeBurnCacheKey(
+    val minuteEpoch: Long,
+    val coords: Coordinates,
+    val conditions: AtmosphericConditions,
+    val skinType: FitzpatrickSkinType,
+    val medMultiplier: Double,
+    val spf: SpfOption,
+    val activity: OutdoorActivity,
 )
 
 class HomeViewModel(
     locationRepository: LocationRepository,
     timeRepository: TimeRepository,
     ephemerisRepository: EphemerisRepository,
+    weatherRepository: WeatherRepository,
+    settingsDataStore: SettingsDataStore,
 ) : ViewModel() {
 
-    val uiState: StateFlow<HomeUiState?> = combine(
+    @Volatile private var cachedBurnKey: HomeBurnCacheKey? = null
+    @Volatile private var cachedBurnValue: BurnTimeEstimate? = null
+
+    private val ephemerisFlow = combine(
         timeRepository.currentTime,
+        timeRepository.isAutoUpdateEnabled,
         locationRepository.coordinates,
         ephemerisRepository.dailyData,
         ephemerisRepository.liveUpdates,
-    ) { time, coords, daily, live ->
-        buildState(time, coords, daily, live)
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = buildState(
-            time = timeRepository.currentTime.value,
-            coords = locationRepository.coordinates.value,
-            daily = ephemerisRepository.dailyData.value,
-            live = ephemerisRepository.liveUpdates.value,
-        ),
-    )
+    ) { time, isAutoUpdate, coords, daily, live ->
+        HomeEphemerisBundle(time, isAutoUpdate, coords, daily, live)
+    }
+
+    val uiState: StateFlow<HomeUiState?> = combine(
+        ephemerisFlow,
+        weatherRepository.effectiveAtmosphericConditions,
+        weatherRepository.isLiveWeatherApplied,
+        settingsDataStore.settingsFlow,
+    ) { eph, effectiveConditions, isLiveWeatherApplied, settings ->
+        buildState(eph, effectiveConditions, isLiveWeatherApplied, settings)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = null,
+        )
 
     private fun buildState(
-        time: ZonedDateTime,
-        coords: Coordinates?,
-        daily: DailyEphemerisBundle?,
-        live: LiveUpdatesData?,
+        eph: HomeEphemerisBundle,
+        effectiveConditions: AtmosphericConditions,
+        isLiveWeatherApplied: Boolean,
+        settings: AppSettings,
     ): HomeUiState? {
-        if (coords == null || daily == null || live == null) return null
+        val coords = eph.coords ?: return null
+        val daily = eph.daily ?: return null
+        val live = eph.live ?: return null
+
+        val sun = SunUiData(
+            live = live.sun,
+            daily = daily.sun,
+            phase = getSunPhase(live.sun.position.altitude, coords.sunApparentHorizonAlt).desc,
+        )
+        val moon = MoonUiData(
+            live = live.moon,
+            daily = daily.moon,
+        )
+
+        val minuteBucket = eph.time.toEpochSecond() / 60L
+        val burnKey = HomeBurnCacheKey(
+            minuteEpoch = minuteBucket,
+            coords = coords,
+            conditions = effectiveConditions,
+            skinType = settings.exposureSkinType,
+            medMultiplier = settings.exposureMedMultiplier,
+            spf = settings.exposureSpf,
+            activity = settings.exposureActivity,
+        )
+        val burnEstimate = if (burnKey == cachedBurnKey && cachedBurnValue != null) {
+            cachedBurnValue!!
+        } else {
+            ExposureEngine.calculateBurnTime(
+                startTime = eph.time,
+                coordinates = coords,
+                conditions = effectiveConditions,
+                skinType = settings.exposureSkinType,
+                spf = settings.exposureSpf,
+                activity = settings.exposureActivity,
+                currentUviOverride = sun.metrics.uvIntensity,
+                medMultiplier = settings.exposureMedMultiplier,
+            ).also {
+                cachedBurnKey = burnKey
+                cachedBurnValue = it
+            }
+        }
+
         return HomeUiState(
-            currentTime = time,
+            currentTime = eph.time,
+            isAutoUpdateEnabled = eph.isAutoUpdate,
             coordinates = coords,
-            sun = SunUiData(
-                live = live.sun,
-                daily = daily.sun,
-                phase = getSunPhase(live.sun.position.altitude, coords.sunApparentHorizonAlt).desc,
-            ),
-            moon = MoonUiData(
-                live = live.moon,
-                daily = daily.moon,
-            ),
+            sun = sun,
+            moon = moon,
+            burnEstimate = burnEstimate,
+            skinType = settings.exposureSkinType,
+            medMultiplier = settings.exposureMedMultiplier,
+            spf = settings.exposureSpf,
+            isLiveWeatherApplied = isLiveWeatherApplied,
+            effectiveConditions = effectiveConditions,
         )
     }
 }

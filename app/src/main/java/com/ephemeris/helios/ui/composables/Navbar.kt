@@ -1,5 +1,7 @@
 package com.ephemeris.helios.ui.composables
 
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -26,32 +28,59 @@ object NavbarItems {
             label = R.string.home,
             icon = R.drawable.ic_home,
             filledIcon = R.drawable.ic_home_filled,
-            route = Routes.Home.route
-        ),
-        NavbarItem(
-            label = R.string.exposure,
-            icon = R.drawable.ic_beach_access,
-            filledIcon = R.drawable.ic_beach_access_filled,
-            route = Routes.Exposure.route
+            route = Routes.Home.route,
         ),
         NavbarItem(
             label = R.string.sun,
             icon = R.drawable.ic_wb_sunny,
             filledIcon = R.drawable.ic_wb_sunny_filled,
-            route = Routes.Sun.route
+            route = Routes.Sun.route,
         ),
         NavbarItem(
             label = R.string.moon,
             icon = R.drawable.ic_moon_stars,
             filledIcon = R.drawable.ic_moon_stars_filled,
-            route = Routes.Moon.route
+            route = Routes.Moon.route,
+        ),
+        NavbarItem(
+            label = R.string.space,
+            icon = R.drawable.ic_planet,
+            filledIcon = R.drawable.ic_planet_filled,
+            route = Routes.Space.route,
         ),
         NavbarItem(
             label = R.string.photo,
             icon = R.drawable.ic_photo_camera,
             filledIcon = R.drawable.ic_photo_camera_filled,
-            route = Routes.Photo.route
-        )
+            route = Routes.Photo.route,
+        ),
+    )
+}
+
+object ExposureNavbarItems {
+    const val ROUTE_EXPOSURE = "exposure_overview"
+    const val ROUTE_VITAMIN_D = "exposure_vitamin_d"
+    const val ROUTE_ACTIVITY = "exposure_activity"
+
+    val items = listOf(
+        NavbarItem(
+            label = R.string.exposure,
+            icon = R.drawable.ic_beach_access,
+            filledIcon = R.drawable.ic_beach_access_filled,
+            route = ROUTE_EXPOSURE,
+        ),
+        NavbarItem(
+            label = R.string.vitamin_d,
+            icon = R.drawable.ic_clear_day,
+            filledIcon = R.drawable.ic_clear_day_filled,
+            route = ROUTE_VITAMIN_D,
+        ),
+        NavbarItem(
+            label = R.string.activity,
+            icon = R.drawable.ic_timer,
+            filledIcon = R.drawable.ic_timer_filled,
+            route = ROUTE_ACTIVITY,
+        ),
     )
 }
 
@@ -89,6 +118,7 @@ fun Navbar(
     selectedIndex: Int,
     onSelectTab: (Int) -> Unit,
     items: List<NavbarItem> = NavbarItems.items,
+    badgeIndices: Set<Int> = emptySet(),
 ) {
     NavigationBar(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow  // was surfaceContainer
@@ -96,6 +126,7 @@ fun Navbar(
         items.forEachIndexed { index, item ->
             val selected = index == selectedIndex
             val label = stringResource(item.label)
+            val showBadge = index in badgeIndices
             NavigationBarItem(
                 selected = selected,
                 label = {
@@ -106,14 +137,25 @@ fun Navbar(
                     )
                 },
                 icon = {
-                    Icon(
-                        imageVector = if (selected) {
-                            ImageVector.vectorResource(item.filledIcon)
-                        } else {
-                            ImageVector.vectorResource(item.icon)
-                        },
-                        contentDescription = label
-                    )
+                    val iconComposable: @Composable () -> Unit = {
+                        Icon(
+                            imageVector = if (selected) {
+                                ImageVector.vectorResource(item.filledIcon)
+                            } else {
+                                ImageVector.vectorResource(item.icon)
+                            },
+                            contentDescription = label
+                        )
+                    }
+                    if (showBadge) {
+                        BadgedBox(
+                            badge = { Badge(containerColor = MaterialTheme.colorScheme.primary) },
+                        ) {
+                            iconComposable()
+                        }
+                    } else {
+                        iconComposable()
+                    }
                 },
                 onClick = { onSelectTab(index) }
             )

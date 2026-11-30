@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.ephemeris.helios.data.EphemerisRepository
 import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.TimeRepository
+import com.ephemeris.helios.data.WeatherRepository
+import com.ephemeris.helios.data.WeatherState
 import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.LocationStatus
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
@@ -17,7 +19,6 @@ import com.ephemeris.helios.utils.datastore.TimeFormatPreference
 import com.ephemeris.helios.utils.location.Coordinates
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -29,6 +30,7 @@ class MainViewModel(
     private val locationRepository: LocationRepository,
     private val timeRepository: TimeRepository,
     ephemerisRepository: EphemerisRepository,
+    private val weatherRepository: WeatherRepository,
     private val settingsDataStore: SettingsDataStore,
 ) : ViewModel() {
 
@@ -42,35 +44,16 @@ class MainViewModel(
 
     val isEphemerisReady: StateFlow<Boolean> = ephemerisRepository.isReady
 
+    val weatherState: StateFlow<WeatherState> = weatherRepository.weatherState
+    val effectiveAtmosphericConditions: StateFlow<AtmosphericConditions> = weatherRepository.effectiveAtmosphericConditions
+    val isLiveWeatherApplied: StateFlow<Boolean> = weatherRepository.isLiveWeatherApplied
+    val isLiveWeatherPausedByTimeMachine: StateFlow<Boolean> = weatherRepository.isLiveWeatherPausedByTimeMachine
+
     val appSettings: StateFlow<AppSettings> = settingsDataStore.settingsFlow
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = AppSettings(),
-        )
-
-    val coordinateFormat: StateFlow<CoordinateFormat> = settingsDataStore.settingsFlow
-        .map { it.coordinateFormat }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = CoordinateFormat.DECIMAL,
-        )
-
-    val customTimezoneId: StateFlow<String?> = settingsDataStore.settingsFlow
-        .map { it.customTimezoneId }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = null,
-        )
-
-    val atmosphericConditions: StateFlow<AtmosphericConditions> = settingsDataStore.settingsFlow
-        .map { it.atmosphericConditions }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = AtmosphericConditions.DEFAULT,
         )
 
     fun saveCoordinates(
@@ -82,9 +65,8 @@ class MainViewModel(
     }
 
     fun toggleCoordinateFormat() {
-        val nextFormat = coordinateFormat.value.next()
         viewModelScope.launch {
-            settingsDataStore.setCoordinateFormat(nextFormat)
+            settingsDataStore.toggleCoordinateFormat()
         }
     }
 
@@ -140,6 +122,19 @@ class MainViewModel(
         viewModelScope.launch {
             settingsDataStore.setAtmosphericConditions(conditions)
         }
+    }
+
+    fun setUseLiveWeather(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setUseLiveWeather(enabled)
+        }
+        if (enabled) {
+            weatherRepository.ensureFresh(force = false)
+        }
+    }
+
+    fun refreshWeather() {
+        weatherRepository.ensureFresh(force = true)
     }
 
     fun onLocationRequestStarted() = locationRepository.onLocationRequestStarted()

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -20,15 +21,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -169,54 +168,53 @@ fun SolarDistance(
                     trim = LineHeightStyle.Trim.None,
                 ),
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(
-                    if (distanceUnit == DistanceUnit.AU) 4.dp else 0.dp,
-                ),
-                modifier = Modifier.fillMaxWidth(),
+            // Slot height tracks the 32.sp lineHeight (matching LunarDistance) so SolarDistanceBar
+            // stays vertically locked when toggling AU/km, while unbounded inner height prevents
+            // TextAutoSize from shrinking due to vertical rounding or system font scaling — it only
+            // steps down horizontally as a safeguard on narrower screens.
+            val valueSlotHeight = with(LocalDensity.current) { 32.sp.toDp() }
+            Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(valueSlotHeight),
             ) {
-                Text(
-                    text = formattedNumber,
-                    style = valueStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                    autoSize = TextAutoSize.StepBased(
-                        minFontSize = 18.sp,
-                        maxFontSize = 25.5.sp,
-                        stepSize = 0.5.sp,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(
+                        if (distanceUnit == DistanceUnit.AU) 4.dp else 2.5.dp,
                     ),
                     modifier = Modifier
-                        .weight(1f, fill = false)
-                        .alignByBaseline(),
-                )
-                val onSurface = MaterialTheme.colorScheme.onSurface
-                Text(
-                    text = buildAnnotatedString {
-                        if (distanceUnit == DistanceUnit.AU) {
-                            append("AU")
-                        } else {
-                            withStyle(
-                                SpanStyle(
-                                    fontWeight = FontWeight.Black,
-                                    color = onSurface,
-                                ),
-                            ) {
-                                append("M")
-                            }
-                            append(" ${resolvedUnits.distanceShortLabel}")
-                        }
-                    },
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 13.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = onSurfaceVariant,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.alignByBaseline(),
-                )
+                        .fillMaxWidth()
+                        .wrapContentHeight(align = Alignment.CenterVertically, unbounded = true),
+                ) {
+                    Text(
+                        text = if (distanceUnit == DistanceUnit.AU) formattedNumber else "${formattedNumber}M",
+                        style = valueStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        autoSize = TextAutoSize.StepBased(
+                            minFontSize = 18.sp,
+                            maxFontSize = 25.5.sp,
+                            stepSize = 0.5.sp,
+                        ),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .alignByBaseline(),
+                    )
+                    Text(
+                        text = if (distanceUnit == DistanceUnit.AU) "AU" else resolvedUnits.distanceShortLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = onSurfaceVariant,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                }
             }
 
             /*
@@ -234,7 +232,7 @@ fun SolarDistance(
                 borderColor = surfaceColor,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(20.dp),
+                    .height(22.dp),
             )
         }
 

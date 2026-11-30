@@ -38,9 +38,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,11 +74,10 @@ import com.ephemeris.helios.ui.theme.MaterialColors
 import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
-import com.ephemeris.helios.utils.calc.DailyVelocityData
 import com.ephemeris.helios.utils.calc.IlluminationTimeframe
-import com.ephemeris.helios.utils.calc.LunarIlluminationData
+import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.MetricSeries
-import com.ephemeris.helios.utils.calc.OrbitSnapshot
+import com.ephemeris.helios.utils.calc.MoonMetrics
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.calc.SolarPanelConfig
 import com.ephemeris.helios.utils.calc.SolarPanelYieldResult
@@ -89,8 +88,6 @@ import com.ephemeris.helios.utils.calc.YearlyChartEngine.MoonDeclinationMode
 import com.ephemeris.helios.utils.calc.YearlyChartEngine.UvBand
 import com.ephemeris.helios.utils.calc.YearlyChartEngine.UvDisplayUnit
 import com.ephemeris.helios.utils.calc.YearlyEotData
-import com.ephemeris.helios.utils.calc.YearlyMoonRiseSetData
-import com.ephemeris.helios.utils.calc.YearlySunRiseSetData
 import com.ephemeris.helios.utils.datastore.ColorTempMode
 import com.ephemeris.helios.utils.datastore.IlluminanceMode
 import com.ephemeris.helios.utils.datastore.IrradianceMode
@@ -99,6 +96,7 @@ import com.ephemeris.helios.utils.datastore.MoonIlluminanceMode
 import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.formatClockTime
 import com.ephemeris.helios.utils.formatDecimalHours
+import com.ephemeris.helios.utils.formatNumber
 import com.ephemeris.helios.utils.location.Coordinates
 import java.time.LocalDate
 import java.time.LocalTime
@@ -136,10 +134,18 @@ private enum class VelocityTab(val label: String) {
 
 private val SHADOW_LOG_TICKS = listOf(0f, 0.1f, 0.25f, 0.5f, 1f, 2f, 5f, 10f, 20f, 50f, 100f, 200f, 500f, 2000f)
 private val AIR_MASS_LOG_TICKS = listOf(0f, 0.5f, 1f, 2f, 5f, 10f, 20f, 50f, 100f)
-private val SUN_ILLUM_LUX_TICKS = listOf(0f, 1f, 3f, 10f, 30f, 100f, 300f, 1_000f, 3_000f, 10_000f, 30_000f, 100_000f)
-private val SUN_ILLUM_FC_TICKS = listOf(0f, 0.1f, 0.3f, 1f, 3f, 10f, 30f, 100f, 300f, 1_000f, 3_000f, 10_000f)
+private val SUN_ILLUM_LUX_TICKS = listOf(0f, 1f, 10f, 100f, 1_000f, 10_000f, 100_000f)
+private val SUN_ILLUM_FC_TICKS = listOf(0f, 0.1f, 1f, 10f, 100f, 1_000f, 10_000f)
 private val MOON_ILLUM_LUX_TICKS = listOf(0f, 0.001f, 0.003f, 0.01f, 0.03f, 0.1f, 0.3f, 1f)
 private val MOON_ILLUM_FC_TICKS = listOf(0f, 0.0001f, 0.0003f, 0.001f, 0.003f, 0.01f, 0.03f, 0.1f)
+private val SUN_DECLINATION_TICKS = listOf(-24f, -20f, -15f, -10f, -5f, 0f, 5f, 10f, 15f, 20f, 24f)
+private val MOON_DECLINATION_TICKS = listOf(-30f, -20f, -10f, 0f, 10f, 20f, 30f)
+private val SUN_DIST_KM_TICKS = listOf(147_000_000f, 148_000_000f, 149_000_000f, 150_000_000f, 151_000_000f, 152_000_000f)
+private val SUN_DIST_MI_TICKS = listOf(91_500_000f, 92_000_000f, 92_500_000f, 93_000_000f, 93_500_000f, 94_000_000f, 94_500_000f)
+private val SUN_DIST_AU_TICKS = listOf(0.985f, 0.990f, 0.995f, 1.000f, 1.005f, 1.010f, 1.015f)
+private val MOON_DIST_KM_TICKS = listOf(360_000f, 370_000f, 380_000f, 390_000f, 400_000f, 410_000f)
+private val MOON_DIST_MI_TICKS = listOf(220_000f, 225_000f, 230_000f, 235_000f, 240_000f, 245_000f, 250_000f)
+private val MOON_DIST_LD_TICKS = listOf(0.94f, 0.96f, 0.98f, 1.00f, 1.02f, 1.04f, 1.06f)
 
 private val COMPASS_16 = arrayOf(
     "N", "NNE", "NE", "ENE",
@@ -165,6 +171,17 @@ private data class LiveReadoutStat(
     val label: String,
     val value: String,
     val accent: Color? = null,
+)
+
+private data class BodyPositionReadout(
+    val bodyName: String,
+    val altitudeDeg: Double,
+    val azimuthDeg: Double,
+)
+
+private data class TaggedValue<K, V>(
+    val key: K,
+    val value: V,
 )
 
 private data class TwilightBreakdownRow(
@@ -241,6 +258,31 @@ fun MetricDetailPanel(
     val dayStamp = remember(currentTime) { currentTime.format(DATE_FMT_SHORT) }
     val timeStamp = remember(currentTime, is24Hour) { formatClockTime(currentTime, is24Hour) }
     val dateTimeStamp = remember(dayStamp, timeStamp) { "$dayStamp · $timeStamp" }
+    val liveBodyPosition = remember(detailType, currentTime, coordinates) {
+        when (detailType) {
+            MetricDetailType.SUN_IRRADIANCE,
+            MetricDetailType.SUN_UV_INDEX,
+            MetricDetailType.SUN_ILLUMINANCE,
+            MetricDetailType.SUN_SHADOWS,
+            MetricDetailType.SUN_COLOR_TEMP,
+            MetricDetailType.SUN_AIR_MASS,
+            MetricDetailType.SUN_VELOCITY -> {
+                val p = SolarEphemeris.calculatePosition(currentTime, coordinates)
+                BodyPositionReadout("Sun", p.altitude, p.azimuth)
+            }
+
+            MetricDetailType.MOON_ILLUMINANCE,
+            MetricDetailType.MOON_SHADOWS,
+            MetricDetailType.MOON_COLOR_TEMP,
+            MetricDetailType.MOON_AIR_MASS,
+            MetricDetailType.MOON_VELOCITY -> {
+                val p = LunarEphemeris.calculatePosition(currentTime, coordinates)
+                BodyPositionReadout("Moon", p.altitude, p.azimuth)
+            }
+
+            else -> null
+        }
+    }
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -287,13 +329,14 @@ fun MetricDetailPanel(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val effectiveUvUnitForHeader = if (uvBand == UvBand.UVI) uvUnit else UvDisplayUnit.MW_M2
                         val subtitle = subtitleFor(
                             detailType = detailType,
                             timeframe = timeframe,
                             irrTab = irrTab,
                             irrYearlyStat = irrYearlyStat,
                             uvBand = uvBand,
-                            uvUnit = uvUnit,
+                            uvUnit = effectiveUvUnitForHeader,
                             velocityTab = velocityTab,
                             distanceTab = distanceTab,
                             moonDeclinationMode = moonDeclinationMode,
@@ -377,28 +420,17 @@ fun MetricDetailPanel(
 
                 when (detailType) {
                     MetricDetailType.SUN_RISE_SET -> {
-                        val data by produceState<YearlySunRiseSetData?>(
-                            null,
-                            currentTime.year,
-                            currentTime.zone,
-                            coordinates,
+                        val yearlyKey = Triple(currentTime.year, currentTime.zone, coordinates)
+                        val data = rememberCachedAsync(yearlyKey) {
+                            YearlyChartEngine.computeYearlySunRiseSet(currentTime, coordinates)
+                        }?.value
+                        val dailyEvents = rememberCachedAsync(
+                            Triple(currentTime.toLocalDate(), currentTime.zone, coordinates),
                         ) {
-                            value = withContext(Dispatchers.Default) {
-                                YearlyChartEngine.computeYearlySunRiseSet(currentTime, coordinates)
-                            }
-                        }
-                        val dailyEvents by produceState<SolarEphemeris.DailyEvents?>(
-                            null,
-                            currentTime.toLocalDate(),
-                            currentTime.zone,
-                            coordinates,
-                        ) {
-                            value = withContext(Dispatchers.Default) {
-                                SolarEphemeris.calculateDailyEvents(currentTime, coordinates)
-                            }
-                        }
+                            SolarEphemeris.calculateDailyEvents(currentTime, coordinates)
+                        }?.value
                         val liveData = remember(data, currentTime.dayOfYear) {
-                            data?.copy(currentDayIndex = (currentTime.dayOfYear - 1).coerceIn(0, (data?.dayCount ?: 1) - 1))
+                            data?.copy(currentDayIndex = (currentTime.dayOfYear - 1).coerceIn(0, data.dayCount - 1))
                         }
                         ChartCardSurface {
                             YearlySunRiseSetChart(
@@ -468,18 +500,13 @@ fun MetricDetailPanel(
                     }
 
                     MetricDetailType.MOON_RISE_SET -> {
-                        val data by produceState<YearlyMoonRiseSetData?>(
-                            null,
-                            currentTime.year,
-                            currentTime.zone,
-                            coordinates,
+                        val data = rememberCachedAsync(
+                            Triple(currentTime.year, currentTime.zone, coordinates),
                         ) {
-                            value = withContext(Dispatchers.Default) {
-                                YearlyChartEngine.computeYearlyMoonRiseSet(currentTime, coordinates)
-                            }
-                        }
+                            YearlyChartEngine.computeYearlyMoonRiseSet(currentTime, coordinates)
+                        }?.value
                         val liveData = remember(data, currentTime.dayOfYear) {
-                            data?.copy(currentDayIndex = (currentTime.dayOfYear - 1).coerceIn(0, (data?.dayCount ?: 1) - 1))
+                            data?.copy(currentDayIndex = (currentTime.dayOfYear - 1).coerceIn(0, data.dayCount - 1))
                         }
                         ChartCardSurface {
                             YearlyMoonRiseSetChart(data = liveData, mode = moonRiseSetMode, modifier = chartModifier)
@@ -508,23 +535,46 @@ fun MetricDetailPanel(
                     }
 
                     MetricDetailType.SUN_IRRADIANCE -> {
-                        if (irrTab == IrradianceTab.SOLAR_PANEL) {
-                            val yieldResult by produceState<SolarPanelYieldResult?>(
-                                null,
-                                currentTime,
-                                coordinates,
-                                panelConfig,
-                                conditions,
-                            ) {
-                                value = withContext(Dispatchers.Default) {
-                                    YearlyChartEngine.computeSolarPanelYield(
-                                        currentTime = currentTime,
-                                        coordinates = coordinates,
-                                        config = panelConfig,
-                                        conditions = conditions,
-                                    )
-                                }
+                        val irrMode = when (irrTab) {
+                            IrradianceTab.DIRECT -> IrradianceMode.DIRECT
+                            IrradianceTab.GROUND -> IrradianceMode.GLOBAL
+                            IrradianceTab.DIFFUSE -> IrradianceMode.DIFFUSE
+                            IrradianceTab.SOLAR_PANEL -> IrradianceMode.DIRECT
+                        }
+                        val stdKey = listOf(
+                            timeframe,
+                            irrTab,
+                            irrMode,
+                            irrYearlyStat,
+                            if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
+                            currentTime.zone,
+                            coordinates,
+                            conditions,
+                        )
+                        val stdTagged = rememberCachedAsync(
+                            key = stdKey,
+                            enabled = irrTab != IrradianceTab.SOLAR_PANEL,
+                        ) {
+                            if (timeframe == DetailTimeframe.DAILY) {
+                                YearlyChartEngine.computeDailySunIrradiance(currentTime, coordinates, irrMode, conditions)
+                            } else {
+                                YearlyChartEngine.computeYearlySunIrradiance(currentTime, coordinates, irrMode, irrYearlyStat, conditions)
                             }
+                        }
+                        val panelKey = listOf(currentTime, coordinates, panelConfig, conditions)
+                        val yieldResult = rememberCachedAsync(
+                            key = panelKey,
+                            enabled = irrTab == IrradianceTab.SOLAR_PANEL,
+                        ) {
+                            YearlyChartEngine.computeSolarPanelYield(
+                                currentTime = currentTime,
+                                coordinates = coordinates,
+                                config = panelConfig,
+                                conditions = conditions,
+                            )
+                        }?.value
+
+                        if (irrTab == IrradianceTab.SOLAR_PANEL) {
                             val panelSeries = remember(yieldResult, currentTime) {
                                 yieldResult?.let { res ->
                                     val curH = currentTime.hour + currentTime.minute / 60f
@@ -554,11 +604,12 @@ fun MetricDetailPanel(
                             yieldResult?.let { res ->
                                 MetricLiveReadoutCard(
                                     contextLabel = "$timeStamp · Array Output",
-                                    primaryValue = "${"%,d".format(Locale.US, res.liveOutputW.roundToInt())} W",
+                                    primaryValue = "${formatNumber(res.liveOutputW.roundToInt().toDouble())} W",
                                     badgeText = "POA ${res.livePoaWm2.roundToInt()} W/m²",
+                                    bodyPosition = liveBodyPosition,
                                     stats = listOf(
                                         LiveReadoutStat("Today", "${"%.2f".format(res.todayYieldKwh)} kWh"),
-                                        LiveReadoutStat("Peak Today", "${"%,d".format(Locale.US, (res.dailyOutputW.maxOrNull() ?: 0f).roundToInt())} W"),
+                                        LiveReadoutStat("Peak Today", "${formatNumber((res.dailyOutputW.maxOrNull() ?: 0f).roundToInt().toDouble())} W"),
                                         LiveReadoutStat("Est. Year", "${formatSmartNumber(res.estimatedAnnualKwh.toFloat())} kWh"),
                                     ),
                                 )
@@ -571,37 +622,17 @@ fun MetricDetailPanel(
                                 )
                             }
                         } else {
-                            val irrMode = when (irrTab) {
-                                IrradianceTab.DIRECT -> IrradianceMode.DIRECT
-                                IrradianceTab.GROUND -> IrradianceMode.GLOBAL
-                                IrradianceTab.DIFFUSE -> IrradianceMode.DIFFUSE
-                                IrradianceTab.SOLAR_PANEL -> IrradianceMode.DIRECT
-                            }
-                            val rawSeries by produceState<MetricSeries?>(
-                                null,
-                                timeframe,
-                                irrMode,
-                                irrYearlyStat,
-                                if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
-                                currentTime.zone,
-                                coordinates,
-                                conditions,
-                            ) {
-                                value = withContext(Dispatchers.Default) {
-                                    if (timeframe == DetailTimeframe.DAILY) {
-                                        YearlyChartEngine.computeDailySunIrradiance(currentTime, coordinates, irrMode, conditions)
-                                    } else {
-                                        YearlyChartEngine.computeYearlySunIrradiance(currentTime, coordinates, irrMode, irrYearlyStat, conditions)
-                                    }
-                                }
-                            }
-                            val series = rememberLiveSeries(rawSeries, currentTime, timeframe)
-                            val isEnergy = timeframe == DetailTimeframe.YEARLY && irrYearlyStat == IrradianceYearlyStat.DAILY_ENERGY
+                            val activeTf = (stdTagged?.key?.get(0) as? DetailTimeframe) ?: timeframe
+                            val activeTab = (stdTagged?.key?.get(1) as? IrradianceTab) ?: irrTab
+                            val activeStat = (stdTagged?.key?.get(3) as? IrradianceYearlyStat) ?: irrYearlyStat
+                            val series = rememberLiveSeries(stdTagged?.value, currentTime, activeTf)
+                            val isEnergy = activeTf == DetailTimeframe.YEARLY && activeStat == IrradianceYearlyStat.DAILY_ENERGY
                             ChartCardSurface {
                                 GenericMetricLineChart(
                                     series = series,
                                     strokeColor = colors.irrHigh,
                                     fillColor = colors.irrMid,
+                                    yAxisUnit = series?.unit ?: if (isEnergy) "kWh/m²" else "W/m²",
                                     fillStyle = MetricChartFillStyle.IrradianceGradient(
                                         nominalMax = if (isEnergy) 8.5f else 950f,
                                     ),
@@ -609,12 +640,14 @@ fun MetricDetailPanel(
                                 )
                             }
                             series?.let { s ->
-                                val stamp = if (timeframe == DetailTimeframe.DAILY) timeStamp else dayStamp
-                                val modeLabel = if (isEnergy) "Daily Energy" else "${irrTab.label} Irradiance"
+                                val stamp = if (activeTf == DetailTimeframe.DAILY) timeStamp else dayStamp
+                                val modeLabel = if (isEnergy) "Daily Energy" else "${activeTab.label} Irradiance"
                                 MetricSeriesLiveReadoutCard(
                                     series = s,
                                     contextLabel = "$stamp · $modeLabel",
-                                    isYearly = timeframe == DetailTimeframe.YEARLY,
+                                    isYearly = activeTf == DetailTimeframe.YEARLY,
+                                    year = currentTime.year,
+                                    bodyPosition = liveBodyPosition,
                                     formatValue = { v ->
                                         if (isEnergy) "${"%.2f".format(v)} ${s.unit}"
                                         else "${v.roundToInt()} ${s.unit}"
@@ -625,26 +658,30 @@ fun MetricDetailPanel(
                     }
 
                     MetricDetailType.SUN_UV_INDEX -> {
-                        val rawSeries by produceState<MetricSeries?>(
-                            null,
+                        val uvKey = listOf(
                             timeframe,
                             uvBand,
-                            uvUnit,
                             if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
                             currentTime.zone,
                             coordinates,
                             conditions,
-                        ) {
-                            value = withContext(Dispatchers.Default) {
-                                if (timeframe == DetailTimeframe.DAILY) {
-                                    YearlyChartEngine.computeDailyUv(currentTime, coordinates, uvBand, conditions, uvUnit)
-                                } else {
-                                    YearlyChartEngine.computeYearlyUvMax(currentTime, coordinates, uvBand, conditions, uvUnit)
-                                }
+                        )
+                        val uvTagged = rememberCachedAsync(uvKey) {
+                            if (timeframe == DetailTimeframe.DAILY) {
+                                YearlyChartEngine.computeDailyUvPair(currentTime, coordinates, uvBand, conditions)
+                            } else {
+                                YearlyChartEngine.computeYearlyUvMaxPair(currentTime, coordinates, uvBand, conditions)
                             }
                         }
-                        val series = rememberLiveSeries(rawSeries, currentTime, timeframe)
-                        val accent = when (uvBand) {
+                        val activeTf = (uvTagged?.key?.get(0) as? DetailTimeframe) ?: timeframe
+                        val activeBand = (uvTagged?.key?.get(1) as? UvBand) ?: uvBand
+                        // UVI is erythemal total-UV only; UVA and UVB always display in mW/m²
+                        val activeUvUnit = if (activeBand == UvBand.UVI) uvUnit else UvDisplayUnit.MW_M2
+                        val unitSeries = uvTagged?.value?.let { dual ->
+                            if (activeUvUnit == UvDisplayUnit.UVI) dual.uviSeries else dual.mwSeries
+                        }
+                        val series = rememberLiveSeries(unitSeries, currentTime, activeTf)
+                        val accent = when (activeBand) {
                             UvBand.UVI -> colors.uvOrange
                             UvBand.UVA -> colors.uvPurple
                             UvBand.UVB -> colors.uvRed
@@ -654,10 +691,11 @@ fun MetricDetailPanel(
                                 series = series,
                                 strokeColor = accent,
                                 fillColor = accent,
+                                yAxisUnit = activeUvUnit.label,
                                 fillStyle = MetricChartFillStyle.UvBands(
-                                    isMwPerM2 = uvUnit == UvDisplayUnit.MW_M2,
-                                    isTotalErythemal = uvBand == UvBand.UVI,
-                                    nominalMaxMw = when (uvBand) {
+                                    isMwPerM2 = activeUvUnit == UvDisplayUnit.MW_M2,
+                                    isTotalErythemal = activeBand == UvBand.UVI,
+                                    nominalMaxMw = when (activeBand) {
                                         UvBand.UVA -> 55_000f
                                         UvBand.UVB -> 3_500f
                                         UvBand.UVI -> 275f
@@ -667,20 +705,22 @@ fun MetricDetailPanel(
                             )
                         }
                         series?.let { s ->
-                            val stamp = if (timeframe == DetailTimeframe.DAILY) timeStamp else dayStamp
-                            val riskBadge = if (uvBand == UvBand.UVI && uvUnit == UvDisplayUnit.UVI && s.currentY.isFinite()) {
+                            val stamp = if (activeTf == DetailTimeframe.DAILY) timeStamp else dayStamp
+                            val riskBadge = if (activeBand == UvBand.UVI && activeUvUnit == UvDisplayUnit.UVI && s.currentY.isFinite()) {
                                 uvRiskLabel(s.currentY)
                             } else {
-                                uvBand.label
+                                activeBand.label
                             }
                             MetricSeriesLiveReadoutCard(
                                 series = s,
-                                contextLabel = "$stamp · ${uvBand.label}",
-                                isYearly = timeframe == DetailTimeframe.YEARLY,
+                                contextLabel = "$stamp · ${activeBand.label}",
+                                isYearly = activeTf == DetailTimeframe.YEARLY,
+                                year = currentTime.year,
                                 badgeText = riskBadge,
                                 badgeColor = accent,
+                                bodyPosition = liveBodyPosition,
                                 formatValue = { v ->
-                                    if (uvUnit == UvDisplayUnit.UVI) "${"%.1f".format(v)} UVI"
+                                    if (activeUvUnit == UvDisplayUnit.UVI) "${"%.1f".format(v)} UVI"
                                     else "${formatSmartNumber(v)} mW/m²"
                                 },
                             )
@@ -688,23 +728,24 @@ fun MetricDetailPanel(
                     }
 
                     MetricDetailType.SUN_ILLUMINANCE -> {
-                        val rawSeries by produceState<MetricSeries?>(
-                            null,
+                        val illumKey = listOf(
                             timeframe,
                             sunIllumMode,
                             if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
                             currentTime.zone,
                             coordinates,
                             conditions,
-                        ) {
-                            value = withContext(Dispatchers.Default) {
-                                if (timeframe == DetailTimeframe.DAILY) {
-                                    YearlyChartEngine.computeDailySunIlluminance(currentTime, coordinates, sunIllumMode, conditions)
-                                } else {
-                                    YearlyChartEngine.computeYearlySunIlluminanceMax(currentTime, coordinates, sunIllumMode, conditions)
-                                }
+                        )
+                        val tagged = rememberCachedAsync(illumKey) {
+                            if (timeframe == DetailTimeframe.DAILY) {
+                                YearlyChartEngine.computeDailySunIlluminance(currentTime, coordinates, sunIllumMode, conditions)
+                            } else {
+                                YearlyChartEngine.computeYearlySunIlluminanceMax(currentTime, coordinates, sunIllumMode, conditions)
                             }
                         }
+                        val activeTf = (tagged?.key?.get(0) as? DetailTimeframe) ?: timeframe
+                        val activeMode = (tagged?.key?.get(1) as? IlluminanceMode) ?: sunIllumMode
+                        val rawSeries = tagged?.value
                         val converted = remember(rawSeries, resolvedUnits) {
                             rawSeries?.let { s ->
                                 if (resolvedUnits.useFootCandles) {
@@ -722,7 +763,7 @@ fun MetricDetailPanel(
                                 }
                             }
                         }
-                        val series = rememberLiveSeries(converted, currentTime, timeframe)
+                        val series = rememberLiveSeries(converted, currentTime, activeTf)
                         val logCfg = if (resolvedUnits.useFootCandles) {
                             LogAxisConfig(scale = 10f, ticks = SUN_ILLUM_FC_TICKS, floorMaxY = 10_000f)
                         } else {
@@ -733,40 +774,45 @@ fun MetricDetailPanel(
                                 series = series,
                                 strokeColor = colors.luxBright,
                                 fillColor = colors.luxBright,
+                                yAxisUnit = resolvedUnits.illuminanceShortLabel,
                                 logAxis = logCfg,
                                 fillStyle = MetricChartFillStyle.IlluminanceGradient(nominalMax = logCfg.floorMaxY),
+                                formatY = { v -> formatLogTickCompact(v) },
                                 modifier = chartModifier,
                             )
                         }
                         series?.let { s ->
-                            val stamp = if (timeframe == DetailTimeframe.DAILY) timeStamp else dayStamp
+                            val stamp = if (activeTf == DetailTimeframe.DAILY) timeStamp else dayStamp
                             MetricSeriesLiveReadoutCard(
                                 series = s,
-                                contextLabel = "$stamp · ${sunIllumMode.label} Illuminance",
-                                isYearly = timeframe == DetailTimeframe.YEARLY,
+                                contextLabel = "$stamp · ${activeMode.label} Illuminance",
+                                isYearly = activeTf == DetailTimeframe.YEARLY,
+                                year = currentTime.year,
+                                bodyPosition = liveBodyPosition,
                                 formatValue = { v -> "${formatIlluminancePrimary(v)} ${resolvedUnits.illuminanceShortLabel}" },
                             )
                         }
                     }
 
                     MetricDetailType.MOON_ILLUMINANCE -> {
-                        val rawSeries by produceState<MetricSeries?>(
-                            null,
+                        val moonIllumKey = listOf(
                             timeframe,
                             moonIllumMode,
                             if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
                             currentTime.zone,
                             coordinates,
                             conditions,
-                        ) {
-                            value = withContext(Dispatchers.Default) {
-                                if (timeframe == DetailTimeframe.DAILY) {
-                                    YearlyChartEngine.computeDailyMoonIlluminance(currentTime, coordinates, moonIllumMode, conditions)
-                                } else {
-                                    YearlyChartEngine.computeYearlyMoonIlluminanceMax(currentTime, coordinates, moonIllumMode, conditions)
-                                }
+                        )
+                        val tagged = rememberCachedAsync(moonIllumKey) {
+                            if (timeframe == DetailTimeframe.DAILY) {
+                                YearlyChartEngine.computeDailyMoonIlluminance(currentTime, coordinates, moonIllumMode, conditions)
+                            } else {
+                                YearlyChartEngine.computeYearlyMoonIlluminanceMax(currentTime, coordinates, moonIllumMode, conditions)
                             }
                         }
+                        val activeTf = (tagged?.key?.get(0) as? DetailTimeframe) ?: timeframe
+                        val activeMode = (tagged?.key?.get(1) as? MoonIlluminanceMode) ?: moonIllumMode
+                        val rawSeries = tagged?.value
                         val converted = remember(rawSeries, resolvedUnits) {
                             rawSeries?.let { s ->
                                 if (resolvedUnits.useFootCandles) {
@@ -784,7 +830,7 @@ fun MetricDetailPanel(
                                 }
                             }
                         }
-                        val series = rememberLiveSeries(converted, currentTime, timeframe)
+                        val series = rememberLiveSeries(converted, currentTime, activeTf)
                         val logCfg = if (resolvedUnits.useFootCandles) {
                             LogAxisConfig(scale = 10_000f, ticks = MOON_ILLUM_FC_TICKS, floorMaxY = 0.03f)
                         } else {
@@ -796,21 +842,27 @@ fun MetricDetailPanel(
                                 series = series,
                                 strokeColor = colors.moonPath,
                                 fillColor = colors.moonPath,
+                                yAxisUnit = milliUnit,
                                 logAxis = logCfg,
                                 fillStyle = MetricChartFillStyle.IlluminanceGradient(nominalMax = logCfg.floorMaxY),
-                                formatY = { v ->
-                                    val milli = (v * 1000f).roundToInt()
-                                    if (v == 0f) "0" else "$milli $milliUnit"
-                                },
+                                formatY = { v -> formatLogTickCompact(v * 1000f) },
                                 modifier = chartModifier,
                             )
                         }
+                        val liveMoonMetrics = remember(currentTime, coordinates, conditions) {
+                            MoonMetrics.calculateMetrics(currentTime, coordinates, conditions)
+                        }
                         series?.let { s ->
-                            val stamp = if (timeframe == DetailTimeframe.DAILY) timeStamp else dayStamp
+                            val stamp = if (activeTf == DetailTimeframe.DAILY) timeStamp else dayStamp
+                            val phaseBadge = "${liveMoonMetrics.phase.displayName} · ${"%.1f".format(liveMoonMetrics.illuminationPercent)}%"
                             MetricSeriesLiveReadoutCard(
                                 series = s,
-                                contextLabel = "$stamp · ${moonIllumMode.label} Moonlight",
-                                isYearly = timeframe == DetailTimeframe.YEARLY,
+                                contextLabel = "$stamp · ${activeMode.label} Moonlight",
+                                isYearly = activeTf == DetailTimeframe.YEARLY,
+                                year = currentTime.year,
+                                badgeText = phaseBadge,
+                                badgeColor = colors.moonPath,
+                                bodyPosition = liveBodyPosition,
                                 formatValue = { v ->
                                     val m = v * 1000f
                                     if (m < 1f && m > 0f) "${"%.1f".format(m)} $milliUnit"
@@ -822,29 +874,28 @@ fun MetricDetailPanel(
 
                     MetricDetailType.SUN_SHADOWS, MetricDetailType.MOON_SHADOWS -> {
                         val isLunar = detailType.isLunar
-                        val rawSeries by produceState<MetricSeries?>(
-                            null,
+                        val shadowKey = listOf(
                             timeframe,
                             isLunar,
                             if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
                             currentTime.zone,
                             coordinates,
                             conditions,
-                        ) {
-                            value = withContext(Dispatchers.Default) {
-                                when {
-                                    !isLunar && timeframe == DetailTimeframe.DAILY ->
-                                        YearlyChartEngine.computeDailySunShadows(currentTime, coordinates, conditions)
-                                    !isLunar ->
-                                        YearlyChartEngine.computeYearlySunShadowsMin(currentTime, coordinates, conditions)
-                                    timeframe == DetailTimeframe.DAILY ->
-                                        YearlyChartEngine.computeDailyMoonShadows(currentTime, coordinates, conditions)
-                                    else ->
-                                        YearlyChartEngine.computeYearlyMoonShadowsMin(currentTime, coordinates, conditions)
-                                }
+                        )
+                        val tagged = rememberCachedAsync(shadowKey) {
+                            when {
+                                !isLunar && timeframe == DetailTimeframe.DAILY ->
+                                    YearlyChartEngine.computeDailySunShadows(currentTime, coordinates, conditions)
+                                !isLunar ->
+                                    YearlyChartEngine.computeYearlySunShadowsMin(currentTime, coordinates, conditions)
+                                timeframe == DetailTimeframe.DAILY ->
+                                    YearlyChartEngine.computeDailyMoonShadows(currentTime, coordinates, conditions)
+                                else ->
+                                    YearlyChartEngine.computeYearlyMoonShadowsMin(currentTime, coordinates, conditions)
                             }
                         }
-                        val series = rememberLiveSeries(rawSeries, currentTime, timeframe)
+                        val activeTf = (tagged?.key?.get(0) as? DetailTimeframe) ?: timeframe
+                        val series = rememberLiveSeries(tagged?.value, currentTime, activeTf)
                         ChartCardSurface {
                             GenericMetricLineChart(
                                 series = series,
@@ -853,7 +904,7 @@ fun MetricDetailPanel(
                                 logAxis = LogAxisConfig(
                                     scale = 10f,
                                     ticks = SHADOW_LOG_TICKS,
-                                    floorMaxY = if (timeframe == DetailTimeframe.DAILY) 50f else 10f,
+                                    floorMaxY = if (activeTf == DetailTimeframe.DAILY) 50f else 10f,
                                 ),
                                 fillStyle = MetricChartFillStyle.ShadowGradient,
                                 formatY = { "${formatSmartNumber(it)}×" },
@@ -861,7 +912,7 @@ fun MetricDetailPanel(
                             )
                         }
                         series?.let { s ->
-                            val stamp = if (timeframe == DetailTimeframe.DAILY) timeStamp else dayStamp
+                            val stamp = if (activeTf == DetailTimeframe.DAILY) timeStamp else dayStamp
                             val badge = when {
                                 !s.currentY.isFinite() -> "Below horizon"
                                 s.currentY < 1f -> "Short shadow"
@@ -871,35 +922,37 @@ fun MetricDetailPanel(
                             MetricSeriesLiveReadoutCard(
                                 series = s,
                                 contextLabel = "$stamp · Shadow Length Ratio",
-                                isYearly = timeframe == DetailTimeframe.YEARLY,
+                                isYearly = activeTf == DetailTimeframe.YEARLY,
+                                year = currentTime.year,
                                 minStatLabel = "Shortest",
                                 maxStatLabel = "Longest",
                                 badgeText = badge,
                                 emptyCurrentLabel = "None",
+                                bodyPosition = liveBodyPosition,
                                 formatValue = { v -> "${formatSmartNumber(v)}×" },
                             )
                         }
                     }
 
                     MetricDetailType.SUN_COLOR_TEMP -> {
-                        val rawSeries by produceState<MetricSeries?>(
-                            null,
+                        val ctKey = listOf(
                             timeframe,
                             sunCtMode,
                             if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
                             currentTime.zone,
                             coordinates,
                             conditions,
-                        ) {
-                            value = withContext(Dispatchers.Default) {
-                                if (timeframe == DetailTimeframe.DAILY) {
-                                    YearlyChartEngine.computeDailySunColorTemp(currentTime, coordinates, sunCtMode, conditions)
-                                } else {
-                                    YearlyChartEngine.computeYearlySunColorTempMax(currentTime, coordinates, sunCtMode, conditions)
-                                }
+                        )
+                        val tagged = rememberCachedAsync(ctKey) {
+                            if (timeframe == DetailTimeframe.DAILY) {
+                                YearlyChartEngine.computeDailySunColorTemp(currentTime, coordinates, sunCtMode, conditions)
+                            } else {
+                                YearlyChartEngine.computeYearlySunColorTempMax(currentTime, coordinates, sunCtMode, conditions)
                             }
                         }
-                        val series = rememberLiveSeries(rawSeries, currentTime, timeframe)
+                        val activeTf = (tagged?.key?.get(0) as? DetailTimeframe) ?: timeframe
+                        val activeMode = (tagged?.key?.get(1) as? ColorTempMode) ?: sunCtMode
+                        val series = rememberLiveSeries(tagged?.value, currentTime, activeTf)
                         ChartCardSurface {
                             GenericMetricLineChart(
                                 series = series,
@@ -907,42 +960,44 @@ fun MetricDetailPanel(
                                 fillColor = colors.ct5500,
                                 fixedMinY = 1800f,
                                 fillStyle = MetricChartFillStyle.ColorTempGradient(isMoon = false),
-                                formatY = { "${it.roundToInt()}K" },
+                                formatY = { "${formatNumber(it.roundToInt().toDouble())}K" },
                                 modifier = chartModifier,
                             )
                         }
                         series?.let { s ->
-                            val stamp = if (timeframe == DetailTimeframe.DAILY) timeStamp else dayStamp
+                            val stamp = if (activeTf == DetailTimeframe.DAILY) timeStamp else dayStamp
                             MetricSeriesLiveReadoutCard(
                                 series = s,
-                                contextLabel = "$stamp · ${sunCtMode.label} Color Temp",
-                                isYearly = timeframe == DetailTimeframe.YEARLY,
+                                contextLabel = "$stamp · ${activeMode.label} Color Temp",
+                                isYearly = activeTf == DetailTimeframe.YEARLY,
+                                year = currentTime.year,
                                 badgeText = colorTempFeelLabel(s.currentY),
                                 emptyCurrentLabel = "None",
-                                formatValue = { v -> "${"%,d".format(Locale.US, v.roundToInt())} K" },
+                                bodyPosition = liveBodyPosition,
+                                formatValue = { v -> "${formatNumber(v.roundToInt().toDouble())} K" },
                             )
                         }
                     }
 
                     MetricDetailType.MOON_COLOR_TEMP -> {
-                        val rawSeries by produceState<MetricSeries?>(
-                            null,
+                        val moonCtKey = listOf(
                             timeframe,
                             moonCtMode,
                             if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
                             currentTime.zone,
                             coordinates,
                             conditions,
-                        ) {
-                            value = withContext(Dispatchers.Default) {
-                                if (timeframe == DetailTimeframe.DAILY) {
-                                    YearlyChartEngine.computeDailyMoonColorTemp(currentTime, coordinates, moonCtMode, conditions)
-                                } else {
-                                    YearlyChartEngine.computeYearlyMoonColorTempMax(currentTime, coordinates, moonCtMode, conditions)
-                                }
+                        )
+                        val tagged = rememberCachedAsync(moonCtKey) {
+                            if (timeframe == DetailTimeframe.DAILY) {
+                                YearlyChartEngine.computeDailyMoonColorTemp(currentTime, coordinates, moonCtMode, conditions)
+                            } else {
+                                YearlyChartEngine.computeYearlyMoonColorTempMax(currentTime, coordinates, moonCtMode, conditions)
                             }
                         }
-                        val series = rememberLiveSeries(rawSeries, currentTime, timeframe)
+                        val activeTf = (tagged?.key?.get(0) as? DetailTimeframe) ?: timeframe
+                        val activeMode = (tagged?.key?.get(1) as? MoonColorTempMode) ?: moonCtMode
+                        val series = rememberLiveSeries(tagged?.value, currentTime, activeTf)
                         ChartCardSurface {
                             GenericMetricLineChart(
                                 series = series,
@@ -950,64 +1005,66 @@ fun MetricDetailPanel(
                                 fillColor = colors.ct5500,
                                 fixedMinY = 1800f,
                                 fillStyle = MetricChartFillStyle.ColorTempGradient(isMoon = true),
-                                formatY = { "${it.roundToInt()}K" },
+                                formatY = { "${formatNumber(it.roundToInt().toDouble())}K" },
                                 modifier = chartModifier,
                             )
                         }
                         series?.let { s ->
-                            val stamp = if (timeframe == DetailTimeframe.DAILY) timeStamp else dayStamp
+                            val stamp = if (activeTf == DetailTimeframe.DAILY) timeStamp else dayStamp
                             MetricSeriesLiveReadoutCard(
                                 series = s,
-                                contextLabel = "$stamp · ${moonCtMode.label} Color Temp",
-                                isYearly = timeframe == DetailTimeframe.YEARLY,
+                                contextLabel = "$stamp · ${activeMode.label} Color Temp",
+                                isYearly = activeTf == DetailTimeframe.YEARLY,
+                                year = currentTime.year,
                                 badgeText = colorTempFeelLabel(s.currentY),
                                 emptyCurrentLabel = "None",
-                                formatValue = { v -> "${"%,d".format(Locale.US, v.roundToInt())} K" },
+                                bodyPosition = liveBodyPosition,
+                                formatValue = { v -> "${formatNumber(v.roundToInt().toDouble())} K" },
                             )
                         }
                     }
 
                     MetricDetailType.SUN_AIR_MASS, MetricDetailType.MOON_AIR_MASS -> {
                         val isLunar = detailType.isLunar
-                        val rawSeries by produceState<MetricSeries?>(
-                            null,
+                        val amKey = listOf(
                             timeframe,
                             isLunar,
                             if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
                             currentTime.zone,
                             coordinates,
                             conditions,
-                        ) {
-                            value = withContext(Dispatchers.Default) {
-                                when {
-                                    !isLunar && timeframe == DetailTimeframe.DAILY ->
-                                        YearlyChartEngine.computeDailySunAirMass(currentTime, coordinates, conditions)
-                                    !isLunar ->
-                                        YearlyChartEngine.computeYearlySunAirMassMin(currentTime, coordinates, conditions)
-                                    timeframe == DetailTimeframe.DAILY ->
-                                        YearlyChartEngine.computeDailyMoonAirMass(currentTime, coordinates, conditions)
-                                    else ->
-                                        YearlyChartEngine.computeYearlyMoonAirMassMin(currentTime, coordinates, conditions)
-                                }
+                        )
+                        val tagged = rememberCachedAsync(amKey) {
+                            when {
+                                !isLunar && timeframe == DetailTimeframe.DAILY ->
+                                    YearlyChartEngine.computeDailySunAirMass(currentTime, coordinates, conditions)
+                                !isLunar ->
+                                    YearlyChartEngine.computeYearlySunAirMassMin(currentTime, coordinates, conditions)
+                                timeframe == DetailTimeframe.DAILY ->
+                                    YearlyChartEngine.computeDailyMoonAirMass(currentTime, coordinates, conditions)
+                                else ->
+                                    YearlyChartEngine.computeYearlyMoonAirMassMin(currentTime, coordinates, conditions)
                             }
                         }
-                        val series = rememberLiveSeries(rawSeries, currentTime, timeframe)
+                        val activeTf = (tagged?.key?.get(0) as? DetailTimeframe) ?: timeframe
+                        val series = rememberLiveSeries(tagged?.value, currentTime, activeTf)
                         ChartCardSurface {
                             GenericMetricLineChart(
                                 series = series,
                                 strokeColor = colors.amZenith,
                                 fillColor = colors.amHorizon,
+                                yAxisUnit = "AM",
                                 logAxis = LogAxisConfig(
                                     scale = 4f,
                                     ticks = AIR_MASS_LOG_TICKS,
-                                    floorMaxY = if (timeframe == DetailTimeframe.DAILY) 50f else 10f,
+                                    floorMaxY = if (activeTf == DetailTimeframe.DAILY) 50f else 10f,
                                 ),
                                 fillStyle = MetricChartFillStyle.AirMassGradient,
                                 modifier = chartModifier,
                             )
                         }
                         series?.let { s ->
-                            val stamp = if (timeframe == DetailTimeframe.DAILY) timeStamp else dayStamp
+                            val stamp = if (activeTf == DetailTimeframe.DAILY) timeStamp else dayStamp
                             val badge = when {
                                 !s.currentY.isFinite() -> "Below horizon"
                                 s.currentY <= 1.5f -> "Crystal clear path"
@@ -1017,11 +1074,13 @@ fun MetricDetailPanel(
                             MetricSeriesLiveReadoutCard(
                                 series = s,
                                 contextLabel = "$stamp · Optical Air Mass",
-                                isYearly = timeframe == DetailTimeframe.YEARLY,
+                                isYearly = activeTf == DetailTimeframe.YEARLY,
+                                year = currentTime.year,
                                 minStatLabel = "Lowest AM",
                                 maxStatLabel = "Peak AM",
                                 badgeText = badge,
                                 emptyCurrentLabel = "None",
+                                bodyPosition = liveBodyPosition,
                                 formatValue = { v -> "${formatSmartNumber(v)} AM" },
                             )
                         }
@@ -1029,57 +1088,46 @@ fun MetricDetailPanel(
 
                     MetricDetailType.SUN_DISTANCE, MetricDetailType.MOON_DISTANCE -> {
                         val isLunar = detailType.isLunar
+                        // Hoist yearly KM series above the Orbit branch so toggling km/AU <-> Orbit never resets or flashes
+                        val rawKmSeries = rememberCachedAsync(
+                            key = listOf(isLunar, currentTime.year, currentTime.zone),
+                            enabled = distanceTab != DistanceTab.ORBIT,
+                        ) {
+                            YearlyChartEngine.computeYearlyDistance(currentTime, isLunar, DistanceDetailUnit.KM)
+                        }?.value
+
                         if (distanceTab == DistanceTab.ORBIT) {
-                            val orbit by produceState<OrbitSnapshot?>(
-                                null,
-                                isLunar,
-                                currentTime,
-                            ) {
-                                value = withContext(Dispatchers.Default) {
-                                    YearlyChartEngine.computeOrbitSnapshot(currentTime, isLunar)
-                                }
+                            val orbit = remember(currentTime, isLunar) {
+                                YearlyChartEngine.computeOrbitSnapshot(currentTime, isLunar)
                             }
                             ChartCardSurface {
                                 EllipticalOrbitChart(orbit = orbit, modifier = chartModifier)
                             }
-                            orbit?.let { o ->
-                                val distDisplay = resolvedUnits.kmToDisplay(o.currentDistanceKm)
-                                val nearVal = resolvedUnits.kmToDisplay(o.minDistanceKm)
-                                val farVal = resolvedUnits.kmToDisplay(o.maxDistanceKm)
-                                val unitLabel = resolvedUnits.distanceShortLabel
-                                val bodyRatioBadge = if (isLunar) {
-                                    "${"%.3f".format(o.currentDistanceKm / YearlyChartEngine.KM_PER_LD)} LD"
-                                } else {
-                                    "${"%.4f".format(o.currentDistanceKm / YearlyChartEngine.KM_PER_AU)} AU"
-                                }
-                                MetricLiveReadoutCard(
-                                    contextLabel = "$dateTimeStamp · Orbital Distance",
-                                    primaryValue = "${"%,.0f".format(Locale.US, distDisplay)} $unitLabel",
-                                    badgeText = bodyRatioBadge,
-                                    stats = listOf(
-                                        LiveReadoutStat(
-                                            "${o.nearLabel} (${o.nearDateLabel})",
-                                            "${formatSmartNumber(nearVal.toFloat())} $unitLabel",
-                                        ),
-                                        LiveReadoutStat(
-                                            "${o.farLabel} (${o.farDateLabel})",
-                                            "${formatSmartNumber(farVal.toFloat())} $unitLabel",
-                                        ),
+                            val distDisplay = resolvedUnits.kmToDisplay(orbit.currentDistanceKm)
+                            val nearVal = resolvedUnits.kmToDisplay(orbit.minDistanceKm)
+                            val farVal = resolvedUnits.kmToDisplay(orbit.maxDistanceKm)
+                            val unitLabel = resolvedUnits.distanceShortLabel
+                            val bodyRatioBadge = if (isLunar) {
+                                "${"%.3f".format(orbit.currentDistanceKm / YearlyChartEngine.KM_PER_LD)} LD"
+                            } else {
+                                "${"%.4f".format(orbit.currentDistanceKm / YearlyChartEngine.KM_PER_AU)} AU"
+                            }
+                            MetricLiveReadoutCard(
+                                contextLabel = "$dateTimeStamp · Orbital Distance",
+                                primaryValue = "${"%,.0f".format(Locale.US, distDisplay)} $unitLabel",
+                                badgeText = bodyRatioBadge,
+                                stats = listOf(
+                                    LiveReadoutStat(
+                                        "${orbit.nearLabel} (${orbit.nearDateLabel})",
+                                        "${formatSmartNumber(nearVal.toFloat())} $unitLabel",
                                     ),
-                                )
-                            }
+                                    LiveReadoutStat(
+                                        "${orbit.farLabel} (${orbit.farDateLabel})",
+                                        "${formatSmartNumber(farVal.toFloat())} $unitLabel",
+                                    ),
+                                ),
+                            )
                         } else {
-                            // Compute yearly KM once per year & convert synchronously on tab switch so AU/LD never glitches
-                            val rawKmSeries by produceState<MetricSeries?>(
-                                null,
-                                isLunar,
-                                currentTime.year,
-                                currentTime.zone,
-                            ) {
-                                value = withContext(Dispatchers.Default) {
-                                    YearlyChartEngine.computeYearlyDistance(currentTime, isLunar, DistanceDetailUnit.KM)
-                                }
-                            }
                             val activeUnit = when (distanceTab) {
                                 DistanceTab.LENGTH -> if (resolvedUnits.useMiles) DistanceDetailUnit.MI else DistanceDetailUnit.KM
                                 DistanceTab.BODY_UNIT -> if (isLunar) DistanceDetailUnit.LD else DistanceDetailUnit.AU
@@ -1089,18 +1137,37 @@ fun MetricDetailPanel(
                             val displaySeries = remember(liveKmSeries, activeUnit) {
                                 liveKmSeries?.let { s -> convertDistanceSeries(s, activeUnit) }
                             }
+                            val distTicks = when {
+                                !isLunar && activeUnit == DistanceDetailUnit.KM -> SUN_DIST_KM_TICKS
+                                !isLunar && activeUnit == DistanceDetailUnit.MI -> SUN_DIST_MI_TICKS
+                                !isLunar && activeUnit == DistanceDetailUnit.AU -> SUN_DIST_AU_TICKS
+                                isLunar && activeUnit == DistanceDetailUnit.KM -> MOON_DIST_KM_TICKS
+                                isLunar && activeUnit == DistanceDetailUnit.MI -> MOON_DIST_MI_TICKS
+                                else -> MOON_DIST_LD_TICKS
+                            }
+                            val distAxisUnit = when {
+                                !isLunar && activeUnit == DistanceDetailUnit.KM -> "M km"
+                                !isLunar && activeUnit == DistanceDetailUnit.MI -> "M mi"
+                                isLunar && activeUnit == DistanceDetailUnit.KM -> "k km"
+                                isLunar && activeUnit == DistanceDetailUnit.MI -> "k mi"
+                                else -> activeUnit.label
+                            }
                             ChartCardSurface {
                                 GenericMetricLineChart(
                                     series = displaySeries,
                                     strokeColor = if (isLunar) colors.moonPath else colors.sunPath,
                                     fillColor = if (isLunar) colors.moonPath else colors.sunPath,
+                                    explicitYTicks = distTicks,
+                                    yAxisUnit = distAxisUnit,
                                     fillStyle = MetricChartFillStyle.DistanceRedBlueGradient,
                                     modifier = chartModifier,
                                     formatY = { v ->
-                                        when (activeUnit) {
-                                            DistanceDetailUnit.AU -> "%.3f".format(v)
-                                            DistanceDetailUnit.LD -> "%.2f".format(v)
-                                            DistanceDetailUnit.KM, DistanceDetailUnit.MI -> formatSmartNumber(v)
+                                        when {
+                                            !isLunar && activeUnit == DistanceDetailUnit.KM -> "${(v / 1_000_000f).roundToInt()}"
+                                            !isLunar && activeUnit == DistanceDetailUnit.MI -> "%.1f".format(v / 1_000_000f)
+                                            activeUnit == DistanceDetailUnit.AU -> "%.3f".format(v)
+                                            isLunar && (activeUnit == DistanceDetailUnit.KM || activeUnit == DistanceDetailUnit.MI) -> "${(v / 1_000f).roundToInt()}"
+                                            else -> "%.2f".format(v)
                                         }
                                     },
                                 )
@@ -1120,6 +1187,7 @@ fun MetricDetailPanel(
                                     series = displaySeries,
                                     contextLabel = "$dayStamp · ${if (isLunar) "Earth–Moon" else "Earth–Sun"} Distance",
                                     isYearly = true,
+                                    year = currentTime.year,
                                     minStatLabel = if (isLunar) "Perigee" else "Perihelion",
                                     maxStatLabel = if (isLunar) "Apogee" else "Aphelion",
                                     badgeText = secondaryBadge,
@@ -1131,17 +1199,11 @@ fun MetricDetailPanel(
 
                     MetricDetailType.SUN_VELOCITY, MetricDetailType.MOON_VELOCITY -> {
                         val isLunar = detailType.isLunar
-                        val rawData by produceState<DailyVelocityData?>(
-                            null,
-                            isLunar,
-                            currentTime.toLocalDate(),
-                            currentTime.zone,
-                            coordinates,
+                        val rawData = rememberCachedAsync(
+                            listOf(isLunar, currentTime.toLocalDate(), currentTime.zone, coordinates),
                         ) {
-                            value = withContext(Dispatchers.Default) {
-                                YearlyChartEngine.computeDailyVelocity(currentTime, coordinates, isLunar)
-                            }
-                        }
+                            YearlyChartEngine.computeDailyVelocity(currentTime, coordinates, isLunar)
+                        }?.value
                         val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
                         val data = remember(rawData, curH) {
                             rawData?.let { d ->
@@ -1178,6 +1240,7 @@ fun MetricDetailPanel(
                                         strokeColor = if (isLunar) colors.moonPath else colors.warmWave,
                                         fillColor = if (isLunar) colors.moonPath else colors.warmWave,
                                         isSigned = true,
+                                        yAxisUnit = "°/min",
                                         fillStyle = MetricChartFillStyle.DeclinationSignedGradient,
                                         modifier = chartModifier,
                                     )
@@ -1203,6 +1266,7 @@ fun MetricDetailPanel(
                                         strokeColor = colors.coolWave,
                                         fillColor = colors.coolWave,
                                         isSigned = true,
+                                        yAxisUnit = "°/min²",
                                         fillStyle = MetricChartFillStyle.DeclinationSignedGradient,
                                         formatY = { "%.4f".format(it) },
                                         modifier = chartModifier,
@@ -1234,6 +1298,7 @@ fun MetricDetailPanel(
                                 primaryValue = hero,
                                 badgeText = directionBadge,
                                 badgeColor = directionColor,
+                                bodyPosition = liveBodyPosition,
                                 stats = listOf(
                                     LiveReadoutStat("Rate", "${formatSigned(d.currentDegPerMin, 3)} °/m"),
                                     LiveReadoutStat("This Hour", "${formatSigned(hourDelta, 1)} °/h"),
@@ -1245,33 +1310,33 @@ fun MetricDetailPanel(
 
                     MetricDetailType.SUN_DECLINATION, MetricDetailType.MOON_DECLINATION -> {
                         val isLunar = detailType.isLunar
-                        val rawSeries by produceState<MetricSeries?>(
-                            null,
+                        val decKey = listOf(
                             isLunar,
                             if (isLunar && moonDeclinationMode == MoonDeclinationMode.TOPOCENTRIC) currentTime.toLocalTime().hour else 0,
                             currentTime.year,
                             currentTime.zone,
                             coordinates,
                             moonDeclinationMode,
-                        ) {
-                            value = withContext(Dispatchers.Default) {
-                                YearlyChartEngine.computeYearlyDeclination(
-                                    currentTime = currentTime,
-                                    isLunar = isLunar,
-                                    coordinates = coordinates,
-                                    moonMode = if (isLunar) moonDeclinationMode else MoonDeclinationMode.GEOCENTRIC,
-                                )
-                            }
+                        )
+                        val tagged = rememberCachedAsync(decKey) {
+                            YearlyChartEngine.computeYearlyDeclination(
+                                currentTime = currentTime,
+                                isLunar = isLunar,
+                                coordinates = coordinates,
+                                moonMode = if (isLunar) moonDeclinationMode else MoonDeclinationMode.GEOCENTRIC,
+                            )
                         }
-                        val series = rememberLiveSeries(rawSeries, currentTime, DetailTimeframe.YEARLY)
+                        val activeMoonMode = (tagged?.key?.get(5) as? MoonDeclinationMode) ?: moonDeclinationMode
+                        val series = rememberLiveSeries(tagged?.value, currentTime, DetailTimeframe.YEARLY)
                         ChartCardSurface {
                             GenericMetricLineChart(
                                 series = series,
                                 strokeColor = if (isLunar) colors.moonPath else colors.warmWave,
                                 fillColor = if (isLunar) colors.moonPath else colors.warmWave,
                                 isSigned = true,
-                                fixedMinY = if (isLunar) -30f else -26f,
-                                fixedMaxY = if (isLunar) 30f else 26f,
+                                fixedMinY = if (isLunar) -30f else -25.5f,
+                                fixedMaxY = if (isLunar) 30f else 25.5f,
+                                explicitYTicks = if (isLunar) MOON_DECLINATION_TICKS else SUN_DECLINATION_TICKS,
                                 fillStyle = MetricChartFillStyle.DeclinationSignedGradient,
                                 formatY = { "${if (it > 0) "+" else if (it < 0) "\u2212" else ""}${abs(it).roundToInt()}°" },
                                 modifier = chartModifier,
@@ -1285,11 +1350,12 @@ fun MetricDetailPanel(
                                 else -> "South of Equator"
                             }
                             val hemiColor = if (s.currentY >= 0f) colors.warmWave else colors.coolWave
-                            val modePrefix = if (isLunar) "${moonDeclinationMode.label} " else ""
+                            val modePrefix = if (isLunar) "${activeMoonMode.label} " else ""
                             MetricSeriesLiveReadoutCard(
                                 series = s,
                                 contextLabel = "$dayStamp · ${modePrefix}Declination",
                                 isYearly = true,
+                                year = currentTime.year,
                                 minStatLabel = "South Extreme",
                                 maxStatLabel = "North Extreme",
                                 badgeText = hemiBadge,
@@ -1300,15 +1366,11 @@ fun MetricDetailPanel(
                     }
 
                     MetricDetailType.SUN_EOT -> {
-                        val rawEot by produceState<YearlyEotData?>(
-                            null,
-                            currentTime.year,
-                            currentTime.zone,
+                        val rawEot = rememberCachedAsync(
+                            Pair(currentTime.year, currentTime.zone),
                         ) {
-                            value = withContext(Dispatchers.Default) {
-                                YearlyChartEngine.computeYearlyEquationOfTime(currentTime)
-                            }
-                        }
+                            YearlyChartEngine.computeYearlyEquationOfTime(currentTime)
+                        }?.value
                         val eotData = remember(rawEot, currentTime.dayOfYear) {
                             rawEot?.let { d ->
                                 val idx = (currentTime.dayOfYear - 1).coerceIn(0, d.dayCount - 1)
@@ -1344,15 +1406,13 @@ fun MetricDetailPanel(
                     }
 
                     MetricDetailType.MOON_ILLUMINATION -> {
-                        val illumData by produceState<LunarIlluminationData?>(
-                            null,
-                            illumTimeframe,
-                            currentTime,
+                        val illumTagged = rememberCachedAsync(
+                            Pair(illumTimeframe, currentTime),
                         ) {
-                            value = withContext(Dispatchers.Default) {
-                                YearlyChartEngine.computeLunarIllumination(currentTime, illumTimeframe)
-                            }
+                            YearlyChartEngine.computeLunarIllumination(currentTime, illumTimeframe)
                         }
+                        val activeIllumTf = illumTagged?.key?.first ?: illumTimeframe
+                        val illumData = illumTagged?.value
                         ChartCardSurface {
                             LunarIlluminationChart(data = illumData, modifier = chartModifier)
                         }
@@ -1362,7 +1422,8 @@ fun MetricDetailPanel(
                             MetricSeriesLiveReadoutCard(
                                 series = s,
                                 contextLabel = "$dateTimeStamp · Lunar Illumination",
-                                isYearly = illumTimeframe == IlluminationTimeframe.YEARLY,
+                                isYearly = activeIllumTf == IlluminationTimeframe.YEARLY,
+                                year = currentTime.year,
                                 badgeText = trendBadge,
                                 badgeColor = colors.moonPath,
                                 formatValue = { v -> "${"%.1f".format(v.coerceIn(0f, 100f))}%" },
@@ -1379,7 +1440,7 @@ fun MetricDetailPanel(
                         moonRiseSetMode = moonRiseSetMode,
                         irrTab = irrTab,
                         uvBand = uvBand,
-                        uvUnit = uvUnit,
+                        uvUnit = if (uvBand == UvBand.UVI) uvUnit else UvDisplayUnit.MW_M2,
                         distanceTab = distanceTab,
                         velocityTab = velocityTab,
                         moonDeclinationMode = moonDeclinationMode,
@@ -1416,6 +1477,7 @@ private fun MetricLiveReadoutCard(
     primaryValue: String,
     badgeText: String? = null,
     badgeColor: Color? = null,
+    bodyPosition: BodyPositionReadout? = null,
     stats: List<LiveReadoutStat> = emptyList(),
     twilights: List<TwilightBreakdownRow> = emptyList(),
 ) {
@@ -1493,6 +1555,66 @@ private fun MetricLiveReadoutCard(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+
+            if (bodyPosition != null) {
+                val altStr = formatSigned(bodyPosition.altitudeDeg.toFloat(), 1) + "°"
+                val normAz = (((bodyPosition.azimuthDeg % 360.0) + 360.0) % 360.0).toFloat()
+                val azDir = azimuthTo16Compass(normAz)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = "${bodyPosition.bodyName} Alt",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = altStr,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = GoogleSansFlexRounded,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = "Az",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = "${"%.1f".format(normAz)}° $azDir",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = GoogleSansFlexRounded,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
 
             if (stats.isNotEmpty()) {
@@ -1639,14 +1761,16 @@ private fun MetricSeriesLiveReadoutCard(
     series: MetricSeries,
     contextLabel: String,
     isYearly: Boolean,
+    year: Int,
     formatValue: (Float) -> String,
     minStatLabel: String = if (isYearly) "Year Min" else "Day Min",
     maxStatLabel: String = if (isYearly) "Year Max" else "Day Max",
     badgeText: String? = null,
     badgeColor: Color? = null,
     emptyCurrentLabel: String = "—",
+    bodyPosition: BodyPositionReadout? = null,
 ) {
-    val (minPair, maxPair) = remember(series.yValues, isYearly) {
+    val (minPair, maxPair) = remember(series.yValues, isYearly, year) {
         var minVal = Float.POSITIVE_INFINITY
         var minIdx = -1
         var maxVal = Float.NEGATIVE_INFINITY
@@ -1665,12 +1789,11 @@ private fun MetricSeriesLiveReadoutCard(
                 maxIdx = i
             }
         }
-        val refYear = if (series.yValues.size == 366) 2024 else 2025
-        val yearLen = if (series.yValues.size == 366) 366 else 365
+        val yearLen = LocalDate.of(year, 1, 1).lengthOfYear()
         fun dayDateOrNull(idx: Int, isZeroTied: Boolean): String? {
             if (!isYearly || idx < 0 || series.yValues.size !in 365..366 || isZeroTied) return null
             val dayOfYear = (idx + 1).coerceIn(1, yearLen)
-            return LocalDate.ofYearDay(refYear, dayOfYear).format(DATE_FMT_SHORT)
+            return LocalDate.ofYearDay(year, dayOfYear).format(DATE_FMT_SHORT)
         }
         val minRes = if (minIdx >= 0) minVal to dayDateOrNull(minIdx, minVal == 0f && zeroCount > 5) else null
         val maxRes = if (maxIdx >= 0) maxVal to dayDateOrNull(maxIdx, maxVal == 0f && zeroCount > 5) else null
@@ -1696,6 +1819,7 @@ private fun MetricSeriesLiveReadoutCard(
         primaryValue = primary,
         badgeText = badgeText,
         badgeColor = badgeColor,
+        bodyPosition = bodyPosition,
         stats = listOf(minStat, maxStat),
     )
 }
@@ -1865,6 +1989,60 @@ private fun azimuthTo16Compass(azimuthDeg: Float): String {
     val norm = ((azimuthDeg % 360f) + 360f) % 360f
     val idx = ((norm + 11.25f) / 22.5f).toInt() % 16
     return COMPASS_16[idx]
+}
+
+/**
+ * Computes [compute] off the main thread for [key] and caches recent results in memory.
+ *
+ * Returns a [TaggedValue] pairing each value with the exact [key] that produced it so switching
+ * timeframes or modes never applies new-mode formatting/cursor math to stale data, and cached
+ * switches return synchronously on frame 0 with zero flicker.
+ */
+@Composable
+private fun <K : Any, V : Any> rememberCachedAsync(
+    key: K,
+    enabled: Boolean = true,
+    compute: () -> V,
+): TaggedValue<K, V>? {
+    val cache = remember { LinkedHashMap<K, V>(8, 0.75f, true) }
+    var displayed by remember { mutableStateOf<TaggedValue<K, V>?>(null) }
+    val cachedNow = if (enabled) cache[key] else null
+
+    LaunchedEffect(key, enabled) {
+        if (!enabled) return@LaunchedEffect
+        val existing = cache[key]
+        if (existing != null) {
+            displayed = TaggedValue(key, existing)
+        } else {
+            val computed = withContext(Dispatchers.Default) { compute() }
+            if (cache.size >= 16) {
+                val eldest = cache.keys.firstOrNull()
+                if (eldest != null) cache.remove(eldest)
+            }
+            cache[key] = computed
+            displayed = TaggedValue(key, computed)
+        }
+    }
+
+    return if (cachedNow != null) TaggedValue(key, cachedNow) else displayed
+}
+
+/** Compact tick formatter for logarithmic illuminance axes (0, 0.1, 0.3, 1, 3, 10, 100, 1k, 10k, 100k). */
+private fun formatLogTickCompact(v: Float): String {
+    if (!v.isFinite()) return "—"
+    val a = abs(v)
+    return when {
+        a < 1e-4f -> "0"
+        a >= 1_000_000f -> "${"%.0f".format(v / 1_000_000f)}M"
+        a >= 1_000f -> {
+            val k = v / 1_000f
+            if (abs(k - k.roundToInt()) < 0.05f) "${k.roundToInt()}k" else "${"%.1f".format(k)}k"
+        }
+        a >= 1f -> {
+            if (abs(v - v.roundToInt()) < 0.05f) "${v.roundToInt()}" else "%.1f".format(v)
+        }
+        else -> "%.1f".format(v)
+    }
 }
 
 @Composable
@@ -2120,23 +2298,39 @@ private fun DetailControlsRow(
         }
     }
 
-    // Secondary unit toggle row for UV Index (UVI vs mW/m²)
+    // Secondary unit toggle row for UV Index: UVI & mW/m² for Total UV, mW/m² only for UVA & UVB.
+    // Fixed 32.dp height avoids any vertical wobble when switching UV bands.
     if (detailType == MetricDetailType.SUN_UV_INDEX) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Text(
-                text = "Unit:",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            UvDisplayUnit.entries.forEach { unit ->
-                StaticPill(
-                    label = unit.label,
-                    selected = unit == uvUnit,
-                    onClick = { onUvUnitChange(unit) },
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Unit:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (uvBand == UvBand.UVI) {
+                    UvDisplayUnit.entries.forEach { unit ->
+                        StaticPill(
+                            label = unit.label,
+                            selected = unit == uvUnit,
+                            onClick = { onUvUnitChange(unit) },
+                        )
+                    }
+                } else {
+                    StaticPill(
+                        label = UvDisplayUnit.MW_M2.label,
+                        selected = true,
+                        onClick = { onUvUnitChange(UvDisplayUnit.MW_M2) },
+                    )
+                }
             }
         }
     }
@@ -2372,33 +2566,51 @@ private fun LabeledSlider(
 @Composable
 private fun DayLengthLegendRow() {
     val colors = LocalCustomColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        LegendChip("Day", colors.dayBackground)
-        LegendChip("Civil", colors.civilTwilight)
-        LegendChip("Naut.", colors.nauticalTwilight)
-        LegendChip("Astro", colors.astronomicalTwilight)
-        LegendChip("Night", colors.nightBackground)
-    }
+    EqualSlotLegendRow(
+        items = listOf(
+            "Day" to colors.dayBackground,
+            "Civil" to colors.civilTwilight,
+            "Naut." to colors.nauticalTwilight,
+            "Astro." to colors.astronomicalTwilight,
+            "Night" to colors.nightBackground,
+        ),
+    )
 }
 
 @Composable
 private fun PhotoLightLegendRow() {
+    EqualSlotLegendRow(
+        items = listOf(
+            "Day" to MaterialColors.Yellow700,
+            "Golden" to MaterialColors.Amber700,
+            "Pink" to MaterialColors.Pink500,
+            "Blue" to MaterialColors.Blue700,
+            "Night" to MaterialColors.Gray900,
+        ),
+    )
+}
+
+/**
+ * Equal-width weighted slots ensure Rise & Set, Photo Light, and Day Length legends
+ * stay horizontally locked with zero wobble when toggling between modes.
+ */
+@Composable
+private fun EqualSlotLegendRow(items: List<Pair<String, Color>>) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .height(24.dp)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        LegendChip("Day", MaterialColors.Yellow700)
-        LegendChip("Golden", MaterialColors.Amber700)
-        LegendChip("Pink", MaterialColors.Pink500)
-        LegendChip("Blue", MaterialColors.Blue700)
-        LegendChip("Night", MaterialColors.Gray900)
+        items.forEach { (label, color) ->
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                LegendChip(label, color)
+            }
+        }
     }
 }
 
@@ -2418,6 +2630,8 @@ private fun LegendChip(label: String, color: Color) {
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

@@ -57,6 +57,7 @@ import com.ephemeris.helios.ui.composables.charts.MetricDetailType
 import com.ephemeris.helios.ui.screens.Home
 import com.ephemeris.helios.ui.screens.Moon
 import com.ephemeris.helios.ui.screens.Photo
+import com.ephemeris.helios.ui.screens.Space
 import com.ephemeris.helios.ui.screens.Sun
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.viewmodels.MainViewModel
@@ -97,6 +98,10 @@ class MainActivity : ComponentActivity() {
             val isAutoUpdateEnabled by vm.isAutoUpdateEnabled.collectAsStateWithLifecycle()
             val isEphemerisReady by vm.isEphemerisReady.collectAsStateWithLifecycle()
             val appSettings by vm.appSettings.collectAsStateWithLifecycle()
+            val effectiveAtmosphericConditions by vm.effectiveAtmosphericConditions.collectAsStateWithLifecycle()
+            val weatherState by vm.weatherState.collectAsStateWithLifecycle()
+            val isLiveWeatherApplied by vm.isLiveWeatherApplied.collectAsStateWithLifecycle()
+            val isLiveWeatherPausedByTimeMachine by vm.isLiveWeatherPausedByTimeMachine.collectAsStateWithLifecycle()
             val coordinateFormat = appSettings.coordinateFormat
             val customTimezoneId = appSettings.customTimezoneId
             val atmosphericConditions = appSettings.atmosphericConditions
@@ -176,7 +181,14 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
                                         atmosphericConditions = atmosphericConditions,
+                                        effectiveAtmosphericConditions = effectiveAtmosphericConditions,
                                         onAtmosphericConditionsChange = vm::setAtmosphericConditions,
+                                        useLiveWeather = appSettings.useLiveWeather,
+                                        onUseLiveWeatherChange = vm::setUseLiveWeather,
+                                        weatherState = weatherState,
+                                        isLiveWeatherApplied = isLiveWeatherApplied,
+                                        isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
+                                        onRefreshWeather = vm::refreshWeather,
                                         resolvedUnits = resolvedUnits,
                                         onSettingsClick = { showSettingsSheet = true },
                                         onMapClick = {
@@ -255,16 +267,18 @@ class MainActivity : ComponentActivity() {
                                     )
                                     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides childOwner) {
                                         when (NavbarItems.items[page].route) {
-                                            Routes.Home.route -> Home()
-                                            Routes.Exposure.route -> {
-                                                //UV()
-                                            }
+                                            Routes.Home.route -> Home(
+                                                onOpenExposure = {
+                                                    startActivity(Intent(this@MainActivity, ExposureActivity::class.java))
+                                                },
+                                            )
                                             Routes.Sun.route -> Sun(
                                                 onOpenDetail = { activeDetail = it },
                                             )
                                             Routes.Moon.route -> Moon(
                                                 onOpenDetail = { activeDetail = it },
                                             )
+                                            Routes.Space.route -> Space()
                                             Routes.Photo.route -> Photo()
                                         }
                                     }
@@ -284,7 +298,7 @@ class MainActivity : ComponentActivity() {
                                         detailType = detail,
                                         currentTime = currentTime,
                                         coordinates = coords,
-                                        conditions = appSettings.atmosphericConditions,
+                                        conditions = effectiveAtmosphericConditions,
                                         onDismiss = { activeDetail = null },
                                         resolvedUnits = resolvedUnits,
                                         lightPhasePreferences = appSettings.lightPhasePreferences,

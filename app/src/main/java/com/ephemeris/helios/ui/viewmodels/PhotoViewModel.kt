@@ -8,13 +8,12 @@ import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.MoonUiData
 import com.ephemeris.helios.data.SunUiData
 import com.ephemeris.helios.data.TimeRepository
+import com.ephemeris.helios.data.WeatherRepository
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.LiveUpdatesData
 import com.ephemeris.helios.utils.calc.LocalDayTimeline
 import com.ephemeris.helios.utils.calc.MilkyWayEphemeris
 import com.ephemeris.helios.utils.calc.PhotoAstronomyEngine
-import com.ephemeris.helios.utils.datastore.AppSettings
-import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.getSunPhase
 import com.ephemeris.helios.utils.location.Coordinates
 import kotlinx.coroutines.flow.SharingStarted
@@ -58,7 +57,7 @@ class PhotoViewModel(
     locationRepository: LocationRepository,
     private val timeRepository: TimeRepository,
     ephemerisRepository: EphemerisRepository,
-    settingsDataStore: SettingsDataStore,
+    weatherRepository: WeatherRepository,
 ) : ViewModel() {
 
     private var cachedKey: DailyPhotoAstronomyCacheKey? = null
@@ -71,9 +70,9 @@ class PhotoViewModel(
         locationRepository.coordinates,
         ephemerisRepository.dailyData,
         ephemerisRepository.liveUpdates,
-        settingsDataStore.settingsFlow,
-    ) { time, coords, daily, live, settings ->
-        buildState(time, coords, daily, live, settings)
+        weatherRepository.effectiveAtmosphericConditions,
+    ) { time, coords, daily, live, effectiveConditions ->
+        buildState(time, coords, daily, live, effectiveConditions)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -82,7 +81,7 @@ class PhotoViewModel(
             coords = locationRepository.coordinates.value,
             daily = ephemerisRepository.dailyData.value,
             live = ephemerisRepository.liveUpdates.value,
-            settings = AppSettings(),
+            effectiveConditions = weatherRepository.effectiveAtmosphericConditions.value,
         ),
     )
 
@@ -101,7 +100,7 @@ class PhotoViewModel(
         coords: Coordinates?,
         daily: DailyEphemerisBundle?,
         live: LiveUpdatesData?,
-        settings: AppSettings,
+        effectiveConditions: AtmosphericConditions,
     ): PhotoUiState? {
         if (coords == null || daily == null || live == null) return null
 
@@ -182,7 +181,7 @@ class PhotoViewModel(
                 daily = daily.moon,
             ),
             astronomy = astronomy,
-            atmosphericConditions = settings.atmosphericConditions,
+            atmosphericConditions = effectiveConditions,
         )
     }
 }

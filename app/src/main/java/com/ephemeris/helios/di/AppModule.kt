@@ -3,12 +3,15 @@ package com.ephemeris.helios.di
 import com.ephemeris.helios.data.EphemerisRepository
 import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.TimeRepository
+import com.ephemeris.helios.data.WeatherRepository
 import com.ephemeris.helios.ui.theme.MaterialColorEngine
+import com.ephemeris.helios.ui.viewmodels.ExposureViewModel
 import com.ephemeris.helios.ui.viewmodels.HomeViewModel
 import com.ephemeris.helios.ui.viewmodels.MainViewModel
 import com.ephemeris.helios.ui.viewmodels.MapsViewModel
 import com.ephemeris.helios.ui.viewmodels.MoonViewModel
 import com.ephemeris.helios.ui.viewmodels.PhotoViewModel
+import com.ephemeris.helios.ui.viewmodels.SpaceViewModel
 import com.ephemeris.helios.ui.viewmodels.SunViewModel
 import com.ephemeris.helios.utils.LocationService
 import com.ephemeris.helios.utils.datastore.LocationDataStore
@@ -31,13 +34,16 @@ val appModule = module {
     // Shared app-wide singleton repositories
     singleOf(::LocationRepository)
     singleOf(::TimeRepository)
+    singleOf(::WeatherRepository)
     singleOf(::EphemerisRepository)
 
     // Focused ViewModels (shared shell + per-screen)
     viewModelOf(::MainViewModel)
     viewModelOf(::HomeViewModel)
+    viewModelOf(::ExposureViewModel)
     viewModelOf(::SunViewModel)
     viewModelOf(::MoonViewModel)
+    viewModelOf(::SpaceViewModel)
     viewModelOf(::PhotoViewModel)
     viewModelOf(::MapsViewModel)
 }
