@@ -1,7 +1,9 @@
 package com.ephemeris.helios.ui.composables
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,7 @@ import com.ephemeris.helios.ui.composables.cards.CelestialBodyTelemetry
 import com.ephemeris.helios.ui.composables.cards.ChartTelemetryRow
 import com.ephemeris.helios.ui.composables.cards.RiseSetTelemetryStrip
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
+import com.ephemeris.helios.ui.theme.CardShape
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.RiseSetEvent
@@ -48,12 +51,17 @@ private fun resolveMoonRiseSetEvents(moonEvents: LunarEphemeris.LunarDailyEvents
     }.sortedBy { it.timeHour }
 }
 
+/**
+ * Floating squircled top telemetry pager for the Maps screen, matching the outer dock styling of
+ * [HeliosBottomDock] (horizontal/vertical inset, [CardShape], subtle border, and elevation).
+ */
 @Composable
 fun InfoPager(
     currentSunPosition: SolarEphemeris.SolarPosition,
     sunEvents: SolarEphemeris.DailyEvents,
     currentMoonPosition: LunarEphemeris.LunarPosition,
     moonEvents: LunarEphemeris.LunarDailyEvents,
+    modifier: Modifier = Modifier,
     sunPhase: String = "",
     moonPhaseName: String = "",
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
@@ -64,51 +72,64 @@ fun InfoPager(
     val resolvedMoonEvents = resolveMoonRiseSetEvents(moonEvents)
     val isSunUpAllDay = resolvedSunEvents.isEmpty() && sunEvents.dayLength >= 12.0
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth(),
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = CardShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+            ),
+            tonalElevation = 0.dp,
+            shadowElevation = 6.dp,
         ) {
-            HorizontalPager(
-                state = pagerState,
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                pageSpacing = 12.dp,
-            ) { page ->
-                when (page) {
-                    0 -> {
-                        MapBodyTelemetryCard(
-                            body = CelestialBodyTelemetry.SUN,
-                            altitude = currentSunPosition.altitude,
-                            azimuth = currentSunPosition.azimuth,
-                            phase = sunPhase,
-                            events = resolvedSunEvents,
-                            isUpAllDay = isSunUpAllDay,
-                        )
-                    }
-                    1 -> {
-                        MapBodyTelemetryCard(
-                            body = CelestialBodyTelemetry.MOON,
-                            altitude = currentMoonPosition.altitude,
-                            azimuth = currentMoonPosition.azimuth,
-                            phase = moonPhaseName,
-                            moonPhase = moonPhase,
-                            events = resolvedMoonEvents,
-                            isUpAllDay = moonEvents.isMoonUpAllDay,
-                        )
-                    }
-                }
-            }
-            DotsIndicator(
-                totalDots = 2,
-                selectedIndex = pagerState.currentPage,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 5.dp, bottom = 6.dp),
-            )
+                    .padding(top = 10.dp),
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    pageSpacing = 10.dp,
+                ) { page ->
+                    when (page) {
+                        0 -> {
+                            MapBodyTelemetryCard(
+                                body = CelestialBodyTelemetry.SUN,
+                                altitude = currentSunPosition.altitude,
+                                azimuth = currentSunPosition.azimuth,
+                                phase = sunPhase,
+                                events = resolvedSunEvents,
+                                isUpAllDay = isSunUpAllDay,
+                            )
+                        }
+                        1 -> {
+                            MapBodyTelemetryCard(
+                                body = CelestialBodyTelemetry.MOON,
+                                altitude = currentMoonPosition.altitude,
+                                azimuth = currentMoonPosition.azimuth,
+                                phase = moonPhaseName,
+                                moonPhase = moonPhase,
+                                events = resolvedMoonEvents,
+                                isUpAllDay = moonEvents.isMoonUpAllDay,
+                            )
+                        }
+                    }
+                }
+                DotsIndicator(
+                    totalDots = 2,
+                    selectedIndex = pagerState.currentPage,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 8.dp),
+                )
+            }
         }
     }
 }
@@ -134,8 +155,8 @@ private fun MapBodyTelemetryCard(
             phase = phase,
             moonPhase = moonPhase,
             shape = RoundedCornerShape(
-                topStart = 12.dp,
-                topEnd = 12.dp,
+                topStart = 18.dp,
+                topEnd = 18.dp,
                 bottomStart = 5.dp,
                 bottomEnd = 5.dp,
             ),

@@ -56,7 +56,7 @@ fun FullscreenShadeMap(
 
     // READ DIRECTLY FROM BUILD CONFIG
     // The Secrets Plugin pulls this from secrets.properties during compilation!
-    MapboxOptions.accessToken = BuildConfig.MAPBOX_ACCESS_TOKEN
+    MapboxOptions.accessToken = BuildConfig.MAPBOX_PUBLIC_TOKEN
 
     // Initial Camera Setup
     val mapViewportState = rememberMapViewportState {

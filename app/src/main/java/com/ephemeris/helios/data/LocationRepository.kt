@@ -169,7 +169,7 @@ class LocationRepository(
                         MapboxElevationEngine.getElevation(
                             lat = newCoordinates.latitude,
                             lon = newCoordinates.longitude,
-                            accessToken = BuildConfig.MAPBOX_ACCESS_TOKEN,
+                            accessToken = BuildConfig.MAPBOX_PUBLIC_TOKEN,
                         ).round(1) ?: newCoordinates.altitude
                     } else {
                         newCoordinates.altitude

@@ -1,7 +1,6 @@
 package com.ephemeris.helios.ui.screens
 
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -18,12 +17,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.R
@@ -52,12 +57,55 @@ fun Maps(
     val sun = ui.sun
     val moon = ui.moon
     val moonPhase = MoonPhaseAppearance.from(moon.metrics, ui.coordinates)
+    val density = LocalDensity.current
+    var topOverlayHeight by remember { mutableStateOf(0.dp) }
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Top,
+    Box(
         modifier = Modifier.fillMaxSize(),
     ) {
+        when (selectedMapType) {
+            MapType.AZIMUTH -> {
+                FullscreenAzimuthMap(
+                    location = ui.coordinates,
+                    currentSolarPosition = sun.position,
+                    currentLunarPosition = moon.position,
+                    solarEvents = sun.events,
+                    lunarEvents = moon.events,
+                    sunChartArrays = sun.chartArrays,
+                    moonChartArrays = moon.chartArrays,
+                    moonPhase = moonPhase,
+                    topContentPadding = topOverlayHeight,
+                    onMapCenterSettled = viewModel::onMapCenterSettled,
+                )
+            }
+
+            MapType.SHADEMAP -> {
+                FullscreenShadeMap(
+                    location = ui.coordinates,
+                    currentSolarPosition = sun.position,
+                    onMapCenterSettled = viewModel::onMapCenterSettled,
+                )
+            }
+
+            MapType.COMPASS -> {
+                MapFeaturePlaceholder(
+                    iconRes = R.drawable.ic_explore_filled,
+                    title = stringResource(R.string.compass_3d),
+                    description = "Interactive 3D sky dome and live compass orientation for Sun and Moon paths.",
+                    topOverlayHeight = topOverlayHeight,
+                )
+            }
+
+            MapType.AR_VIEW -> {
+                MapFeaturePlaceholder(
+                    iconRes = R.drawable.ic_view_in_ar_filled,
+                    title = stringResource(R.string.ar_mode),
+                    description = "Live camera overlay projecting solar and lunar trajectories directly onto the sky.",
+                    topOverlayHeight = topOverlayHeight,
+                )
+            }
+        }
+
         InfoPager(
             currentSunPosition = sun.position,
             sunEvents = sun.events,
@@ -66,66 +114,26 @@ fun Maps(
             sunPhase = sun.phase,
             moonPhaseName = moon.phase,
             moonPhase = moonPhase,
-        )
-        Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            when (selectedMapType) {
-                MapType.AZIMUTH -> {
-                    FullscreenAzimuthMap(
-                        location = ui.coordinates,
-                        currentSolarPosition = sun.position,
-                        currentLunarPosition = moon.position,
-                        solarEvents = sun.events,
-                        lunarEvents = moon.events,
-                        sunChartArrays = sun.chartArrays,
-                        moonChartArrays = moon.chartArrays,
-                        moonPhase = moonPhase,
-                        onMapCenterSettled = viewModel::onMapCenterSettled,
-                    )
-                }
+                .align(Alignment.TopCenter)
+                .onSizeChanged { size ->
+                    topOverlayHeight = with(density) { size.height.toDp() }
+                },
+        )
 
-                MapType.SHADEMAP -> {
-                    FullscreenShadeMap(
-                        location = ui.coordinates,
-                        currentSolarPosition = sun.position,
-                        onMapCenterSettled = viewModel::onMapCenterSettled,
-                    )
-                }
-
-                MapType.COMPASS -> {
-                    MapFeaturePlaceholder(
-                        iconRes = R.drawable.ic_explore_filled,
-                        title = stringResource(R.string.compass_3d),
-                        description = "Interactive 3D sky dome and live compass orientation for Sun and Moon paths.",
-                    )
-                }
-
-                MapType.AR_VIEW -> {
-                    MapFeaturePlaceholder(
-                        iconRes = R.drawable.ic_view_in_ar_filled,
-                        title = stringResource(R.string.ar_mode),
-                        description = "Live camera overlay projecting solar and lunar trajectories directly onto the sky.",
-                    )
-                }
-            }
-
-            if (onLocationClick != null && onToggleTracking != null) {
-                FloatingGpsButton(
-                    locationStatus = locationStatus,
-                    isTracking = isTracking,
-                    onClick = onLocationClick,
-                    onLongClick = { onToggleTracking(!isTracking) },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(
-                            end = 16.dp,
-                            bottom = 12.dp + LocalBottomDockHeight.current,
-                        ),
-                )
-            }
+        if (onLocationClick != null && onToggleTracking != null) {
+            FloatingGpsButton(
+                locationStatus = locationStatus,
+                isTracking = isTracking,
+                onClick = onLocationClick,
+                onLongClick = { onToggleTracking(!isTracking) },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(
+                        end = 16.dp,
+                        bottom = 12.dp + LocalBottomDockHeight.current,
+                    ),
+            )
         }
     }
 }
@@ -135,6 +143,7 @@ private fun MapFeaturePlaceholder(
     @DrawableRes iconRes: Int,
     title: String,
     description: String,
+    topOverlayHeight: Dp = 0.dp,
 ) {
     Box(
         contentAlignment = Alignment.Center,
@@ -143,7 +152,7 @@ private fun MapFeaturePlaceholder(
             .padding(
                 start = 24.dp,
                 end = 24.dp,
-                top = 24.dp,
+                top = 24.dp + topOverlayHeight,
                 bottom = 24.dp + LocalBottomDockHeight.current,
             ),
     ) {

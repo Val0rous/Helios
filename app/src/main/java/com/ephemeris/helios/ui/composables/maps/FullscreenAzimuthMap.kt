@@ -58,6 +58,8 @@ import androidx.core.graphics.withRotation
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.charts.rememberChartIconDrawer
 import com.ephemeris.helios.ui.composables.charts.rememberIconBitmapDescriptor
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,6 +74,7 @@ fun FullscreenAzimuthMap(
     sunChartArrays: ChartArrays?,
     moonChartArrays: ChartArrays?,
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
+    topContentPadding: Dp = 0.dp,
     onMapCenterSettled: (Coordinates) -> Unit
 ) {
     val context = LocalContext.current
@@ -169,7 +172,10 @@ fun FullscreenAzimuthMap(
     GoogleMap(
         modifier = Modifier.fillMaxSize(),
         cameraPositionState = cameraPositionState,
-        contentPadding = PaddingValues(bottom = LocalBottomDockHeight.current),
+        contentPadding = PaddingValues(
+            top = topContentPadding,
+            bottom = LocalBottomDockHeight.current,
+        ),
         uiSettings = MapUiSettings(
             compassEnabled = true,
             mapToolbarEnabled = false,

@@ -7,6 +7,9 @@ plugins {
 
 secrets {
     propertiesFileName = "secrets.properties"
+    // Never compile build-time or non-Android tokens into Android BuildConfig/APK
+    ignoreList.add("MAPBOX_DOWNLOADS_TOKEN")
+    ignoreList.add("MAPS_API_KEY_IOS")
 }
 
 android {
