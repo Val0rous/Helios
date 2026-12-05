@@ -1,5 +1,6 @@
 package com.ephemeris.helios.utils.calc
 
+import com.ephemeris.helios.ui.composables.charts.computeTrajectoryAltitudeIntervals
 import com.ephemeris.helios.utils.datastore.IrradianceMode
 import com.ephemeris.helios.utils.datastore.MeasurementUnitSystem
 import com.ephemeris.helios.utils.datastore.ResolvedUnits
@@ -17,6 +18,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.sin
 
 class YearlyChartEngineAndMetricsTest {
 
@@ -349,5 +351,85 @@ class YearlyChartEngineAndMetricsTest {
         assertEquals("2:05 PM", formatClockTime(LocalTime.of(14, 5), is24Hour = false, locale = Locale.US))
         assertEquals("06:30", 6.5.formatDecimalHours(is24Hour = true, locale = Locale.US))
         assertEquals("6:30 AM", 6.5.formatDecimalHours(is24Hour = false, locale = Locale.US))
+    }
+
+    @Test
+    fun trajectoryAltitudeIntervals_equatorialYearlyAndMonthlyExcludeEmptyHorizonGap() {
+        val sinMinYear = sin(Math.toRadians(-23.44))
+        val sinMaxYear = sin(Math.toRadians(23.44))
+
+        // Equator (0°), Yearly Sun at Due South (180°) & Due North (0°):
+        // Sun visits [+66.56°, +90°] and [-90°, -66.56°], NEVER [-66.56°, +66.56°].
+        for (azDeg in listOf(0.0, 180.0)) {
+            val intervals = computeTrajectoryAltitudeIntervals(0.0, Math.toRadians(azDeg), sinMinYear, sinMaxYear)
+            assertEquals("Expected 2 disjoint bands at Equator Az=$azDeg°", 2, intervals.size)
+            assertEquals(-90f, intervals[0].first, 0.05f)
+            assertEquals(-66.56f, intervals[0].second, 0.05f)
+            assertEquals(66.56f, intervals[1].first, 0.05f)
+            assertEquals(90f, intervals[1].second, 0.05f)
+        }
+
+        // Equator (0°), Yearly Sun at Due East (90°): Sun climbs straight from -90° to +90°
+        val eqEast = computeTrajectoryAltitudeIntervals(0.0, Math.toRadians(90.0), sinMinYear, sinMaxYear)
+        assertEquals(1, eqEast.size)
+        assertEquals(-90f, eqEast[0].first, 0.05f)
+        assertEquals(90f, eqEast[0].second, 0.05f)
+
+        // Equator (0°), April Sun (+4.5°..+15.0°): NEVER reaches Due South (180°) or Due East (90°),
+        // and splits into daytime [+75°, +85.5°] and nighttime [-85.5°, -75°] at Due North (0°).
+        val sinMinApr = sin(Math.toRadians(4.5))
+        val sinMaxApr = sin(Math.toRadians(15.0))
+        assertTrue(computeTrajectoryAltitudeIntervals(0.0, Math.toRadians(180.0), sinMinApr, sinMaxApr).isEmpty())
+        assertTrue(computeTrajectoryAltitudeIntervals(0.0, Math.toRadians(90.0), sinMinApr, sinMaxApr).isEmpty())
+        val aprNorth = computeTrajectoryAltitudeIntervals(0.0, 0.0, sinMinApr, sinMaxApr)
+        assertEquals(2, aprNorth.size)
+        assertEquals(-85.5f, aprNorth[0].first, 0.05f)
+        assertEquals(-75.0f, aprNorth[0].second, 0.05f)
+        assertEquals(75.0f, aprNorth[1].first, 0.05f)
+        assertEquals(85.5f, aprNorth[1].second, 0.05f)
+
+        // Tropics (10°N), Yearly Sun at Due South (180°): [-90°, -76.56°] and [+56.56°, +90°]
+        val tropSouth = computeTrajectoryAltitudeIntervals(Math.toRadians(10.0), Math.toRadians(180.0), sinMinYear, sinMaxYear)
+        assertEquals(2, tropSouth.size)
+        assertEquals(-90f, tropSouth[0].first, 0.05f)
+        assertEquals(-76.56f, tropSouth[0].second, 0.05f)
+        assertEquals(56.56f, tropSouth[1].first, 0.05f)
+        assertEquals(90f, tropSouth[1].second, 0.05f)
+
+        // Mid-latitude (45°N), Yearly Sun at Due South (180°): single band [+21.56°, +68.44°]
+        val midSouth = computeTrajectoryAltitudeIntervals(Math.toRadians(45.0), Math.toRadians(180.0), sinMinYear, sinMaxYear)
+        assertEquals(1, midSouth.size)
+        assertEquals(21.56f, midSouth[0].first, 0.05f)
+        assertEquals(68.44f, midSouth[0].second, 0.05f)
+
+        // North Pole (90°N), Yearly Sun: single horizontal band [-23.44°, +23.44°] at any azimuth
+        val pole = computeTrajectoryAltitudeIntervals(Math.toRadians(90.0), Math.toRadians(123.0), sinMinYear, sinMaxYear)
+        assertEquals(1, pole.size)
+        assertEquals(-23.44f, pole[0].first, 0.05f)
+        assertEquals(23.44f, pole[0].second, 0.05f)
+    }
+
+    @Test
+    fun computePeriodSunTrajectory_equatorialAndSolsticeMonthCaptureTrueDeclinationBounds() {
+        val equator = Coordinates(latitude = 0.0, longitude = 0.0, altitude = 0.0)
+        val utc = ZoneId.of("UTC")
+
+        // June monthly trajectory must include the June 21 solstice (~23.44°), not stop at June 1/30
+        val juneData = YearlyChartEngine.computePeriodSunTrajectory(
+            currentTime = ZonedDateTime.of(2026, 6, 15, 12, 0, 0, 0, utc),
+            coordinates = equator,
+            timeframe = ChartTimeframe.MONTHLY,
+        )
+        assertTrue("Expected June max declination > 23.4°, got ${juneData.maxDeclinationDeg}", juneData.maxDeclinationDeg > 23.4f)
+        assertEquals(0f, juneData.latitudeDeg, 1e-4f)
+
+        // Yearly equatorial trajectory spans [-23.44°, +23.44°]
+        val yearlyData = YearlyChartEngine.computePeriodSunTrajectory(
+            currentTime = ZonedDateTime.of(2026, 3, 20, 12, 0, 0, 0, utc),
+            coordinates = equator,
+            timeframe = ChartTimeframe.YEARLY,
+        )
+        assertTrue("Expected minDeclination < -23.4°, got ${yearlyData.minDeclinationDeg}", yearlyData.minDeclinationDeg < -23.4f)
+        assertTrue("Expected maxDeclination > +23.4°, got ${yearlyData.maxDeclinationDeg}", yearlyData.maxDeclinationDeg > 23.4f)
     }
 }

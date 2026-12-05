@@ -1,7 +1,6 @@
 package com.ephemeris.helios.ui.composables
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,8 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,6 +29,7 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -39,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +65,7 @@ import com.ephemeris.helios.utils.datastore.CoordinateFormat
 import com.ephemeris.helios.utils.datastore.MeasurementUnitSystem
 import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.datastore.TimeFormatPreference
+import com.ephemeris.helios.utils.datastore.TrajectoryCenterMode
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -115,6 +116,7 @@ fun SettingsBottomSheet(
     onSetUseInstantaneousSemidiameter: (Boolean) -> Unit,
     onSetCoordinateFormat: (CoordinateFormat) -> Unit,
     onSetTimeFormat: (TimeFormatPreference) -> Unit,
+    onSetTrajectoryCenterMode: (TrajectoryCenterMode) -> Unit,
     onSetLightPhasePreferences: (LightPhasePreferences) -> Unit,
     showBottomSheet: Boolean,
     onShowBottomSheetChange: (Boolean) -> Unit,
@@ -149,13 +151,13 @@ fun SettingsBottomSheet(
                 onSetUseInstantaneousSemidiameter = onSetUseInstantaneousSemidiameter,
                 onSetCoordinateFormat = onSetCoordinateFormat,
                 onSetTimeFormat = onSetTimeFormat,
+                onSetTrajectoryCenterMode = onSetTrajectoryCenterMode,
                 onSetLightPhasePreferences = onSetLightPhasePreferences,
             )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsBottomSheetContent(
     settings: AppSettings,
@@ -165,6 +167,7 @@ internal fun SettingsBottomSheetContent(
     onSetUseInstantaneousSemidiameter: (Boolean) -> Unit,
     onSetCoordinateFormat: (CoordinateFormat) -> Unit,
     onSetTimeFormat: (TimeFormatPreference) -> Unit = {},
+    onSetTrajectoryCenterMode: (TrajectoryCenterMode) -> Unit = {},
     onSetLightPhasePreferences: (LightPhasePreferences) -> Unit,
 ) {
     val locale = LocalLocale.current.platformLocale
@@ -176,6 +179,7 @@ internal fun SettingsBottomSheetContent(
         settings.useInstantaneousSemidiameter ||
         settings.coordinateFormat != CoordinateFormat.DECIMAL ||
         settings.timeFormat != TimeFormatPreference.SYSTEM ||
+        settings.trajectoryCenterMode != TrajectoryCenterMode.SOUTH_180 ||
         settings.lightPhasePreferences != defaultLightPrefs
 
     Column(
@@ -246,6 +250,7 @@ internal fun SettingsBottomSheetContent(
                                 onSetUseInstantaneousSemidiameter(false)
                                 onSetCoordinateFormat(CoordinateFormat.DECIMAL)
                                 onSetTimeFormat(TimeFormatPreference.SYSTEM)
+                                onSetTrajectoryCenterMode(TrajectoryCenterMode.SOUTH_180)
                                 onSetLightPhasePreferences(defaultLightPrefs)
                             },
                         ),
@@ -287,17 +292,30 @@ internal fun SettingsBottomSheetContent(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    val unitSystemRows = remember { MeasurementUnitSystem.entries.chunked(3) }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        MeasurementUnitSystem.entries.forEach { system ->
-                            SettingsOptionPill(
-                                label = system.label,
-                                selected = settings.unitSystem == system,
-                                onClick = { onSetUnitSystem(system) },
-                            )
+                        unitSystemRows.forEach { rowSystems ->
+                            HeliosSegmentedButtonRow(
+                                items = rowSystems,
+                                selectedItem = settings.unitSystem,
+                                onSelect = onSetUnitSystem,
+                                minHeight = 36.dp,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            ) { system, selected ->
+                                Text(
+                                    text = system.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = GoogleSansFlexRounded,
+                                    ),
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
@@ -357,7 +375,7 @@ internal fun SettingsBottomSheetContent(
 
                     Text(
                         text = buildString {
-                            append("Distance: ${resolvedUnits.distanceShortLabel} (with AU / LD toggle)")
+                            append("Distance: ${resolvedUnits.distanceShortLabel}")
                             append(" · Altitude: ${resolvedUnits.altitudeShortLabel}")
                             append(" · Illuminance: ${resolvedUnits.illuminanceShortLabel}/${resolvedUnits.lunarIlluminanceShortLabel}")
                             append(" · Solar area: ${resolvedUnits.areaShortLabel}")
@@ -436,14 +454,24 @@ internal fun SettingsBottomSheetContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                TimeFormatPreference.entries.forEach { format ->
-                                    SettingsOptionPill(
-                                        label = format.label,
-                                        selected = settings.timeFormat == format,
-                                        onClick = { onSetTimeFormat(format) },
-                                    )
-                                }
+                            HeliosSegmentedButtonRow(
+                                items = TimeFormatPreference.entries,
+                                selectedItem = settings.timeFormat,
+                                onSelect = onSetTimeFormat,
+                                equalWidth = false,
+                                minHeight = 32.dp,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            ) { format, selected ->
+                                Text(
+                                    text = format.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = GoogleSansFlexRounded,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             }
                         }
                     }
@@ -452,12 +480,7 @@ internal fun SettingsBottomSheetContent(
                 // Tile 4: Coordinate Format
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(
-                        topStart = 5.dp,
-                        topEnd = 5.dp,
-                        bottomStart = 18.dp,
-                        bottomEnd = 18.dp,
-                    ),
+                    shape = RoundedCornerShape(5.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -484,14 +507,80 @@ internal fun SettingsBottomSheetContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            CoordinateFormat.entries.forEach { format ->
-                                SettingsOptionPill(
-                                    label = format.label,
-                                    selected = settings.coordinateFormat == format,
-                                    onClick = { onSetCoordinateFormat(format) },
-                                )
-                            }
+                        HeliosSegmentedButtonRow(
+                            items = CoordinateFormat.entries,
+                            selectedItem = settings.coordinateFormat,
+                            onSelect = onSetCoordinateFormat,
+                            equalWidth = false,
+                            minHeight = 32.dp,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        ) { format, selected ->
+                            Text(
+                                text = format.label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = GoogleSansFlexRounded,
+                                ),
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+
+                // Tile 5: Trajectory Center (180° S / 0° N / Auto)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(
+                        topStart = 5.dp,
+                        topEnd = 5.dp,
+                        bottomStart = 18.dp,
+                        bottomEnd = 18.dp,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                        ) {
+                            Text(
+                                text = "Trajectory Center",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Azimuth axis center on trajectory charts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        HeliosSegmentedButtonRow(
+                            items = TrajectoryCenterMode.entries,
+                            selectedItem = settings.trajectoryCenterMode,
+                            onSelect = onSetTrajectoryCenterMode,
+                            equalWidth = false,
+                            minHeight = 32.dp,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) { mode, selected ->
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = GoogleSansFlexRounded,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -597,16 +686,23 @@ private fun CustomUnitToggleRow(
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SettingsOptionPill(
-                label = firstOption,
-                selected = !secondSelected,
-                onClick = { onSelectSecond(false) },
-            )
-            SettingsOptionPill(
-                label = secondOption,
-                selected = secondSelected,
-                onClick = { onSelectSecond(true) },
+        val options = remember(firstOption, secondOption) { listOf(firstOption, secondOption) }
+        HeliosSegmentedButtonRow(
+            items = options,
+            selectedItem = if (secondSelected) secondOption else firstOption,
+            onSelect = { onSelectSecond(it == secondOption) },
+            equalWidth = false,
+            minHeight = 32.dp,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+        ) { option, selected ->
+            Text(
+                text = option,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = GoogleSansFlexRounded,
+                ),
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -890,110 +986,35 @@ private fun ThresholdPresetRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            presets.forEach { preset ->
-                val isSelected = abs(selectedValue - preset.value) < 0.05
-                val containerColor = animateColorAsState(
-                    targetValue = if (isSelected) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    label = "presetContainer",
-                ).value
-                val contentColor = animateColorAsState(
-                    targetValue = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    label = "presetContent",
-                ).value
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = containerColor,
-                    contentColor = contentColor,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(role = Role.RadioButton) { onSelect(preset.value) },
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = formatDegree(preset.value),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = GoogleSansFlexRounded,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        Text(
-                            text = preset.label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.Medium,
-                            color = contentColor.copy(alpha = 0.85f),
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
+        HeliosSegmentedButtonRow(
+            items = presets,
+            selectedItem = activePreset,
+            onSelect = { onSelect(it.value) },
+            minHeight = 46.dp,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
+        ) { preset, isSelected ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = formatDegree(preset.value),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = GoogleSansFlexRounded,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    text = preset.label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    fontWeight = FontWeight.Medium,
+                    color = LocalContentColor.current.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun SettingsOptionPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val containerColor = animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        },
-        label = "settingsPillContainer",
-    ).value
-    val contentColor = animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        label = "settingsPillContent",
-    ).value
-
-    Surface(
-        shape = CircleShape,
-        color = containerColor,
-        contentColor = contentColor,
-        modifier = Modifier
-            .clip(CircleShape)
-            .clickable(role = Role.RadioButton, onClick = onClick),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontFamily = GoogleSansFlexRounded,
-                fontFeatureSettings = "tnum",
-            ),
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-        )
     }
 }
 

@@ -162,6 +162,23 @@ enum class TimeFormatPreference(val label: String) {
     }
 }
 
+enum class TrajectoryCenterMode(val label: String) {
+    SOUTH_180("180° S"),
+    NORTH_0("0° N"),
+    AUTO("Auto");
+
+    fun shouldShiftToNorth(autoShiftNorth: Boolean): Boolean = when (this) {
+        SOUTH_180 -> false
+        NORTH_0 -> true
+        AUTO -> autoShiftNorth
+    }
+
+    companion object {
+        fun fromName(name: String?): TrajectoryCenterMode =
+            entries.firstOrNull { it.name == name } ?: SOUTH_180
+    }
+}
+
 /**
  * Resolved concrete measurement units derived from [MeasurementUnitSystem] + device locale.
  */
@@ -271,6 +288,7 @@ data class AppSettings(
     val moonDistanceUnit: MoonDistanceUnit = MoonDistanceUnit.KM,
     val coordinateFormat: CoordinateFormat = CoordinateFormat.DECIMAL,
     val timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    val trajectoryCenterMode: TrajectoryCenterMode = TrajectoryCenterMode.SOUTH_180,
     val customTimezoneId: String? = null,
     val atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
     val useLiveWeather: Boolean = false,
@@ -313,6 +331,7 @@ class SettingsDataStore(private val context: Context) {
     private val moonDistanceUnitKey = stringPreferencesKey("moon_distance_unit")
     private val coordinateFormatKey = stringPreferencesKey("coordinate_format")
     private val timeFormatKey = stringPreferencesKey("time_format")
+    private val trajectoryCenterModeKey = stringPreferencesKey("trajectory_center_mode")
     private val customTimezoneIdKey = stringPreferencesKey("custom_timezone_id")
     private val cloudCoverPercentKey = intPreferencesKey("cloud_cover_percent")
     private val cloudTypeKey = stringPreferencesKey("cloud_type")
@@ -358,6 +377,7 @@ class SettingsDataStore(private val context: Context) {
                 moonDistanceUnit = MoonDistanceUnit.fromName(preferences[moonDistanceUnitKey]),
                 coordinateFormat = CoordinateFormat.fromName(preferences[coordinateFormatKey]),
                 timeFormat = TimeFormatPreference.fromName(preferences[timeFormatKey]),
+                trajectoryCenterMode = TrajectoryCenterMode.fromName(preferences[trajectoryCenterModeKey]),
                 customTimezoneId = preferences[customTimezoneIdKey],
                 atmosphericConditions = AtmosphericConditions(
                     cloudCoverPercent = (preferences[cloudCoverPercentKey] ?: 0).coerceIn(0, 100),
@@ -485,6 +505,12 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setTimeFormat(format: TimeFormatPreference) {
         context.dataStore.edit { preferences ->
             preferences[timeFormatKey] = format.name
+        }
+    }
+
+    suspend fun setTrajectoryCenterMode(mode: TrajectoryCenterMode) {
+        context.dataStore.edit { preferences ->
+            preferences[trajectoryCenterModeKey] = mode.name
         }
     }
 

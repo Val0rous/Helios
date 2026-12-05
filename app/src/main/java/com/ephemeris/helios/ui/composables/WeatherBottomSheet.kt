@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -411,52 +413,27 @@ internal fun WeatherBottomSheetContent(
 
                     Spacer(modifier = Modifier.height(2.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        CLOUD_PRESETS.forEach { (label, presetPct) ->
-                            val isSelected = !isLiveWeatherApplied && draft.clampedCloudCover == presetPct
-                            val chipContainer by animateColorAsState(
-                                targetValue = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHighest
-                                },
-                                label = "cloudPresetContainer",
-                            )
-                            val chipContent by animateColorAsState(
-                                targetValue = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                label = "cloudPresetContent",
-                            )
-                            Surface(
-                                color = chipContainer,
-                                contentColor = chipContent,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.Button) {
-                                        commitSkyManual(draft.copy(cloudCoverPercent = presetPct))
-                                    },
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
+                    val selectedCloudPreset = if (!isLiveWeatherApplied) {
+                        CLOUD_PRESETS.firstOrNull { draft.clampedCloudCover == it.second }
+                    } else {
+                        null
+                    }
+                    HeliosSegmentedButtonRow(
+                        items = CLOUD_PRESETS,
+                        selectedItem = selectedCloudPreset,
+                        onSelect = { (_, presetPct) ->
+                            commitSkyManual(draft.copy(cloudCoverPercent = presetPct))
+                        },
+                        minHeight = 34.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    ) { (label, _), isSelected ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
@@ -501,65 +478,37 @@ internal fun WeatherBottomSheetContent(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .alpha(if (displayedSky.hasClouds) 1f else 0.55f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        CloudType.entries.forEach { type ->
-                            val isSelected = displayedSky.cloudType == type
-                            val itemContainer by animateColorAsState(
-                                targetValue = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHighest
-                                },
-                                label = "cloudTypeContainer",
+                    HeliosSegmentedButtonRow(
+                        items = CloudType.entries,
+                        selectedItem = displayedSky.cloudType,
+                        onSelect = { type ->
+                            commitSkyManual(displayedSky.copy(cloudType = type))
+                        },
+                        minHeight = 46.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
+                        modifier = Modifier.alpha(if (displayedSky.hasClouds) 1f else 0.55f),
+                    ) { type, isSelected ->
+                        val shortLayer = when (type) {
+                            CloudType.HIGH_THIN -> "High"
+                            CloudType.MID_MODERATE -> "Mid"
+                            CloudType.LOW_THICK -> "Low"
+                            CloudType.STORM_HEAVY -> "Storm"
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = type.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
                             )
-                            val itemContent by animateColorAsState(
-                                targetValue = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                label = "cloudTypeContent",
+                            Text(
+                                text = shortLayer,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LocalContentColor.current.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                softWrap = false,
                             )
-                            val shortLayer = when (type) {
-                                CloudType.HIGH_THIN -> "High"
-                                CloudType.MID_MODERATE -> "Mid"
-                                CloudType.LOW_THICK -> "Low"
-                                CloudType.STORM_HEAVY -> "Storm"
-                            }
-                            Surface(
-                                color = itemContainer,
-                                contentColor = itemContent,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(role = Role.Button) {
-                                        commitSkyManual(displayedSky.copy(cloudType = type))
-                                    },
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-                                ) {
-                                    Text(
-                                        text = type.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = shortLayer,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = itemContent.copy(alpha = 0.78f),
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
                         }
                     }
 
@@ -633,58 +582,31 @@ internal fun WeatherBottomSheetContent(
                     val surfaceRows = remember { GroundSurface.entries.chunked(3) }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         surfaceRows.forEach { rowItems ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                rowItems.forEach { surface ->
-                                    val isSelected = draft.groundSurface == surface
-                                    val tileContainer by animateColorAsState(
-                                        targetValue = if (isSelected) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHighest
-                                        },
-                                        label = "groundTileContainer",
+                            HeliosSegmentedButtonRow(
+                                items = rowItems,
+                                selectedItem = draft.groundSurface,
+                                onSelect = { surface ->
+                                    commitGround(draft.copy(groundSurface = surface))
+                                },
+                                minHeight = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            ) { surface, isSelected ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    GroundSurfaceIcon(
+                                        surface = surface,
+                                        modifier = Modifier.size(16.dp),
                                     )
-                                    val tileContent by animateColorAsState(
-                                        targetValue = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        label = "groundTileContent",
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = surface.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    Surface(
-                                        color = tileContainer,
-                                        contentColor = tileContent,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable(role = Role.Button) {
-                                                commitGround(draft.copy(groundSurface = surface))
-                                            },
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                        ) {
-                                            GroundSurfaceIcon(
-                                                surface = surface,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = surface.label,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }

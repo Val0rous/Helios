@@ -64,6 +64,7 @@ import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.LocationPermissionWrapper
 import com.ephemeris.helios.utils.Routes
 import com.ephemeris.helios.utils.calc.YearlyChartEngine
+import com.ephemeris.helios.utils.charts.LocalTrajectoryCenterMode
 import com.ephemeris.helios.utils.datastore.MoonDeclinationMode as PrefMoonDeclinationMode
 import kotlinx.coroutines.launch
 import org.koin.androidx.viewmodel.ext.android.viewModel
@@ -139,6 +140,7 @@ class MainActivity : ComponentActivity() {
                 var bottomDockHeight by remember { mutableStateOf(0.dp) }
                 CompositionLocalProvider(
                     LocalIs24HourFormat provides is24HourFormat,
+                    LocalTrajectoryCenterMode provides appSettings.trajectoryCenterMode,
                     LocalBottomDockHeight provides bottomDockHeight,
                 ) {
                 // Wrapper handles all dialogs and lifecycle automatically
@@ -347,6 +349,7 @@ class MainActivity : ComponentActivity() {
                         onSetUseInstantaneousSemidiameter = vm::setUseInstantaneousSemidiameter,
                         onSetCoordinateFormat = vm::setCoordinateFormat,
                         onSetTimeFormat = vm::setTimeFormat,
+                        onSetTrajectoryCenterMode = vm::setTrajectoryCenterMode,
                         onSetLightPhasePreferences = vm::setLightPhasePreferences,
                         showBottomSheet = showSettingsSheet,
                         onShowBottomSheetChange = { showSettingsSheet = it },

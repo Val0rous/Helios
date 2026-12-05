@@ -16,6 +16,7 @@ import com.ephemeris.helios.utils.datastore.MeasurementUnitSystem
 import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.datastore.TimeFormatPreference
+import com.ephemeris.helios.utils.datastore.TrajectoryCenterMode
 import com.ephemeris.helios.utils.location.Coordinates
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -79,6 +80,12 @@ class MainViewModel(
     fun setTimeFormat(format: TimeFormatPreference) {
         viewModelScope.launch {
             settingsDataStore.setTimeFormat(format)
+        }
+    }
+
+    fun setTrajectoryCenterMode(mode: TrajectoryCenterMode) {
+        viewModelScope.launch {
+            settingsDataStore.setTrajectoryCenterMode(mode)
         }
     }
 

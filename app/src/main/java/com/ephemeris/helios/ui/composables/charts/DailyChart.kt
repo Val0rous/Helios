@@ -49,6 +49,7 @@ import com.ephemeris.helios.utils.charts.getMinY
 import com.ephemeris.helios.utils.charts.getZeroYPixel
 import com.ephemeris.helios.utils.charts.interpolateYAtHour
 import com.ephemeris.helios.utils.LocalIs24HourFormat
+import com.ephemeris.helios.utils.charts.LocalTrajectoryCenterMode
 import com.ephemeris.helios.utils.charts.prepareXLabels
 import com.ephemeris.helios.utils.charts.prepareYLabels
 import com.ephemeris.helios.utils.charts.transformApparentElevation
@@ -188,6 +189,8 @@ fun DailyChart(
         )
     }
 
+    val trajectoryCenterMode = LocalTrajectoryCenterMode.current
+
     // 1. Cache day-level array transforms, bounds, and trajectory shift
     val staticData = remember(
         xValues,
@@ -196,6 +199,7 @@ fun DailyChart(
         secondaryYValues,
         chartType,
         isApparentElevation,
+        trajectoryCenterMode,
     ) {
         if (xValues.isEmpty() || yValues.isEmpty()) return@remember null
 
@@ -206,10 +210,11 @@ fun DailyChart(
 
         val drawYValues = if (shouldTransform) transformApparentElevation(yValues) else yValues
 
-        // Trajectory shift dictated by primary body so both bodies share the same compass axis
+        // Trajectory shift dictated by Settings (default fixed 180° South center; optional 0° North or Auto)
         val shiftTrajectory = if (isTrajectory) {
             val peakIndex = yValues.indices.maxByOrNull { yValues[it] } ?: 0
-            xValues[peakIndex] !in 90f..270f
+            val autoShiftNorth = xValues[peakIndex] !in 90f..270f
+            trajectoryCenterMode.shouldShiftToNorth(autoShiftNorth)
         } else {
             false
         }

@@ -1,7 +1,9 @@
 package com.ephemeris.helios.utils.charts
 
+import androidx.compose.runtime.compositionLocalOf
 import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.calc.MAX_SHADOW_RATIO
+import com.ephemeris.helios.utils.datastore.TrajectoryCenterMode
 import com.ephemeris.helios.utils.location.Coordinates
 import java.time.ZonedDateTime
 import kotlin.math.log10
@@ -10,6 +12,12 @@ import kotlin.math.sin
 
 
 const val IS_APPARENT_ELEVATION_DEFAULT: Boolean = true
+
+/**
+ * Azimuth centering preference for all Trajectory charts (Daily, Monthly, Yearly).
+ * Defaults to fixed 180° (South) center.
+ */
+val LocalTrajectoryCenterMode = compositionLocalOf { TrajectoryCenterMode.SOUTH_180 }
 
 fun getMapX(
     x: Float,

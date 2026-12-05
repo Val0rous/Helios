@@ -1,6 +1,7 @@
 package com.ephemeris.helios.utils.charts
 
 import android.content.Context
+import android.text.format.DateFormat
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -197,7 +198,12 @@ fun Density.prepareXLabels(
     val className = chartType.javaClass.simpleName
     val isTrajectory = className.contains("Trajectory")
 
-    val xLabels = if (isTrajectory) (30..330 step 30).toList() else (3..21 step 3).toList()
+    val is24Hour = is24HourOverride ?: DateFormat.is24HourFormat(context)
+    val xLabels = when {
+        isTrajectory -> (30..330 step 30).toList()
+        is24Hour -> (2..22 step 2).toList()
+        else -> (3..21 step 3).toList()
+    }
     val gridXs = FloatArray(xLabels.size)
     val preparedLabels = ArrayList<PreparedLabel>(xLabels.size)
     val offsetDivisor = if (isTrajectory) 2.5f else 2f

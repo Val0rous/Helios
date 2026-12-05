@@ -1,5 +1,6 @@
 package com.ephemeris.helios.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -204,20 +205,22 @@ private fun HomeExposureWideTile(
         else -> "Clear"
     }
 
-    // Exact same height as standard 1x1 SmallCard tiles in a 2-column SmallCardRow,
-    // spanning 2x wide (full horizontal width with standard 16.dp outer margins).
+    // Sized to hug the slightly shrunk UV squircle with uniform 12.dp padding so the
+    // right-hand Exposure content aligns cleanly with the top and bottom of the UV block.
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
     ) {
-        val tileHeight = (maxWidth - 16.dp) / 2f
+        val baseTileHeight = (maxWidth - 16.dp) / 2f
+        val uvTileSize = ((baseTileHeight - 24.dp) * 0.90f).coerceAtLeast(126.dp)
+        val cardHeight = uvTileSize + 24.dp
 
         Card(
             onClick = onClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(tileHeight),
+                .height(cardHeight),
             shape = CardDefaults.shape,
             colors = CardDefaults.cardColors(containerColor = tileBg),
         ) {
@@ -228,10 +231,11 @@ private fun HomeExposureWideTile(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Left: compact UV Index block matching tile height
+                // Left: slightly shrunk UV Index squircle with surface-colored border
                 Surface(
                     color = uvBadgeBg,
                     shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(2.dp, surfaceColor),
                     modifier = Modifier
                         .fillMaxHeight()
                         .aspectRatio(1f),
@@ -239,7 +243,7 @@ private fun HomeExposureWideTile(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -270,8 +274,8 @@ private fun HomeExposureWideTile(
                             Text(
                                 text = uvValueText,
                                 style = MaterialTheme.typography.headlineLarge.copy(
-                                    fontSize = 34.sp,
-                                    lineHeight = 36.sp,
+                                    fontSize = 31.sp,
+                                    lineHeight = 33.sp,
                                     fontWeight = FontWeight.Black,
                                     fontFamily = GoogleSansFlexRounded,
                                     fontFeatureSettings = "tnum",
@@ -304,8 +308,7 @@ private fun HomeExposureWideTile(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
-                        .padding(vertical = 2.dp),
+                        .fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(

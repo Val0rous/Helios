@@ -65,6 +65,9 @@ data class PeriodTrajectoryData(
     val todayCurve: TrajectoryCurve,
     val shiftToNorthCenter: Boolean,
     val horizonAltDeg: Float,
+    val latitudeDeg: Float,
+    val minDeclinationDeg: Float,
+    val maxDeclinationDeg: Float,
 )
 
 /** Yearly Sun Rise/Set, TimeMachine Photo-Light heatmap, and Stacked Daylight/Twilight data. */
@@ -325,15 +328,56 @@ object YearlyChartEngine {
         val todayCurve = sampleSunTrajectory(date, zone, coordinates, "Today")
         return when (timeframe) {
             ChartTimeframe.MONTHLY -> {
+                val monthLen = date.lengthOfMonth()
                 val firstDay = date.withDayOfMonth(1)
-                val lastDay = date.withDayOfMonth(date.lengthOfMonth())
-                val midDay = firstDay.plusDays((date.lengthOfMonth() / 2).toLong())
-                val cStart = sampleSunTrajectory(firstDay, zone, coordinates, "${MONTH_NAMES[date.monthValue - 1]} 1")
-                val cEnd = sampleSunTrajectory(lastDay, zone, coordinates, "${MONTH_NAMES[date.monthValue - 1]} ${date.lengthOfMonth()}")
-                val cMid = sampleSunTrajectory(midDay, zone, coordinates, "${MONTH_NAMES[date.monthValue - 1]} ${midDay.dayOfMonth}")
-                val peakStart = cStart.altitudes.maxOrNull() ?: 0f
-                val peakEnd = cEnd.altitudes.maxOrNull() ?: 0f
-                val (high, low) = if (peakStart >= peakEnd) cStart to cEnd else cEnd to cStart
+                var maxDec = -90.0
+                var minDec = 90.0
+                var maxDecDate = firstDay
+                var minDecDate = firstDay
+                var minAbsDec = 90.0
+                var eqDate = firstDay.plusDays((monthLen / 2).toLong())
+
+                // Sample start/noon/end across every day so months containing a solstice or equinox
+                // capture the true declination bounds and extreme curves accurately.
+                for (i in 0..monthLen) {
+                    val d = firstDay.plusDays(i.toLong())
+                    val sampleDay = if (i == monthLen) firstDay.plusDays((monthLen - 1).toLong()) else d
+                    val epoch0 = d.atStartOfDay(zone).toInstant().toEpochMilli()
+                    val dec0 = Math.toDegrees(SolarEphemeris.calculateSolarDeclinationRad(epoch0))
+                    if (dec0 > maxDec) {
+                        maxDec = dec0
+                        maxDecDate = sampleDay
+                    }
+                    if (dec0 < minDec) {
+                        minDec = dec0
+                        minDecDate = sampleDay
+                    }
+                    if (i < monthLen) {
+                        val epoch12 = d.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+                        val dec12 = Math.toDegrees(SolarEphemeris.calculateSolarDeclinationRad(epoch12))
+                        if (dec12 > maxDec) {
+                            maxDec = dec12
+                            maxDecDate = d
+                        }
+                        if (dec12 < minDec) {
+                            minDec = dec12
+                            minDecDate = d
+                        }
+                        if (abs(dec12) < minAbsDec) {
+                            minAbsDec = abs(dec12)
+                            eqDate = d
+                        }
+                    }
+                }
+
+                val midDay = if (minDec <= 0.0 && maxDec >= 0.0) eqDate else firstDay.plusDays((monthLen / 2).toLong())
+                val monthName = MONTH_NAMES[date.monthValue - 1]
+                val cMax = sampleSunTrajectory(maxDecDate, zone, coordinates, "$monthName ${maxDecDate.dayOfMonth}")
+                val cMin = sampleSunTrajectory(minDecDate, zone, coordinates, "$monthName ${minDecDate.dayOfMonth}")
+                val cMid = sampleSunTrajectory(midDay, zone, coordinates, "$monthName ${midDay.dayOfMonth}")
+                val peakMax = cMax.altitudes.maxOrNull() ?: 0f
+                val peakMin = cMin.altitudes.maxOrNull() ?: 0f
+                val (high, low) = if (peakMax >= peakMin) cMax to cMin else cMin to cMax
                 val peakIdx = todayCurve.altitudes.indices.maxByOrNull { todayCurve.altitudes[it] } ?: 0
                 val shiftNorth = todayCurve.azimuths[peakIdx] !in 90f..270f
                 PeriodTrajectoryData(
@@ -343,13 +387,18 @@ object YearlyChartEngine {
                     todayCurve = todayCurve,
                     shiftToNorthCenter = shiftNorth,
                     horizonAltDeg = coordinates.sunApparentHorizonAlt.toFloat(),
+                    latitudeDeg = coordinates.latitude.toFloat(),
+                    minDeclinationDeg = minDec.toFloat(),
+                    maxDeclinationDeg = maxDec.toFloat(),
                 )
             }
 
             else -> {
-                val junDate = SeasonalEphemeris.getJuneSolstice(year, zone).toLocalDate()
-                val decDate = SeasonalEphemeris.getDecemberSolstice(year, zone).toLocalDate()
+                val junZdt = SeasonalEphemeris.getJuneSolstice(year, zone)
+                val decZdt = SeasonalEphemeris.getDecemberSolstice(year, zone)
                 val eqDate = SeasonalEphemeris.getMarchEquinox(year, zone).toLocalDate()
+                val junDate = junZdt.toLocalDate()
+                val decDate = decZdt.toLocalDate()
 
                 val junCurve = sampleSunTrajectory(junDate, zone, coordinates, "Jun Solstice")
                 val decCurve = sampleSunTrajectory(decDate, zone, coordinates, "Dec Solstice")
@@ -366,6 +415,9 @@ object YearlyChartEngine {
                     eqCurve.azimuths[peakIdx] !in 90f..270f
                 }
 
+                val maxDec = Math.toDegrees(SolarEphemeris.calculateSolarDeclinationRad(junZdt.toInstant().toEpochMilli()))
+                val minDec = Math.toDegrees(SolarEphemeris.calculateSolarDeclinationRad(decZdt.toInstant().toEpochMilli()))
+
                 PeriodTrajectoryData(
                     highExtreme = high,
                     lowExtreme = low,
@@ -373,6 +425,9 @@ object YearlyChartEngine {
                     todayCurve = todayCurve,
                     shiftToNorthCenter = shiftNorth,
                     horizonAltDeg = coordinates.sunApparentHorizonAlt.toFloat(),
+                    latitudeDeg = coordinates.latitude.toFloat(),
+                    minDeclinationDeg = min(minDec, maxDec).toFloat(),
+                    maxDeclinationDeg = max(minDec, maxDec).toFloat(),
                 )
             }
         }
@@ -389,7 +444,6 @@ object YearlyChartEngine {
         val todayCurve = sampleMoonTrajectory(date, zone, coordinates, "Today")
         val searchDays = if (timeframe == ChartTimeframe.MONTHLY) date.lengthOfMonth() else date.lengthOfYear()
         val startDate = if (timeframe == ChartTimeframe.MONTHLY) date.withDayOfMonth(1) else LocalDate.of(date.year, 1, 1)
-        val step = if (timeframe == ChartTimeframe.MONTHLY) 1 else 2
 
         var maxDecDate = startDate
         var minDecDate = startDate
@@ -398,8 +452,7 @@ object YearlyChartEngine {
         var minDec = 90.0
         var minAbsDec = 90.0
 
-        var dIdx = 0
-        while (dIdx < searchDays) {
+        for (dIdx in 0 until searchDays) {
             val d = startDate.plusDays(dIdx.toLong())
             val zdt = d.atTime(12, 0).atZone(zone)
             val dec = LunarEphemeris.calculateDeclinationDeg(zdt)
@@ -415,7 +468,6 @@ object YearlyChartEngine {
                 minAbsDec = abs(dec)
                 eqDate = d
             }
-            dIdx += step
         }
 
         val northCurve = sampleMoonTrajectory(maxDecDate, zone, coordinates, "North Lunistice")
@@ -428,6 +480,31 @@ object YearlyChartEngine {
         val peakIdx = eqCurve.altitudes.indices.maxByOrNull { eqCurve.altitudes[it] } ?: 0
         val shiftNorth = eqCurve.azimuths[peakIdx] !in 90f..270f
 
+        // Derive effective topocentric declination bounds directly from the topocentric lunar curves
+        // so lunar parallax is matched seamlessly across every latitude (equator, tropics, mid-latitudes).
+        val latRad = Math.toRadians(coordinates.latitude)
+        val sinLat = sin(latRad)
+        val cosLat = cos(latRad)
+        var effMinDec = Double.POSITIVE_INFINITY
+        var effMaxDec = Double.NEGATIVE_INFINITY
+        fun accumulateEffectiveDec(curve: TrajectoryCurve) {
+            for (i in curve.azimuths.indices) {
+                val altRad = Math.toRadians(curve.altitudes[i].toDouble())
+                val azRad = Math.toRadians(curve.azimuths[i].toDouble())
+                val sinDec = (sinLat * sin(altRad) + cosLat * cos(altRad) * cos(azRad)).coerceIn(-1.0, 1.0)
+                val decDeg = Math.toDegrees(asin(sinDec))
+                if (decDeg < effMinDec) effMinDec = decDeg
+                if (decDeg > effMaxDec) effMaxDec = decDeg
+            }
+        }
+        accumulateEffectiveDec(northCurve)
+        accumulateEffectiveDec(southCurve)
+        accumulateEffectiveDec(todayCurve)
+        if (!effMinDec.isFinite() || !effMaxDec.isFinite()) {
+            effMinDec = minDec
+            effMaxDec = maxDec
+        }
+
         return PeriodTrajectoryData(
             highExtreme = high,
             lowExtreme = low,
@@ -435,6 +512,9 @@ object YearlyChartEngine {
             todayCurve = todayCurve,
             shiftToNorthCenter = shiftNorth,
             horizonAltDeg = coordinates.moonApparentHorizonAlt.toFloat(),
+            latitudeDeg = coordinates.latitude.toFloat(),
+            minDeclinationDeg = effMinDec.toFloat(),
+            maxDeclinationDeg = effMaxDec.toFloat(),
         )
     }
 
