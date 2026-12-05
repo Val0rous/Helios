@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.cards.CameraSettingsCalculatorCard
 import com.ephemeris.helios.ui.composables.cards.CelestialBodyTelemetry
 import com.ephemeris.helios.ui.composables.cards.PhotoOpportunitiesCard
@@ -36,7 +37,10 @@ fun Photo(
 
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
+            contentPadding = PaddingValues(
+                top = 10.dp,
+                bottom = 12.dp + LocalBottomDockHeight.current,
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),

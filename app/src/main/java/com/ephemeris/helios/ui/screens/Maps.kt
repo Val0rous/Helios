@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.composables.FloatingGpsButton
 import com.ephemeris.helios.ui.composables.InfoPager
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.maps.FullscreenAzimuthMap
 import com.ephemeris.helios.ui.composables.maps.FullscreenShadeMap
@@ -119,7 +120,10 @@ fun Maps(
                     onLongClick = { onToggleTracking(!isTracking) },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(16.dp),
+                        .padding(
+                            end = 16.dp,
+                            bottom = 12.dp + LocalBottomDockHeight.current,
+                        ),
                 )
             }
         }
@@ -136,7 +140,12 @@ private fun MapFeaturePlaceholder(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(
+                start = 24.dp,
+                end = 24.dp,
+                top = 24.dp,
+                bottom = 24.dp + LocalBottomDockHeight.current,
+            ),
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),

@@ -48,9 +48,9 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.ephemeris.helios.ui.composables.ExposureNavbarItems
-import com.ephemeris.helios.ui.composables.Navbar
+import com.ephemeris.helios.ui.composables.HeliosBottomDock
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.SettingsBottomSheet
-import com.ephemeris.helios.ui.composables.TimeMachine
 import com.ephemeris.helios.ui.composables.TopBar
 import com.ephemeris.helios.ui.composables.cards.CelestialBodyTelemetry
 import com.ephemeris.helios.ui.composables.cards.MetricDetailPanel
@@ -143,22 +143,21 @@ class ExposureActivity : ComponentActivity() {
             }
 
             HeliosTheme {
-                CompositionLocalProvider(LocalIs24HourFormat provides is24HourFormat) {
+                var bottomDockHeight by remember { mutableStateOf(0.dp) }
+                CompositionLocalProvider(
+                    LocalIs24HourFormat provides is24HourFormat,
+                    LocalBottomDockHeight provides bottomDockHeight,
+                ) {
                     LocationPermissionWrapper(
                         snackbarHostState = snackbarHostState,
                         onLocationRequestFailed = vm::onLocationRequestFailed,
                     ) { requestOneOffLocation, startContinuousTracking, stopTracking ->
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(MaterialTheme.colorScheme.surfaceContainer),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                            ) {
-                                Scaffold(
+                            Scaffold(
                                     topBar = {
                                         TopBar(
                                             currentTime = currentTime,
@@ -332,35 +331,32 @@ class ExposureActivity : ComponentActivity() {
                                         )
                                     }
                                 }
-                            }
 
-                            // Persistent bottom controls: TimeMachine + Exposure 3-tab Navbar
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                TimeMachine(
-                                    time = currentTime,
-                                    coordinates = coordinates,
-                                    isAutoUpdate = isAutoUpdateEnabled,
-                                    onTimeChange = vm::setTime,
-                                    onAutoUpdateChange = vm::setAutoUpdateEnabled,
-                                    onResetToNow = vm::resetToNow,
-                                    lightPhasePreferences = appSettings.lightPhasePreferences,
-                                )
-                                Navbar(
-                                    selectedIndex = pagerState.currentPage,
-                                    onSelectTab = { index ->
-                                        activeDetail = null
-                                        coroutineScope.launch {
-                                            if (abs(index - pagerState.currentPage) <= 1) {
-                                                pagerState.animateScrollToPage(index)
-                                            } else {
-                                                pagerState.scrollToPage(index)
-                                            }
+                            // Persistent floating dock: collapsible TimeMachine + Exposure 3-tab icon Navbar
+                            HeliosBottomDock(
+                                time = currentTime,
+                                coordinates = coordinates,
+                                isAutoUpdate = isAutoUpdateEnabled,
+                                onTimeChange = vm::setTime,
+                                onAutoUpdateChange = vm::setAutoUpdateEnabled,
+                                onResetToNow = vm::resetToNow,
+                                selectedIndex = pagerState.currentPage,
+                                onSelectTab = { index ->
+                                    activeDetail = null
+                                    coroutineScope.launch {
+                                        if (abs(index - pagerState.currentPage) <= 1) {
+                                            pagerState.animateScrollToPage(index)
+                                        } else {
+                                            pagerState.scrollToPage(index)
                                         }
-                                    },
-                                    items = ExposureNavbarItems.items,
-                                    badgeIndices = activeTimerBadges,
-                                )
-                            }
+                                    }
+                                },
+                                items = ExposureNavbarItems.items,
+                                badgeIndices = activeTimerBadges,
+                                lightPhasePreferences = appSettings.lightPhasePreferences,
+                                onDockHeightChange = { bottomDockHeight = it },
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                            )
                         }
 
                         SettingsBottomSheet(

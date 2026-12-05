@@ -7,10 +7,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -30,10 +33,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ephemeris.helios.ui.composables.HeliosBottomDock
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.MapsNavbarItems
-import com.ephemeris.helios.ui.composables.Navbar
 import com.ephemeris.helios.ui.composables.SettingsBottomSheet
-import com.ephemeris.helios.ui.composables.TimeMachine
 import com.ephemeris.helios.ui.composables.TopBar
 import com.ephemeris.helios.ui.screens.Maps
 import com.ephemeris.helios.ui.theme.HeliosTheme
@@ -89,70 +92,60 @@ class MapsActivity : ComponentActivity() {
             val snackbarHostState = remember { SnackbarHostState() }
 
             HeliosTheme {
-                CompositionLocalProvider(LocalIs24HourFormat provides is24HourFormat) {
+                var bottomDockHeight by remember { mutableStateOf(0.dp) }
+                CompositionLocalProvider(
+                    LocalIs24HourFormat provides is24HourFormat,
+                    LocalBottomDockHeight provides bottomDockHeight,
+                ) {
                 LocationPermissionWrapper(
                     snackbarHostState = snackbarHostState,
                     onLocationRequestFailed = vm::onLocationRequestFailed,
                 ) { requestOneOffLocation, startContinuousTracking, stopTracking ->
-                    Scaffold(
-                        topBar = {
-                            TopBar(
-                                currentTime = currentTime,
-                                coordinates = coordinates,
-                                locationStatus = locationStatus,
-                                coordinateFormat = coordinateFormat,
-                                onToggleCoordinateFormat = vm::toggleCoordinateFormat,
-                                customTimezoneId = customTimezoneId,
-                                onSelectCustomTimezone = vm::setCustomTimezoneId,
-                                onSaveCoordinates = vm::saveCoordinates,
-                                onLocationClick = {
-                                    vm.onLocationRequestStarted()
-                                    requestOneOffLocation()
-                                },
-                                isTracking = isTracking,
-                                onToggleTracking = { enableTracking ->
-                                    vm.setContinuousTracking(enableTracking)
-                                    if (enableTracking) {
-                                        startContinuousTracking(10000L)
-                                    } else {
-                                        stopTracking()
-                                    }
-                                },
-                                atmosphericConditions = atmosphericConditions,
-                                effectiveAtmosphericConditions = effectiveAtmosphericConditions,
-                                onAtmosphericConditionsChange = vm::setAtmosphericConditions,
-                                useLiveWeather = appSettings.useLiveWeather,
-                                onUseLiveWeatherChange = vm::setUseLiveWeather,
-                                weatherState = weatherState,
-                                isLiveWeatherApplied = isLiveWeatherApplied,
-                                isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
-                                onRefreshWeather = vm::refreshWeather,
-                                resolvedUnits = resolvedUnits,
-                                onSettingsClick = { showSettingsSheet = true },
-                                onBackClick = { finish() },
-                                showLocationButton = false,
-                            )
-                        },
-                        bottomBar = {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                TimeMachine(
-                                    time = currentTime,
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Scaffold(
+                            topBar = {
+                                TopBar(
+                                    currentTime = currentTime,
                                     coordinates = coordinates,
-                                    isAutoUpdate = isAutoUpdateEnabled,
-                                    onTimeChange = vm::setTime,
-                                    onAutoUpdateChange = vm::setAutoUpdateEnabled,
-                                    onResetToNow = vm::resetToNow,
-                                    lightPhasePreferences = appSettings.lightPhasePreferences,
+                                    locationStatus = locationStatus,
+                                    coordinateFormat = coordinateFormat,
+                                    onToggleCoordinateFormat = vm::toggleCoordinateFormat,
+                                    customTimezoneId = customTimezoneId,
+                                    onSelectCustomTimezone = vm::setCustomTimezoneId,
+                                    onSaveCoordinates = vm::saveCoordinates,
+                                    onLocationClick = {
+                                        vm.onLocationRequestStarted()
+                                        requestOneOffLocation()
+                                    },
+                                    isTracking = isTracking,
+                                    onToggleTracking = { enableTracking ->
+                                        vm.setContinuousTracking(enableTracking)
+                                        if (enableTracking) {
+                                            startContinuousTracking(10000L)
+                                        } else {
+                                            stopTracking()
+                                        }
+                                    },
+                                    atmosphericConditions = atmosphericConditions,
+                                    effectiveAtmosphericConditions = effectiveAtmosphericConditions,
+                                    onAtmosphericConditionsChange = vm::setAtmosphericConditions,
+                                    useLiveWeather = appSettings.useLiveWeather,
+                                    onUseLiveWeatherChange = vm::setUseLiveWeather,
+                                    weatherState = weatherState,
+                                    isLiveWeatherApplied = isLiveWeatherApplied,
+                                    isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
+                                    onRefreshWeather = vm::refreshWeather,
+                                    resolvedUnits = resolvedUnits,
+                                    onSettingsClick = { showSettingsSheet = true },
+                                    onBackClick = { finish() },
+                                    showLocationButton = false,
                                 )
-                                Navbar(
-                                    items = MapsNavbarItems.items,
-                                    selectedIndex = selectedTabIndex,
-                                    onSelectTab = { index -> selectedTabIndex = index },
-                                )
-                            }
-                        },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    ) { paddingValues ->
+                            },
+                            contentWindowInsets = WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                            ),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ) { paddingValues ->
                         if (!isDataStoreLoaded) {
                             Box(
                                 modifier = Modifier
@@ -227,6 +220,23 @@ class MapsActivity : ComponentActivity() {
                                 },
                             )
                         }
+                        }
+
+                        HeliosBottomDock(
+                            time = currentTime,
+                            coordinates = coordinates,
+                            isAutoUpdate = isAutoUpdateEnabled,
+                            onTimeChange = vm::setTime,
+                            onAutoUpdateChange = vm::setAutoUpdateEnabled,
+                            onResetToNow = vm::resetToNow,
+                            selectedIndex = selectedTabIndex,
+                            onSelectTab = { index -> selectedTabIndex = index },
+                            items = MapsNavbarItems.items,
+                            lightPhasePreferences = appSettings.lightPhasePreferences,
+                            showScrim = false,
+                            onDockHeightChange = { bottomDockHeight = it },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
                     }
 
                     SettingsBottomSheet(

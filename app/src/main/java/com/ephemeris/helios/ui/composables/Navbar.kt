@@ -1,19 +1,55 @@
 package com.ephemeris.helios.ui.composables
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.ephemeris.helios.R
+import com.ephemeris.helios.ui.theme.CardShape
+import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.MapType
 import com.ephemeris.helios.utils.Routes
+import com.ephemeris.helios.utils.location.Coordinates
+import java.time.ZonedDateTime
+
+/**
+ * Total measured height of the floating [HeliosBottomDock] (including navigation bar insets and
+ * vertical margin) so scrollable screens, detail panels, and map overlays can clear it cleanly.
+ */
+val LocalBottomDockHeight = compositionLocalOf { 0.dp }
 
 data class NavbarItem(
     val label: Int,
@@ -113,52 +149,165 @@ object MapsNavbarItems {
     )
 }
 
+/**
+ * Unified floating squircled bottom dock combining [TimeMachine] and the icon-only [Navbar].
+ */
+@Composable
+fun HeliosBottomDock(
+    time: ZonedDateTime,
+    coordinates: Coordinates?,
+    isAutoUpdate: Boolean,
+    onTimeChange: (ZonedDateTime) -> Unit,
+    onAutoUpdateChange: (Boolean) -> Unit,
+    onResetToNow: () -> Unit,
+    selectedIndex: Int,
+    onSelectTab: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    items: List<NavbarItem> = NavbarItems.items,
+    badgeIndices: Set<Int> = emptySet(),
+    lightPhasePreferences: LightPhasePreferences = LightPhasePreferences(),
+    showScrim: Boolean = true,
+    onDockHeightChange: (Dp) -> Unit = {},
+) {
+    val density = LocalDensity.current
+    val scrimColor = MaterialTheme.colorScheme.surfaceContainer
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { size ->
+                onDockHeightChange(with(density) { size.height.toDp() })
+            },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        if (showScrim) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.55f to scrimColor.copy(alpha = 0.72f),
+                            1f to scrimColor.copy(alpha = 0.96f),
+                        )
+                    ),
+            )
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            shape = CardShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+            ),
+            tonalElevation = 0.dp,
+            shadowElevation = 6.dp,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                TimeMachine(
+                    time = time,
+                    coordinates = coordinates,
+                    isAutoUpdate = isAutoUpdate,
+                    onTimeChange = onTimeChange,
+                    onAutoUpdateChange = onAutoUpdateChange,
+                    onResetToNow = onResetToNow,
+                    lightPhasePreferences = lightPhasePreferences,
+                )
+
+                Navbar(
+                    selectedIndex = selectedIndex,
+                    onSelectTab = onSelectTab,
+                    items = items,
+                    badgeIndices = badgeIndices,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Compact icon-only Material 3 navigation row rendered inside [HeliosBottomDock], switching the
+ * active capsule pill and filled icon immediately with no fade or scale animation.
+ */
 @Composable
 fun Navbar(
     selectedIndex: Int,
     onSelectTab: (Int) -> Unit,
+    modifier: Modifier = Modifier,
     items: List<NavbarItem> = NavbarItems.items,
     badgeIndices: Set<Int> = emptySet(),
 ) {
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow  // was surfaceContainer
+    val activeTint = MaterialTheme.colorScheme.onSecondaryContainer
+    val inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant
+    val pillColor = MaterialTheme.colorScheme.secondaryContainer
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         items.forEachIndexed { index, item ->
-            val selected = index == selectedIndex
+            val isSelected = index == selectedIndex
             val label = stringResource(item.label)
             val showBadge = index in badgeIndices
-            NavigationBarItem(
-                selected = selected,
-                label = {
-                    Text(
-                        text = label,
-                        maxLines = 1,
-                        softWrap = false,
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .semantics { this.selected = isSelected }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Tab,
+                        onClick = { onSelectTab(index) },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 2.dp)
+                            .widthIn(max = 88.dp)
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(CircleShape)
+                            .background(pillColor),
                     )
-                },
-                icon = {
-                    val iconComposable: @Composable () -> Unit = {
-                        Icon(
-                            imageVector = if (selected) {
-                                ImageVector.vectorResource(item.filledIcon)
-                            } else {
-                                ImageVector.vectorResource(item.icon)
-                            },
-                            contentDescription = label
-                        )
-                    }
-                    if (showBadge) {
-                        BadgedBox(
-                            badge = { Badge(containerColor = MaterialTheme.colorScheme.primary) },
-                        ) {
-                            iconComposable()
-                        }
-                    } else {
+                }
+
+                val iconComposable: @Composable () -> Unit = {
+                    Icon(
+                        imageVector = if (isSelected) {
+                            ImageVector.vectorResource(item.filledIcon)
+                        } else {
+                            ImageVector.vectorResource(item.icon)
+                        },
+                        contentDescription = label,
+                        tint = if (isSelected) activeTint else inactiveTint,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+
+                if (showBadge) {
+                    BadgedBox(
+                        badge = { Badge(containerColor = MaterialTheme.colorScheme.primary) },
+                    ) {
                         iconComposable()
                     }
-                },
-                onClick = { onSelectTab(index) }
-            )
+                } else {
+                    iconComposable()
+                }
+            }
         }
     }
 }

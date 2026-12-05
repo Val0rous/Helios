@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import com.ephemeris.helios.ui.composables.ChartControlBar
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.charts.CompactDailyRibbon
 import com.ephemeris.helios.ui.composables.charts.DailyChart
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
@@ -675,7 +676,10 @@ fun CollapsibleDailyPathScaffold(
             LazyColumn(
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(top = 16.dp),
+                contentPadding = PaddingValues(
+                    top = 16.dp,
+                    bottom = 16.dp + LocalBottomDockHeight.current,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),

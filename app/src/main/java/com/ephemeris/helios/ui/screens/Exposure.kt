@@ -112,6 +112,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.R
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.data.WeatherApiClient
 import com.ephemeris.helios.data.WeatherHourForecast
 import com.ephemeris.helios.data.WeatherState
@@ -209,7 +210,10 @@ private fun ExposureOverviewTab(
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(
+            top = 12.dp,
+            bottom = 16.dp + LocalBottomDockHeight.current,
+        ),
         modifier = Modifier.fillMaxSize(),
     ) {
         // 1. Hero row: UV Index Decalobe tile + Time-to-Burn / MED tile
@@ -290,7 +294,10 @@ private fun ExposureVitaminDTab(
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(
+            top = 12.dp,
+            bottom = 16.dp + LocalBottomDockHeight.current,
+        ),
         modifier = Modifier.fillMaxSize(),
     ) {
         // 1. Vitamin D Synthesis, Goal & Live Exposure Session
@@ -340,7 +347,10 @@ private fun ExposureActivityTab(
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(
+            top = 12.dp,
+            bottom = 16.dp + LocalBottomDockHeight.current,
+        ),
         modifier = Modifier.fillMaxSize(),
     ) {
         // Compact profile recap linking back to Exposure tab for Skin Type / MED / SPF tweaks

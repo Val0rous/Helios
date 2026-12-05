@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.R
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.viewmodels.PlanetRowUi
 import com.ephemeris.helios.ui.viewmodels.SpaceUiState
@@ -70,7 +71,10 @@ fun Space(
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(
+            top = 8.dp,
+            bottom = 16.dp + LocalBottomDockHeight.current,
+        ),
         modifier = Modifier.fillMaxSize(),
     ) {
         item(key = "space_milky_way") {

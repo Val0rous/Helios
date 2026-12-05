@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -47,10 +46,10 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventState
-import com.ephemeris.helios.ui.composables.Navbar
+import com.ephemeris.helios.ui.composables.HeliosBottomDock
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.NavbarItems
 import com.ephemeris.helios.ui.composables.SettingsBottomSheet
-import com.ephemeris.helios.ui.composables.TimeMachine
 import com.ephemeris.helios.ui.composables.TopBar
 import com.ephemeris.helios.ui.composables.cards.MetricDetailPanel
 import com.ephemeris.helios.ui.composables.charts.MetricDetailType
@@ -137,26 +136,25 @@ class MainActivity : ComponentActivity() {
             )
 
             HeliosTheme {
-                CompositionLocalProvider(LocalIs24HourFormat provides is24HourFormat) {
+                var bottomDockHeight by remember { mutableStateOf(0.dp) }
+                CompositionLocalProvider(
+                    LocalIs24HourFormat provides is24HourFormat,
+                    LocalBottomDockHeight provides bottomDockHeight,
+                ) {
                 // Wrapper handles all dialogs and lifecycle automatically
                 LocationPermissionWrapper(
                     snackbarHostState = snackbarHostState,
                     onLocationRequestFailed = vm::onLocationRequestFailed,
                 ) { requestOneOffLocation, startContinuousTracking, stopTracking ->
 
-                    Column(
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.surfaceContainer),
                     ) {
-                        // Upper area spanning from the very top (status bar + TopBar) down to TimeMachine.
-                        // MetricDetailPanel overlays this Box so TimeMachine & Navbar stay uncovered and interactive.
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                        ) {
-                            Scaffold(
+                        // Main content + MetricDetailPanel fill the full viewport so scrollable
+                        // cards glide behind the floating bottom dock.
+                        Scaffold(
                                 topBar = {
                                     TopBar(
                                         currentTime = currentTime,
@@ -315,33 +313,30 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
-                        }
 
-                        // Persistent bottom controls: always uncovered & interactive while MetricDetailPanel is open
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            TimeMachine(
-                                time = currentTime,
-                                coordinates = coordinates,
-                                isAutoUpdate = isAutoUpdateEnabled,
-                                onTimeChange = vm::setTime,
-                                onAutoUpdateChange = vm::setAutoUpdateEnabled,
-                                onResetToNow = vm::resetToNow,
-                                lightPhasePreferences = appSettings.lightPhasePreferences,
-                            )
-                            Navbar(
-                                selectedIndex = pagerState.currentPage,
-                                onSelectTab = { index ->
-                                    activeDetail = null
-                                    coroutineScope.launch {
-                                        if (abs(index - pagerState.currentPage) <= 1) {
-                                            pagerState.animateScrollToPage(index)
-                                        } else {
-                                            pagerState.scrollToPage(index)
-                                        }
+                        // Persistent floating dock: always uncovered & interactive while MetricDetailPanel is open
+                        HeliosBottomDock(
+                            time = currentTime,
+                            coordinates = coordinates,
+                            isAutoUpdate = isAutoUpdateEnabled,
+                            onTimeChange = vm::setTime,
+                            onAutoUpdateChange = vm::setAutoUpdateEnabled,
+                            onResetToNow = vm::resetToNow,
+                            selectedIndex = pagerState.currentPage,
+                            onSelectTab = { index ->
+                                activeDetail = null
+                                coroutineScope.launch {
+                                    if (abs(index - pagerState.currentPage) <= 1) {
+                                        pagerState.animateScrollToPage(index)
+                                    } else {
+                                        pagerState.scrollToPage(index)
                                     }
-                                },
-                            )
-                        }
+                                }
+                            },
+                            lightPhasePreferences = appSettings.lightPhasePreferences,
+                            onDockHeightChange = { bottomDockHeight = it },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
                     }
 
                     SettingsBottomSheet(

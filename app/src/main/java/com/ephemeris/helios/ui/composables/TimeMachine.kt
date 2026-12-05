@@ -2,7 +2,16 @@ package com.ephemeris.helios.ui.composables
 
 import android.graphics.Bitmap
 import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.Orientation
@@ -13,14 +22,13 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,7 +38,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedToggleButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButtonDefaults
@@ -44,19 +51,27 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -67,9 +82,11 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.theme.ColorSchemeVariant
@@ -92,6 +109,7 @@ import kotlin.math.PI
 import kotlin.math.asin
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -104,6 +122,7 @@ fun TimeMachine(
     onAutoUpdateChange: (Boolean) -> Unit,
     onResetToNow: () -> Unit = { onAutoUpdateChange(true) },
     lightPhasePreferences: LightPhasePreferences = LightPhasePreferences(),
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val locale = LocalLocale.current.platformLocale
@@ -117,7 +136,7 @@ fun TimeMachine(
         DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a", locale)
     }
     val dayTickFormatter = remember(is24Hour, locale) {
-        DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h a", locale)
+        DateTimeFormatter.ofPattern(if (is24Hour) "HH" else "h a", locale)
     }
     val monthTickFormatter = remember(locale) { DateTimeFormatter.ofPattern("MMM", locale) }
     val yearTickFormatter = remember(locale) { DateTimeFormatter.ofPattern("yyyy", locale) }
@@ -128,7 +147,6 @@ fun TimeMachine(
     val timePart = time.format(timeFormatter)
     val dateString = "$dayOfWeek $datePart".replace(",", "").uppercase()
     val timeString = timePart.replace(",", "").uppercase()
-//    val dateTime = "$dayOfWeek $datePart \t $timePart".replace(",", "").uppercase()
     var selectedFilterType by remember { mutableStateOf<TimeMachineFilter>(TimeMachineFilter.Day) }
 
     // Picker states
@@ -138,7 +156,7 @@ fun TimeMachine(
     // Track active fling animation so Reset / Tap / Drag / Filter switch cancels it immediately
     var flingJob by remember { mutableStateOf<Job?>(null) }
 
-    val textMeasurer = rememberTextMeasurer(cacheSize = 32)
+    val textMeasurer = rememberTextMeasurer(cacheSize = 96)
     val latestTime by rememberUpdatedState(time)
 
     val isDark = isSystemInDarkTheme()
@@ -156,30 +174,29 @@ fun TimeMachine(
     TimePicker(
         time = time,
         showTimePicker = showTimePicker,
-        onShowTimePickerChange = {showTimePicker = it },
+        onShowTimePickerChange = { showTimePicker = it },
         onAutoUpdateChange = onAutoUpdateChange,
         onTimeChange = onTimeChange,
         context = context
     )
 
-    Surface(
-        modifier = Modifier
+    Column(
+        modifier = modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min),
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow, // was surfaceContainer
-        tonalElevation = 4.dp,
-        shadowElevation = 8.dp
+            .padding(top = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
+        // Date / Time / H-D-Y header row
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .height(42.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 4.dp, end = 8.dp)
-                    .height(48.dp)
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
             ) {
                 TextButton(
                     onClick = {
@@ -187,44 +204,64 @@ fun TimeMachine(
                         flingJob = null
                         showDatePicker = true
                     },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.align(Alignment.CenterStart),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = dateString,
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.sp,
+                            fontSize = 13.5.sp,
                         ),
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                TextButton(
-                    onClick = {
+            }
+
+            TextButton(
+                onClick = {
+                    flingJob?.cancel()
+                    flingJob = null
+                    showTimePicker = true
+                },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = timeString,
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LiveOrResetControl(
+                    isAutoUpdate = isAutoUpdate,
+                    isDark = isDark,
+                    color = MaterialTheme.colorScheme.primary,
+                    onResetToNow = {
                         flingJob?.cancel()
                         flingJob = null
-                        showTimePicker = true
+                        onResetToNow()
                     },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.align(Alignment.Center),
-                ) {
-                    Text(
-                        text = timeString,
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp),
+                )
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
                     TimeMachineFilter.entries.forEachIndexed { index, filter ->
                         OutlinedToggleButton(
@@ -245,200 +282,268 @@ fun TimeMachine(
                                 checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
                             ),
                             contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(32.dp) // Matching your previous FilterChip size
+                            modifier = Modifier.size(28.dp),
                         ) {
                             Text(
                                 text = stringResource(id = filter.label),
                                 textAlign = TextAlign.Center,
-                                fontSize = 13.sp
+                                fontSize = 12.sp,
                             )
                         }
                     }
                 }
             }
-            // Infinite Slider Canvas Block
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-            ) {
-                val sliderBackground = MaterialTheme.colorScheme.surfaceContainerHighest
-                val onSurface = MaterialTheme.colorScheme.onSurface
-                val primary = MaterialTheme.colorScheme.primary
-                val triangleIndicatorTop = MaterialTheme.colorScheme.surfaceContainerLow
-                val triangleIndicatorBottom = MaterialTheme.colorScheme.surfaceContainerLow
+        }
 
-                // Derive H/D/Y slider ticks & labels from the Light-mode seed via MaterialColorEngine:
-                // Light keeps crisp surfaceBright (tone 98) over the solar gradient; Dark steps down to
-                // glare-free onSurface (tone 90) for labels/major ticks and onSurfaceVariant (tone 80) for minor ticks.
-                val tickScheme = rememberSeedColorScheme(
-                    seedColor = MaterialColors.Gray50,
-                    isDark = isDark,
-                    variant = ColorSchemeVariant.NEUTRAL,
-                    harmonizeWith = primary,
+        // Rounded TimeMachine slider with notched top/bottom center triangles whose angled
+        // edges follow the outer border while their interior & base blend into the dock surface.
+        val sliderBorderColor = MaterialTheme.colorScheme.outlineVariant
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .padding(bottom = 2.dp)
+                .height(58.dp),
+        ) {
+            val sliderBackground = MaterialTheme.colorScheme.surfaceContainerHighest
+            val primary = MaterialTheme.colorScheme.primary
+
+            // Uniform label color across all H/D/Y slider modes with a dark glyph outline
+            // drawn behind each character so labels stay sharp over bright yellow midday phases
+            // while remaining clean over dark night/twilight phases. Ticks match sliderBorderColor.
+            val tickScheme = rememberSeedColorScheme(
+                seedColor = MaterialColors.Gray50,
+                isDark = isDark,
+                variant = ColorSchemeVariant.NEUTRAL,
+                harmonizeWith = primary,
+            )
+            val tickLabelColor = if (isDark) tickScheme.onSurface else tickScheme.surfaceBright
+            val labelOutlineColor = Color.Black.copy(alpha = 0.78f)
+            val baseTickStyle = MaterialTheme.typography.labelSmall
+            val labelStyle = remember(tickLabelColor, baseTickStyle) {
+                baseTickStyle.copy(
+                    color = tickLabelColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
-                val tickLabelColor = if (isDark) tickScheme.onSurface else tickScheme.surfaceBright
-                val majorTickColor = tickLabelColor
-                val minorTickColor = if (isDark) tickScheme.onSurfaceVariant else tickScheme.surfaceContainerLow
-                val baseTickStyle = MaterialTheme.typography.labelSmall
-                val textStyle = remember(tickLabelColor, baseTickStyle) {
-                    baseTickStyle.copy(
-                        color = tickLabelColor,
-                        fontSize = 11.sp,   // was 10.dp
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+            }
+            val boldLabelStyle = remember(labelStyle) {
+                labelStyle.copy(fontWeight = FontWeight.Bold)
+            }
 
-                val scope = rememberCoroutineScope()
-                val haptic = LocalHapticFeedback.current
-                val decay = rememberSplineBasedDecay<Float>()
+            val scope = rememberCoroutineScope()
+            val haptic = LocalHapticFeedback.current
+            val decay = rememberSplineBasedDecay<Float>()
 
-                var canvasWidth by remember { mutableFloatStateOf(1f) }
-                var timeAtDragStart by remember { mutableStateOf(latestTime) }
-                var accumulatedDrag by remember { mutableFloatStateOf(0f) }
-                val currentFilter by rememberUpdatedState(selectedFilterType)
-                val yearRibbonCache = remember { YearRibbonCache() }
+            var canvasWidth by remember { mutableFloatStateOf(1f) }
+            var timeAtDragStart by remember { mutableStateOf(latestTime) }
+            var accumulatedDrag by remember { mutableFloatStateOf(0f) }
+            val currentFilter by rememberUpdatedState(selectedFilterType)
+            val yearRibbonCache = remember { YearRibbonCache() }
+            val notchedBorderPath = remember { Path() }
 
-                val draggableState = rememberDraggableState { dragAmount ->
-                    accumulatedDrag += dragAmount
+            val draggableState = rememberDraggableState { dragAmount ->
+                accumulatedDrag += dragAmount
 
-                    if (currentFilter == TimeMachineFilter.Day) {
-                        // Continuous Drag (Day)
-                        val pixelsPerMinute = canvasWidth / (24f * 60f)
-                        val minutesToMove = (-accumulatedDrag / pixelsPerMinute).toInt()
+                if (currentFilter == TimeMachineFilter.Day) {
+                    // Continuous Drag (Day)
+                    val pixelsPerMinute = canvasWidth / (24f * 60f)
+                    val minutesToMove = (-accumulatedDrag / pixelsPerMinute).toInt()
 
-                        if (minutesToMove != 0) {
-                            val newTime = timeAtDragStart.plusMinutes(minutesToMove.toLong())
-                            onTimeChange(newTime)
+                    if (minutesToMove != 0) {
+                        val newTime = timeAtDragStart.plusMinutes(minutesToMove.toLong())
+                        onTimeChange(newTime)
 
-                            // Light haptic only when crossing into a new hour so we don't buzz constantly
-                            if (newTime.hour != timeAtDragStart.hour) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-
-                            timeAtDragStart = newTime
-                            accumulatedDrag += (minutesToMove * pixelsPerMinute)
-                        }
-                    } else {
-                        // Discrete Drag (Hour / Year)
-                        val pixelsPerStep = when (currentFilter) {
-                            TimeMachineFilter.Hour -> canvasWidth / 60f
-                            TimeMachineFilter.Year -> canvasWidth / 365f
-                            else -> 1f
-                        }
-
-                        val stepsToMove = (-accumulatedDrag / pixelsPerStep).toInt()
-
-                        if (stepsToMove != 0) {
-                            val newTime = when (currentFilter) {
-                                TimeMachineFilter.Hour -> timeAtDragStart.plusMinutes(stepsToMove.toLong())
-                                TimeMachineFilter.Year -> timeAtDragStart.plusDays(stepsToMove.toLong())
-                                else -> timeAtDragStart
-                            }
-                            onTimeChange(newTime)
-
-                            // Light haptic on every distinct step
+                        // Light haptic only when crossing into a new hour so we don't buzz constantly
+                        if (newTime.hour != timeAtDragStart.hour) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-
-                            timeAtDragStart = newTime
-                            accumulatedDrag += (stepsToMove * pixelsPerStep)
                         }
+
+                        timeAtDragStart = newTime
+                        accumulatedDrag += (minutesToMove * pixelsPerMinute)
+                    }
+                } else {
+                    // Discrete Drag (Hour / Year)
+                    val pixelsPerStep = when (currentFilter) {
+                        TimeMachineFilter.Hour -> canvasWidth / 60f
+                        TimeMachineFilter.Year -> canvasWidth / 365f
+                        else -> 1f
+                    }
+
+                    val stepsToMove = (-accumulatedDrag / pixelsPerStep).toInt()
+
+                    if (stepsToMove != 0) {
+                        val newTime = when (currentFilter) {
+                            TimeMachineFilter.Hour -> timeAtDragStart.plusMinutes(stepsToMove.toLong())
+                            TimeMachineFilter.Year -> timeAtDragStart.plusDays(stepsToMove.toLong())
+                            else -> timeAtDragStart
+                        }
+                        onTimeChange(newTime)
+
+                        // Light haptic on every distinct step
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+                        timeAtDragStart = newTime
+                        accumulatedDrag += (stepsToMove * pixelsPerStep)
                     }
                 }
+            }
 
-                Canvas(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .onSizeChanged { canvasWidth = it.width.toFloat() } // Capture width for the drag math
-                        // 1. Tap Gestures (Left/Right discrete stepping with Safety Buffer)
-                        .pointerInput(selectedFilterType) {
-                            detectTapGestures(
-                                onTap = { offset ->
-                                    val center = size.width / 2f
-                                    // Calculate the physical width of the triangle dead zone
-                                    val triHeight = 8.dp.toPx()
-                                    val triBaseHalf = triHeight * 2f // Base is 4x height, so half is 2x
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clipToBounds()
+                    .onSizeChanged { canvasWidth = it.width.toFloat() } // Capture width for the drag math
+                    // 1. Tap Gestures (Left/Right discrete stepping with Safety Buffer)
+                    .pointerInput(selectedFilterType) {
+                        detectTapGestures(
+                            onTap = { offset ->
+                                val center = size.width / 2f
+                                // Calculate the physical width of the triangle dead zone
+                                val triHeight = 8.dp.toPx()
+                                val triBaseHalf = triHeight * 2f // Base is 4x height, so half is 2x
 
-                                    // Safety Buffer: If the tap is within the center indicator rectangle, do nothing
-                                    if (offset.x >= center - triBaseHalf && offset.x <= center + triBaseHalf) {
-                                        return@detectTapGestures
-                                    }
-
-                                    flingJob?.cancel()
-                                    flingJob = null
-                                    onAutoUpdateChange(false)   // Pause live updating on interaction
-
-                                    // Check if the tap was on the left half or right half
-                                    val isLeftHalf = offset.x < center
-                                    val stepMultiplier = if (isLeftHalf) -1L else 1L
-
-                                    // Apply discrete 1-unit step
-                                    val newTime = when (selectedFilterType) {
-                                        TimeMachineFilter.Hour -> latestTime.plusMinutes(stepMultiplier)
-                                        TimeMachineFilter.Day -> latestTime.plusHours(stepMultiplier)
-                                        TimeMachineFilter.Year -> latestTime.plusDays(stepMultiplier)
-                                    }
-                                    onTimeChange(newTime)
-
-                                    // Haptic on successful tap
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                // Safety Buffer: If the tap is within the center indicator rectangle, do nothing
+                                if (offset.x >= center - triBaseHalf && offset.x <= center + triBaseHalf) {
+                                    return@detectTapGestures
                                 }
-                            )
-                        }
-                        // 2. Draggable & Fling Gestures
-                        .draggable(
-                            state = draggableState,
-                            orientation = Orientation.Horizontal,
-                            onDragStarted = {
+
                                 flingJob?.cancel()
                                 flingJob = null
-                                onAutoUpdateChange(false)
-                                timeAtDragStart = latestTime
-                                accumulatedDrag = 0f
-                            },
-                            onDragStopped = { velocity ->
-                                // Physics-based fling deceleration (tracked so Reset cancels it instantly)
-                                flingJob?.cancel()
-                                flingJob = scope.launch {
-                                    draggableState.drag { // suspends until the decay animation finishes
-                                        var lastValue = 0f
-                                        AnimationState(initialValue = 0f, initialVelocity = velocity)
-                                            .animateDecay(decay) {
-                                                val delta = value - lastValue
-                                                lastValue = value
-                                                dragBy(delta) // Feeds the animation delta back into rememberDraggableState
-                                            }
-                                    }
+                                onAutoUpdateChange(false)   // Pause live updating on interaction
+
+                                // Check if the tap was on the left half or right half
+                                val isLeftHalf = offset.x < center
+                                val stepMultiplier = if (isLeftHalf) -1L else 1L
+
+                                // Apply discrete 1-unit step
+                                val newTime = when (selectedFilterType) {
+                                    TimeMachineFilter.Hour -> latestTime.plusMinutes(stepMultiplier)
+                                    TimeMachineFilter.Day -> latestTime.plusHours(stepMultiplier)
+                                    TimeMachineFilter.Year -> latestTime.plusDays(stepMultiplier)
                                 }
+                                onTimeChange(newTime)
+
+                                // Haptic on successful tap
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         )
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    val center = w / 2f
-
-//                    // Draw Background
-//                    drawRect(
-////                        color = MaterialColors.Amber300,
-//                        color = sliderBackground,
-//                        size = size // refers to Canvas size
-//    //                    topLeft = Offset(10f, 10f), // Optional: starting point
-//    //                    size = Size(width = 50f, height = 50f) // Optional: specific dimensions
-//                    )
-
-                    // 3. Determine the visible time range on the canvas
-                    val millisPerPixel = when (selectedFilterType) {
-                        TimeMachineFilter.Hour -> Duration.ofHours(1).toMillis().toFloat() / w
-                        TimeMachineFilter.Day -> Duration.ofHours(24).toMillis().toFloat() / w
-                        TimeMachineFilter.Year -> Duration.ofDays(365).toMillis().toFloat() / w
                     }
+                    // 2. Draggable & Fling Gestures
+                    .draggable(
+                        state = draggableState,
+                        orientation = Orientation.Horizontal,
+                        onDragStarted = {
+                            flingJob?.cancel()
+                            flingJob = null
+                            onAutoUpdateChange(false)
+                            timeAtDragStart = latestTime
+                            accumulatedDrag = 0f
+                        },
+                        onDragStopped = { velocity ->
+                            // Physics-based fling deceleration (tracked so Reset cancels it instantly)
+                            flingJob?.cancel()
+                            flingJob = scope.launch {
+                                draggableState.drag { // suspends until the decay animation finishes
+                                    var lastValue = 0f
+                                    AnimationState(initialValue = 0f, initialVelocity = velocity)
+                                        .animateDecay(decay) {
+                                            val delta = value - lastValue
+                                            lastValue = value
+                                            dragBy(delta) // Feeds the animation delta back into rememberDraggableState
+                                        }
+                                }
+                            }
+                        }
+                    )
+            ) {
+                val w = size.width
+                val h = size.height
+                val center = w / 2f
+                val strokePx = 1.dp.toPx()
+                val halfStroke = strokePx / 2f
+                val radiusPx = (16.dp.toPx() - halfStroke).coerceAtLeast(0f)
+                val triHeight = 8.dp.toPx()
+                val triBaseHalf = (triHeight * 2f).coerceAtMost((w / 2f - halfStroke - radiusPx).coerceAtLeast(0f))
 
-                    // We can use the raw 'time' parameter here (not latestTime) so the UI redraws correctly
-                    // on recomposition when the ViewModel pushes the new state down
-                    val halfWidthMillis = (center * millisPerPixel).toLong()
-                    val startTime = time.minus(halfWidthMillis, ChronoUnit.MILLIS)
-                    val endTime = time.plus(halfWidthMillis, ChronoUnit.MILLIS)
+                // Build a single continuous rounded-rect outline with top and bottom center V-notches.
+                // Clipping the slider content to this path keeps the triangle interiors and horizontal
+                // bases transparent so they blend seamlessly into the dock background.
+                notchedBorderPath.reset()
+                notchedBorderPath.apply {
+                    moveTo(halfStroke + radiusPx, halfStroke)
+                    lineTo(center - triBaseHalf, halfStroke)
+                    lineTo(center, halfStroke + triHeight)
+                    lineTo(center + triBaseHalf, halfStroke)
+                    lineTo(w - halfStroke - radiusPx, halfStroke)
+                    arcTo(
+                        rect = Rect(
+                            left = w - halfStroke - 2f * radiusPx,
+                            top = halfStroke,
+                            right = w - halfStroke,
+                            bottom = halfStroke + 2f * radiusPx,
+                        ),
+                        startAngleDegrees = -90f,
+                        sweepAngleDegrees = 90f,
+                        forceMoveTo = false,
+                    )
+                    lineTo(w - halfStroke, h - halfStroke - radiusPx)
+                    arcTo(
+                        rect = Rect(
+                            left = w - halfStroke - 2f * radiusPx,
+                            top = h - halfStroke - 2f * radiusPx,
+                            right = w - halfStroke,
+                            bottom = h - halfStroke,
+                        ),
+                        startAngleDegrees = 0f,
+                        sweepAngleDegrees = 90f,
+                        forceMoveTo = false,
+                    )
+                    lineTo(center + triBaseHalf, h - halfStroke)
+                    lineTo(center, h - halfStroke - triHeight)
+                    lineTo(center - triBaseHalf, h - halfStroke)
+                    lineTo(halfStroke + radiusPx, h - halfStroke)
+                    arcTo(
+                        rect = Rect(
+                            left = halfStroke,
+                            top = h - halfStroke - 2f * radiusPx,
+                            right = halfStroke + 2f * radiusPx,
+                            bottom = h - halfStroke,
+                        ),
+                        startAngleDegrees = 90f,
+                        sweepAngleDegrees = 90f,
+                        forceMoveTo = false,
+                    )
+                    lineTo(halfStroke, halfStroke + radiusPx)
+                    arcTo(
+                        rect = Rect(
+                            left = halfStroke,
+                            top = halfStroke,
+                            right = halfStroke + 2f * radiusPx,
+                            bottom = halfStroke + 2f * radiusPx,
+                        ),
+                        startAngleDegrees = 180f,
+                        sweepAngleDegrees = 90f,
+                        forceMoveTo = false,
+                    )
+                    close()
+                }
 
+                // 3. Determine the visible time range on the canvas
+                val millisPerPixel = when (selectedFilterType) {
+                    TimeMachineFilter.Hour -> Duration.ofHours(1).toMillis().toFloat() / w
+                    TimeMachineFilter.Day -> Duration.ofHours(24).toMillis().toFloat() / w
+                    TimeMachineFilter.Year -> Duration.ofDays(365).toMillis().toFloat() / w
+                }
+
+                // We can use the raw 'time' parameter here (not latestTime) so the UI redraws correctly
+                // on recomposition when the ViewModel pushes the new state down
+                val halfWidthMillis = (center * millisPerPixel).toLong()
+                val startTime = time.minus(halfWidthMillis, ChronoUnit.MILLIS)
+                val endTime = time.plus(halfWidthMillis, ChronoUnit.MILLIS)
+
+                clipPath(notchedBorderPath) {
                     // Draw Background Gradient
                     if (coordinates != null) {
                         if (selectedFilterType == TimeMachineFilter.Year) {
@@ -527,9 +632,38 @@ fun TimeMachine(
                         drawRect(color = sliderBackground, size = size)
                     }
 
-                    // 4. Draw tick marks and labels based on the selected scale
+                    // 4. Draw tick marks (matching slider border color) and uniform outlined labels
                     val minorTickLen = 4.dp.toPx()
                     val majorTickLen = 8.dp.toPx()
+                    val labelOutlineStroke = Stroke(
+                        width = 2.2.dp.toPx(),
+                        join = StrokeJoin.Round,
+                    )
+
+                    fun drawOutlinedLabel(
+                        text: String,
+                        xCenter: Float,
+                        top: Float? = null,
+                        bold: Boolean = false,
+                    ): Int {
+                        val style = if (bold) boldLabelStyle else labelStyle
+                        val textResult = textMeasurer.measure(text, style)
+                        val y = top ?: ((h - textResult.size.height) / 2f)
+                        val topLeft = Offset(xCenter - (textResult.size.width / 2f), y)
+                        drawText(
+                            textLayoutResult = textResult,
+                            color = labelOutlineColor,
+                            topLeft = topLeft,
+                            drawStyle = labelOutlineStroke,
+                        )
+                        drawText(
+                            textLayoutResult = textResult,
+                            color = tickLabelColor,
+                            topLeft = topLeft,
+                            drawStyle = Fill,
+                        )
+                        return textResult.size.height
+                    }
 
                     when (selectedFilterType) {
                         TimeMachineFilter.Hour -> {
@@ -539,41 +673,35 @@ fun TimeMachine(
                                 val x = center + (offsetMillis / millisPerPixel)
                                 val isMajor = currentTick.minute % 10 == 0
 
-                                // Draw Top and Bottom ticks
+                                // Draw Top and Bottom ticks inside the 1.dp border
                                 val tickLen = if (isMajor) majorTickLen else minorTickLen
-                                val tickColor = if (isMajor) majorTickColor else minorTickColor
                                 drawLine(
-                                    tickColor,
-                                    Offset(x, 0f),
-                                    Offset(x, tickLen),
+                                    sliderBorderColor,
+                                    Offset(x, strokePx),
+                                    Offset(x, strokePx + tickLen),
                                     strokeWidth = 1.dp.toPx()
                                 )
                                 drawLine(
-                                    tickColor,
-                                    Offset(x, h),
-                                    Offset(x, h - tickLen),
+                                    sliderBorderColor,
+                                    Offset(x, h - strokePx),
+                                    Offset(x, h - strokePx - tickLen),
                                     strokeWidth = 1.dp.toPx()
                                 )
 
                                 if (isMajor) {
-                                    val timeStr = currentTick.format(hourTickFormatter)
-                                    val textResult = textMeasurer.measure(timeStr, textStyle)
-                                    // Centered horizontally on the tick line
-                                    drawText(
-                                        textLayoutResult = textResult,
-                                        topLeft = Offset(x - (textResult.size.width / 2f), tickLen + 2.dp.toPx())
+                                    val labelTop = strokePx + tickLen + 2.dp.toPx()
+                                    val timeHeight = drawOutlinedLabel(
+                                        text = currentTick.format(hourTickFormatter),
+                                        xCenter = x,
+                                        top = labelTop,
                                     )
 
                                     // Date on midnight
                                     if (currentTick.hour == 0 && currentTick.minute == 0) {
-                                        val dateStr = currentTick.format(shortDateFormatter)
-                                        val dateResult = textMeasurer.measure(dateStr, textStyle)
-                                        drawText(
-                                            textLayoutResult = dateResult,
-                                            topLeft = Offset(
-                                                x - (dateResult.size.width / 2f),   // Centered horizontally
-                                                tickLen + 2.dp.toPx() + textResult.size.height
-                                            )
+                                        drawOutlinedLabel(
+                                            text = currentTick.format(shortDateFormatter),
+                                            xCenter = x,
+                                            top = labelTop + timeHeight,
                                         )
                                     }
                                 }
@@ -587,19 +715,14 @@ fun TimeMachine(
                                 val offsetMillis = Duration.between(time, currentTick).toMillis()
                                 val x = center + (offsetMillis / millisPerPixel)
 
-                                drawLine(majorTickColor, Offset(x, 0f), Offset(x, majorTickLen), strokeWidth = 1.dp.toPx())
-                                drawLine(majorTickColor, Offset(x, h), Offset(x, h - majorTickLen), strokeWidth = 1.dp.toPx())
+                                drawLine(sliderBorderColor, Offset(x, strokePx), Offset(x, strokePx + majorTickLen), strokeWidth = 1.dp.toPx())
+                                drawLine(sliderBorderColor, Offset(x, h - strokePx), Offset(x, h - strokePx - majorTickLen), strokeWidth = 1.dp.toPx())
 
                                 val labelInterval = if (is24Hour) 2 else 3
                                 if (currentTick.hour % labelInterval == 0) {
-                                    val timeStr = currentTick.format(dayTickFormatter)
-                                    val textResult = textMeasurer.measure(timeStr, textStyle)
-                                    drawText(
-                                        textLayoutResult = textResult,
-                                        topLeft = Offset(
-                                            x - (textResult.size.width / 2f),   // Centered horizontally
-                                            (h - textResult.size.height) / 2f   // Centered vertically
-                                        )
+                                    drawOutlinedLabel(
+                                        text = currentTick.format(dayTickFormatter),
+                                        xCenter = x,
                                     )
                                 }
                                 currentTick = currentTick.plusHours(1)
@@ -607,97 +730,213 @@ fun TimeMachine(
                         }
 
                         TimeMachineFilter.Year -> {
+                            val monthTop = strokePx + majorTickLen + 2.dp.toPx()
                             var currentTick = startTime.withDayOfMonth(1).truncatedTo(ChronoUnit.DAYS)
                             while (!currentTick.isAfter(endTime)) {
                                 val offsetMillis = Duration.between(time, currentTick).toMillis()
                                 val x = center + (offsetMillis / millisPerPixel)
 
                                 drawLine(
-                                    majorTickColor,
-                                    Offset(x, 0f),
-                                    Offset(x, majorTickLen),
+                                    sliderBorderColor,
+                                    Offset(x, strokePx),
+                                    Offset(x, strokePx + majorTickLen),
                                     strokeWidth = 1.dp.toPx()
                                 )
                                 drawLine(
-                                    majorTickColor,
-                                    Offset(x, h),
-                                    Offset(x, h - majorTickLen),
+                                    sliderBorderColor,
+                                    Offset(x, h - strokePx),
+                                    Offset(x, h - strokePx - majorTickLen),
                                     strokeWidth = 1.dp.toPx()
                                 )
 
-                                val monthStr = currentTick.format(monthTickFormatter).uppercase()
-                                val textResult = textMeasurer.measure(monthStr, textStyle)
-                                drawText(
-                                    textLayoutResult = textResult,
-                                    topLeft = Offset(
-                                        x - (textResult.size.width / 2f),   // Centered horizontally
-                                        majorTickLen + 2.dp.toPx()
-                                    )
+                                val monthHeight = drawOutlinedLabel(
+                                    text = currentTick.format(monthTickFormatter).uppercase(),
+                                    xCenter = x,
+                                    top = monthTop,
                                 )
 
                                 if (currentTick.monthValue == 1) {
-                                    val yearStr = currentTick.format(yearTickFormatter)
-                                    val yearResult = textMeasurer.measure(
-                                        yearStr,
-                                        textStyle.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                    drawText(
-                                        textLayoutResult = yearResult,
-                                        topLeft = Offset(
-                                            x - (yearResult.size.width / 2f),   // Centered horizontally
-                                            majorTickLen + 2.dp.toPx() + textResult.size.height
-                                        )
+                                    drawOutlinedLabel(
+                                        text = currentTick.format(yearTickFormatter),
+                                        xCenter = x,
+                                        top = monthTop + monthHeight,
+                                        bold = true,
                                     )
                                 }
                                 currentTick = currentTick.plusMonths(1)
                             }
                         }
                     }
-
-                    // 5. Draw the Center Indicator Triangles (drawn last so they render on top)
-                    val triHeight = 8.dp.toPx()
-                    val triBaseHalf = triHeight * 2f
-
-                    val topTriangle = Path().apply {
-                        moveTo(center - triBaseHalf, 0f)
-                        lineTo(center + triBaseHalf, 0f)
-                        lineTo(center, triHeight)
-                        close()
-                    }
-                    drawPath(topTriangle, triangleIndicatorTop)
-
-                    val bottomTriangle = Path().apply {
-                        moveTo(center - triBaseHalf, h)
-                        lineTo(center + triBaseHalf, h)
-                        lineTo(center, h - triHeight)
-                        close()
-                    }
-                    drawPath(bottomTriangle, triangleIndicatorBottom)
                 }
 
-                if (!isAutoUpdate) {
+                // 5. Stroke the continuous rounded border + notched triangle edges
+                drawPath(
+                    path = notchedBorderPath,
+                    color = sliderBorderColor,
+                    style = Stroke(width = strokePx, join = StrokeJoin.Miter),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Occupies the flexible slot between the centered Time button and the H/D/Y toggle group.
+ * - In real-time mode ([isAutoUpdate] == true): renders a pulsing live dot right next to the
+ *   Time button (outside the button).
+ * - In time-machine mode ([isAutoUpdate] == false): smoothly morphs and glides that indicator
+ *   into a tonal circular Reset-to-Now button with border anchored at a fixed 12.dp to the left
+ *   of H (so Time length changes like 9:59 AM -> 10:00 AM never cause horizontal wobble).
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LiveOrResetControl(
+    isAutoUpdate: Boolean,
+    isDark: Boolean,
+    color: Color,
+    onResetToNow: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val morphProgress by animateFloatAsState(
+        targetValue = if (isAutoUpdate) 0f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.82f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "liveToResetMorph",
+    )
+    val t = morphProgress.coerceIn(0f, 1f)
+
+    Layout(
+        modifier = modifier,
+        content = {
+            val slotSize = lerp(18.dp, 28.dp, t)
+            Box(
+                modifier = Modifier.size(slotSize),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (t < 0.98f) {
+                    LivePulsingDot(
+                        color = color,
+                        isDark = isDark,
+                        morphOutFraction = t,
+                        isPulsing = isAutoUpdate,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
+
+                if (t > 0.02f) {
+                    val buttonAlpha = ((t - 0.1f) / 0.55f).coerceIn(0f, 1f)
+                    val buttonScale = 0.35f + 0.65f * t
+                    val iconRotation = -55f * (1f - t)
                     OutlinedIconButton(
                         onClick = {
-                            flingJob?.cancel()
-                            flingJob = null
-                            onResetToNow()
+                            if (!isAutoUpdate) {
+                                onResetToNow()
+                            }
                         },
                         modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(start = 8.dp),
+                            .requiredSize(28.dp)
+                            .graphicsLayer {
+                                scaleX = buttonScale
+                                scaleY = buttonScale
+                                alpha = buttonAlpha
+                            },
                         colors = IconButtonDefaults.outlinedIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = color,
                         ),
-                        border = IconButtonDefaults.outlinedIconButtonVibrantBorder(true)
+                        border = IconButtonDefaults.outlinedIconButtonVibrantBorder(true),
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_history),
                             contentDescription = "Restore Auto Time Update",
-                            tint = MaterialTheme.colorScheme.secondary
+                            tint = color,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .graphicsLayer {
+                                    rotationZ = iconRotation
+                                },
                         )
                     }
                 }
             }
+        },
+    ) { measurables, constraints ->
+        val placeable = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+
+        // Anchor Reset at a fixed distance from the H/D/Y group on the right so variable
+        // Time widths (e.g. 9:59 AM vs 10:00 AM) never shift the Reset button horizontally.
+        val resetGapFromHPx = 12.dp.roundToPx()
+        val resetX = (width - placeable.width - resetGapFromHPx).coerceAtLeast(0)
+        val x = (resetX * t).roundToInt()
+        val y = (height - placeable.height) / 2
+
+        layout(width, height) {
+            placeable.placeRelative(x, y)
+        }
+    }
+}
+
+@Composable
+private fun LivePulsingDot(
+    color: Color,
+    isDark: Boolean,
+    morphOutFraction: Float,
+    isPulsing: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val dotVisibility = (1f - morphOutFraction * 1.9f).coerceIn(0f, 1f)
+    val haloVisibility = (1f - morphOutFraction * 3.5f).coerceIn(0f, 1f)
+
+    // Keep the infinite transition active only while live and read its State inside Canvas
+    // so pulse frames only invalidate the draw phase (no recomposition of parent composables).
+    val pulseFractionState = if (isPulsing) {
+        val infiniteTransition = rememberInfiniteTransition(label = "liveDotPulse")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "livePulseProgress",
+        )
+    } else {
+        null
+    }
+
+    Canvas(modifier = modifier) {
+        val baseRadius = 3.75.dp.toPx()
+        val maxHaloRadius = 8.5.dp.toPx()
+
+        if (haloVisibility > 0f && pulseFractionState != null) {
+            val p = pulseFractionState.value
+            val haloRadius = baseRadius + (maxHaloRadius - baseRadius) * p
+            // Quadratic ease-out fade keeps the halo luminous longer before softening out,
+            // paired with a crisp outer pulse ring so dark mode reads just as clearly as light.
+            val fade = (1f - p * p) * haloVisibility
+            val fillAlpha = (if (isDark) 0.55f else 0.42f) * fade
+            val ringAlpha = (if (isDark) 0.85f else 0.55f) * fade
+            drawCircle(
+                color = color.copy(alpha = fillAlpha),
+                radius = haloRadius,
+            )
+            drawCircle(
+                color = color.copy(alpha = ringAlpha),
+                radius = haloRadius,
+                style = Stroke(width = 1.25.dp.toPx()),
+            )
+        }
+
+        if (dotVisibility > 0f) {
+            val coreScale = 1f + 0.55f * morphOutFraction
+            drawCircle(
+                color = color.copy(alpha = dotVisibility),
+                radius = baseRadius * coreScale,
+            )
         }
     }
 }

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.charts.EOT_FAST_COLOR
 import com.ephemeris.helios.ui.composables.charts.EOT_SLOW_COLOR
 import com.ephemeris.helios.ui.composables.charts.EllipticalOrbitChart
@@ -369,14 +370,14 @@ fun MetricDetailPanel(
                 }
             }
 
-            // Scrollable Detail Content (stops cleanly above TimeMachine)
+            // Scrollable Detail Content (clears floating bottom dock)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 16.dp),
+                    .padding(bottom = 16.dp + LocalBottomDockHeight.current),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 DetailControlsRow(
