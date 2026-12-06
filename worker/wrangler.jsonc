@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "helios-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-04-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "ANDROID_PACKAGE_NAME": "com.ephemeris.helios",
+    // Set to "false" before shipping to Google Play / App Store so ONLY Play Integrity / App Attest is accepted.
+    "ALLOW_DEBUG_AUTH": "true",
+    // Mapbox temporary tk.* token lifetime (hard-capped at 3600s = 1 hour by Mapbox).
+    "MAPBOX_TOKEN_TTL_SECONDS": "3600",
+    // Cloudflare edge cache TTL for WeatherAPI responses (900s = 15 minutes).
+    "WEATHER_CACHE_TTL_SECONDS": "900"
+  }
+}

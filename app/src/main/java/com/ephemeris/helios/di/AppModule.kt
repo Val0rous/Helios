@@ -1,7 +1,9 @@
 package com.ephemeris.helios.di
 
 import com.ephemeris.helios.data.EphemerisRepository
+import com.ephemeris.helios.data.HeliosBackendClient
 import com.ephemeris.helios.data.LocationRepository
+import com.ephemeris.helios.data.MapboxTokenRepository
 import com.ephemeris.helios.data.TimeRepository
 import com.ephemeris.helios.data.WeatherRepository
 import com.ephemeris.helios.ui.theme.MaterialColorEngine
@@ -30,6 +32,10 @@ val appModule = module {
     singleOf(::LocationService)
     singleOf(::AltitudeCorrector)
     singleOf(::MaterialColorEngine)
+
+    // Backend proxy client & short-lived token management
+    singleOf(::HeliosBackendClient)
+    singleOf(::MapboxTokenRepository)
 
     // Shared app-wide singleton repositories
     singleOf(::LocationRepository)

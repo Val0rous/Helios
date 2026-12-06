@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,11 +7,29 @@ plugins {
     alias(libs.plugins.google.android.secrets)
 }
 
+val localSecrets = Properties().apply {
+    val file = rootProject.file("secrets.properties")
+    if (file.isFile) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun secretProp(name: String): String =
+    localSecrets.getProperty(name)?.trim()?.removeSurrounding("\"") ?: ""
+
+fun escapeBuildConfigString(value: String): String =
+    value.replace("\\", "\\\\").replace("\"", "\\\"")
+
 secrets {
     propertiesFileName = "secrets.properties"
-    // Never compile build-time or non-Android tokens into Android BuildConfig/APK
+    // Never compile build-time, non-Android, or debug-only tokens into every BuildConfig
     ignoreList.add("MAPBOX_DOWNLOADS_TOKEN")
     ignoreList.add("MAPS_API_KEY_IOS")
+    ignoreList.add("CLOUDFLARE_WORKER_URL")
+    ignoreList.add("CLOUDFLARE_DEV_APP_SECRET")
+    ignoreList.add("HELIOS_WORKER_URL")
+    ignoreList.add("HELIOS_WORKER_DEV_SECRET")
+    ignoreList.add("PLAY_CLOUD_PROJECT_NUMBER")
 }
 
 android {
@@ -28,10 +48,30 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField(
+            "String",
+            "HELIOS_WORKER_URL",
+            "\"${escapeBuildConfigString(secretProp("CLOUDFLARE_WORKER_URL").ifEmpty { secretProp("HELIOS_WORKER_URL") })}\""
+        )
+        buildConfigField(
+            "long",
+            "PLAY_CLOUD_PROJECT_NUMBER",
+            "${secretProp("PLAY_CLOUD_PROJECT_NUMBER").toLongOrNull() ?: 0L}L"
+        )
     }
 
     buildTypes {
+        debug {
+            // Debug-only shared secret for sideloaded local builds (never present in release APKs)
+            buildConfigField(
+                "String",
+                "HELIOS_WORKER_DEV_SECRET",
+                "\"${escapeBuildConfigString(secretProp("CLOUDFLARE_DEV_APP_SECRET").ifEmpty { secretProp("HELIOS_WORKER_DEV_SECRET") })}\""
+            )
+        }
         release {
+            buildConfigField("String", "HELIOS_WORKER_DEV_SECRET", "\"\"")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -74,6 +114,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.bundles.gpsmaps)
+    implementation(libs.play.integrity)
     implementation(libs.material.icons.extended)
     implementation(libs.bundles.mapbox)
     implementation(platform(libs.koin.bom))

@@ -1,20 +1,33 @@
 package com.ephemeris.helios.ui.composables.maps
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
-import com.ephemeris.helios.BuildConfig
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ephemeris.helios.data.MapboxTokenRepository
+import com.ephemeris.helios.data.MapboxTokenState
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.location.Coordinates
 import com.google.android.gms.maps.model.LatLng
@@ -41,6 +54,8 @@ import com.mapbox.maps.extension.style.sources.generated.rasterDemSource
 import com.mapbox.maps.extension.style.terrain.generated.setTerrain
 import com.mapbox.maps.extension.style.terrain.generated.terrain
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
 import kotlin.math.sqrt
 
 @OptIn(MapboxExperimental::class)
@@ -53,10 +68,62 @@ fun FullscreenShadeMap(
     modifier: Modifier = Modifier
 ) {
     val isDarkTheme = isSystemInDarkTheme()
+    val mapboxTokenRepository: MapboxTokenRepository = koinInject()
+    val tokenState by mapboxTokenRepository.tokenState.collectAsStateWithLifecycle()
+    val coroutineScope = rememberCoroutineScope()
 
-    // READ DIRECTLY FROM BUILD CONFIG
-    // The Secrets Plugin pulls this from secrets.properties during compilation!
-    MapboxOptions.accessToken = BuildConfig.MAPBOX_PUBLIC_TOKEN
+    // Mint/refresh a 1-hour temporary Mapbox tk.* token via Helios Cloudflare Worker
+    LaunchedEffect(Unit) {
+        mapboxTokenRepository.ensureValidToken()
+    }
+
+    // Keep MapboxOptions.accessToken fresh while ShadeMap stays open across token expiry
+    val readyToken = tokenState as? MapboxTokenState.Ready
+    LaunchedEffect(readyToken?.expiresAtEpochMs) {
+        val state = readyToken ?: return@LaunchedEffect
+        MapboxOptions.accessToken = state.token
+        if (state.expiresAtEpochMs != Long.MAX_VALUE) {
+            val delayMs = (state.expiresAtEpochMs - System.currentTimeMillis() - 5 * 60 * 1000L)
+                .coerceAtLeast(30_000L)
+            delay(delayMs)
+            mapboxTokenRepository.ensureValidToken(forceRefresh = true)
+        }
+    }
+
+    if (readyToken == null) {
+        Box(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (val state = tokenState) {
+                is MapboxTokenState.Error -> Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(24.dp),
+                ) {
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Button(
+                        onClick = {
+                            coroutineScope.launch {
+                                mapboxTokenRepository.ensureValidToken(forceRefresh = true)
+                            }
+                        },
+                    ) {
+                        Text("Retry")
+                    }
+                }
+                else -> CircularProgressIndicator()
+            }
+        }
+        return
+    }
+
+    MapboxOptions.accessToken = readyToken.token
 
     // Initial Camera Setup
     val mapViewportState = rememberMapViewportState {

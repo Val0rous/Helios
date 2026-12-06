@@ -56,12 +56,13 @@ class WeatherRepository(
     private val locationRepository: LocationRepository,
     private val timeRepository: TimeRepository,
     settingsDataStore: SettingsDataStore,
+    private val backendClient: HeliosBackendClient,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val fetchMutex = Mutex()
 
-    private val apiKey: String = BuildConfig.WEATHER_API_KEY.trim()
-    val hasApiKey: Boolean = apiKey.isNotEmpty()
+    private val directApiKey: String = BuildConfig.WEATHER_API_KEY.trim()
+    val hasApiKey: Boolean = backendClient.isConfigured || directApiKey.isNotEmpty()
 
     private val _weatherState = MutableStateFlow<WeatherState>(
         if (hasApiKey) WeatherState.Idle else WeatherState.MissingApiKey,
@@ -184,11 +185,18 @@ class WeatherRepository(
             }
 
             _weatherState.value = WeatherState.Loading(previous = existing)
-            val result = WeatherApiClient.fetchForecast(
-                apiKey = apiKey,
-                latitude = coords.latitude,
-                longitude = coords.longitude,
-            )
+            val result = if (backendClient.isConfigured) {
+                backendClient.fetchWeatherForecast(
+                    latitude = coords.latitude,
+                    longitude = coords.longitude,
+                )
+            } else {
+                WeatherApiClient.fetchForecast(
+                    apiKey = directApiKey,
+                    latitude = coords.latitude,
+                    longitude = coords.longitude,
+                )
+            }
             result.fold(
                 onSuccess = { snapshot ->
                     _weatherState.value = WeatherState.Ready(snapshot)

@@ -1,7 +1,6 @@
 package com.ephemeris.helios.data
 
 import android.location.Location
-import com.ephemeris.helios.BuildConfig
 import com.ephemeris.helios.utils.GpsEvent
 import com.ephemeris.helios.utils.LocationService
 import com.ephemeris.helios.utils.LocationStatus
@@ -41,6 +40,7 @@ class LocationRepository(
     private val geocodingEngine: NativeGeocodingEngine,
     private val locationService: LocationService,
     private val altitudeCorrector: AltitudeCorrector,
+    private val mapboxTokenRepository: MapboxTokenRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -166,10 +166,11 @@ class LocationRepository(
 
                 val altitudeDeferred = async {
                     if (fetchAltitude) {
+                        val mapboxToken = mapboxTokenRepository.ensureValidToken().orEmpty()
                         MapboxElevationEngine.getElevation(
                             lat = newCoordinates.latitude,
                             lon = newCoordinates.longitude,
-                            accessToken = BuildConfig.MAPBOX_PUBLIC_TOKEN,
+                            accessToken = mapboxToken,
                         ).round(1) ?: newCoordinates.altitude
                     } else {
                         newCoordinates.altitude

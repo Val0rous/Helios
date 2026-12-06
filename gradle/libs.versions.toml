@@ -17,6 +17,7 @@ material3 = "1.5.0"
 material-components = "1.14.0"
 play-services-location = "21.4.0"
 play-services-maps = "20.1.0"
+play-integrity = "1.6.0"
 maps-compose = "9.0.1"
 material-icons-extended = "1.7.8"
 secretsPlugin = "2.0.1"
@@ -56,6 +57,7 @@ koin-androidx-compose = { module = "io.insert-koin:koin-androidx-compose" }
 koin-androidx-compose-navigation = { module = "io.insert-koin:koin-androidx-compose-navigation" }
 
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "play-services-location" }
+play-integrity = { group = "com.google.android.play", name = "integrity", version.ref = "play-integrity" }
 # Google Maps
 play-services-maps = { group = "com.google.android.gms", name = "play-services-maps", version.ref = "play-services-maps" }
 maps-compose = { group = "com.google.maps.android", name = "maps-compose", version.ref = "maps-compose" }

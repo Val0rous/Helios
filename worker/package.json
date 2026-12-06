@@ -1,0 +1,17 @@
+{
+  "name": "helios-api-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Worker for Helios: WeatherAPI proxy/cache + 1h Mapbox temporary token minter + app integrity verification",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "tail": "wrangler tail"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "typescript": "^5.8.2",
+    "wrangler": "^4.171.0"
+  }
+}
