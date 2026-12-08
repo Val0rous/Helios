@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 
 @Composable
 fun DatePicker(
@@ -40,6 +41,7 @@ fun DatePicker(
                         val newTime = time.withYear(selectedDate.year)
                             .withMonth(selectedDate.monthValue)
                             .withDayOfMonth(selectedDate.dayOfMonth)
+                            .truncatedTo(ChronoUnit.MINUTES)
 
                         onShowDatePickerChange(false)
                         onAutoUpdateChange(false)

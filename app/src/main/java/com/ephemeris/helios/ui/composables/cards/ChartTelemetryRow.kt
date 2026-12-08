@@ -2,6 +2,7 @@ package com.ephemeris.helios.ui.composables.cards
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
@@ -80,7 +82,7 @@ internal val CompactLineHeightStyle = LineHeightStyle(
     trim = LineHeightStyle.Trim.Both,
 )
 
-private fun formatTelemetryAltitude(altitudeDeg: Double, locale: Locale): String {
+internal fun formatTelemetryAltitude(altitudeDeg: Double, locale: Locale): String {
     if (altitudeDeg.isNaN()) return "--°"
     val rounded = (altitudeDeg * 10.0).roundToInt() / 10.0
     val safe = if (abs(rounded) < 0.05) 0.0 else rounded
@@ -181,6 +183,9 @@ fun ChartTelemetryRow(
     showBodyIcon: Boolean = true,
     collapseFraction: Float = 0f,
     drawBottomDivider: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    border: BorderStroke? = null,
+    shadowElevation: Dp = 0.dp,
 ) {
     val t = collapseFraction.coerceIn(0f, 1f)
     val locale = LocalLocale.current.platformLocale
@@ -258,7 +263,7 @@ fun ChartTelemetryRow(
     }
 
     val rowHeight = lerpDp(ExpandedTelemetryRowHeight, CollapsedTelemetryRowHeight, t)
-    val containerColor = lerpColor(colorScheme.surface, colorScheme.surfaceContainer, t)
+    val resolvedContainerColor = lerpColor(containerColor, colorScheme.surfaceContainer, t)
     val horizontalPadding = lerpDp(10.dp, 0.dp, t)
     val verticalPadding = lerpDp(6.dp, 4.dp, t)
     val bodyBoxSize = lerpDp(32.dp, 22.dp, t)
@@ -277,7 +282,9 @@ fun ChartTelemetryRow(
 
     Surface(
         shape = shape,
-        color = containerColor,
+        color = resolvedContainerColor,
+        border = border,
+        shadowElevation = shadowElevation,
         modifier = modifier
             .fillMaxWidth()
             .height(rowHeight)
@@ -933,6 +940,10 @@ fun RiseSetTelemetryStrip(
     events: List<RiseSetEvent>,
     modifier: Modifier = Modifier,
     isUpAllDay: Boolean = false,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    border: BorderStroke? = null,
+    shadowElevation: Dp = 0.dp,
+    bottomCornerRadius: Dp = 12.dp,
 ) {
     val customColors = LocalCustomColors.current
     val bodyAccent = when (body) {
@@ -952,10 +963,12 @@ fun RiseSetTelemetryStrip(
                 shape = RoundedCornerShape(
                     topStart = 5.dp,
                     topEnd = 5.dp,
-                    bottomStart = 12.dp,
-                    bottomEnd = 12.dp,
+                    bottomStart = bottomCornerRadius,
+                    bottomEnd = bottomCornerRadius,
                 ),
-                color = MaterialTheme.colorScheme.surface,
+                color = containerColor,
+                border = border,
+                shadowElevation = shadowElevation,
                 modifier = modifier
                     .fillMaxWidth()
                     .height(RiseSetStripHeight),
@@ -1025,9 +1038,12 @@ fun RiseSetTelemetryStrip(
                     shape = RoundedCornerShape(
                         topStart = 5.dp,
                         topEnd = 5.dp,
-                        bottomStart = 12.dp,
+                        bottomStart = bottomCornerRadius,
                         bottomEnd = 5.dp,
                     ),
+                    containerColor = containerColor,
+                    border = border,
+                    shadowElevation = shadowElevation,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
@@ -1037,9 +1053,11 @@ fun RiseSetTelemetryStrip(
                         topStart = 5.dp,
                         topEnd = 5.dp,
                         bottomStart = 5.dp,
-                        bottomEnd = 12.dp,
+                        bottomEnd = bottomCornerRadius,
                     ),
-                    color = MaterialTheme.colorScheme.surface,
+                    color = containerColor,
+                    border = border,
+                    shadowElevation = shadowElevation,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
@@ -1089,9 +1107,12 @@ fun RiseSetTelemetryStrip(
                     shape = RoundedCornerShape(
                         topStart = 5.dp,
                         topEnd = 5.dp,
-                        bottomStart = 12.dp,
+                        bottomStart = bottomCornerRadius,
                         bottomEnd = 5.dp,
                     ),
+                    containerColor = containerColor,
+                    border = border,
+                    shadowElevation = shadowElevation,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
@@ -1104,8 +1125,11 @@ fun RiseSetTelemetryStrip(
                         topStart = 5.dp,
                         topEnd = 5.dp,
                         bottomStart = 5.dp,
-                        bottomEnd = 12.dp,
+                        bottomEnd = bottomCornerRadius,
                     ),
+                    containerColor = containerColor,
+                    border = border,
+                    shadowElevation = shadowElevation,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
@@ -1126,14 +1150,14 @@ fun RiseSetTelemetryStrip(
                         0 -> RoundedCornerShape(
                             topStart = 5.dp,
                             topEnd = 5.dp,
-                            bottomStart = 12.dp,
+                            bottomStart = bottomCornerRadius,
                             bottomEnd = 5.dp,
                         )
                         visibleEvents.lastIndex -> RoundedCornerShape(
                             topStart = 5.dp,
                             topEnd = 5.dp,
                             bottomStart = 5.dp,
-                            bottomEnd = 12.dp,
+                            bottomEnd = bottomCornerRadius,
                         )
                         else -> RoundedCornerShape(5.dp)
                     }
@@ -1142,6 +1166,9 @@ fun RiseSetTelemetryStrip(
                         event = event,
                         bodyAccent = bodyAccent,
                         shape = pillShape,
+                        containerColor = containerColor,
+                        border = border,
+                        shadowElevation = shadowElevation,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -1159,6 +1186,9 @@ private fun RiseSetTelemetryPill(
     bodyAccent: Color,
     shape: Shape,
     modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    border: BorderStroke? = null,
+    shadowElevation: Dp = 0.dp,
 ) {
     val locale = LocalLocale.current.platformLocale
     val iconRes = if (event.isRise) R.drawable.ic_arrow_upward_alt else R.drawable.ic_arrow_downward_alt
@@ -1178,7 +1208,9 @@ private fun RiseSetTelemetryPill(
 
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surface,
+        color = containerColor,
+        border = border,
+        shadowElevation = shadowElevation,
         modifier = modifier
             .height(RiseSetStripHeight)
             .semantics(mergeDescendants = true) {
@@ -1265,6 +1297,9 @@ private fun CompactTripleRiseSetPill(
     bodyAccent: Color,
     shape: Shape,
     modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    border: BorderStroke? = null,
+    shadowElevation: Dp = 0.dp,
 ) {
     val locale = LocalLocale.current.platformLocale
     val iconRes = if (event.isRise) R.drawable.ic_arrow_upward_alt else R.drawable.ic_arrow_downward_alt
@@ -1284,7 +1319,9 @@ private fun CompactTripleRiseSetPill(
 
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surface,
+        color = containerColor,
+        border = border,
+        shadowElevation = shadowElevation,
         modifier = modifier
             .height(RiseSetStripHeight)
             .semantics(mergeDescendants = true) {

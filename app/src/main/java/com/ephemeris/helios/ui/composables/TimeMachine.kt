@@ -417,11 +417,12 @@ fun TimeMachine(
                                 val isLeftHalf = offset.x < center
                                 val stepMultiplier = if (isLeftHalf) -1L else 1L
 
-                                // Apply discrete 1-unit step
+                                // Apply discrete 1-unit step snapped to whole minutes so ticks stay aligned
+                                val baseTime = latestTime.truncatedTo(ChronoUnit.MINUTES)
                                 val newTime = when (selectedFilterType) {
-                                    TimeMachineFilter.Hour -> latestTime.plusMinutes(stepMultiplier)
-                                    TimeMachineFilter.Day -> latestTime.plusHours(stepMultiplier)
-                                    TimeMachineFilter.Year -> latestTime.plusDays(stepMultiplier)
+                                    TimeMachineFilter.Hour -> baseTime.plusMinutes(stepMultiplier)
+                                    TimeMachineFilter.Day -> baseTime.plusHours(stepMultiplier)
+                                    TimeMachineFilter.Year -> baseTime.plusDays(stepMultiplier)
                                 }
                                 onTimeChange(newTime)
 
@@ -438,7 +439,7 @@ fun TimeMachine(
                             flingJob?.cancel()
                             flingJob = null
                             onAutoUpdateChange(false)
-                            timeAtDragStart = latestTime
+                            timeAtDragStart = latestTime.truncatedTo(ChronoUnit.MINUTES)
                             accumulatedDrag = 0f
                         },
                         onDragStopped = { velocity ->

@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.ephemeris.helios.R
 import com.ephemeris.helios.utils.LocalIs24HourFormat
 import java.time.ZonedDateTime
-import kotlin.math.exp
+import java.time.temporal.ChronoUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,7 +97,7 @@ fun TimePicker(
                 TextButton(onClick = {
                     val newTime = time.withHour(timePickerState.hour)
                         .withMinute(timePickerState.minute)
-                        .withSecond(0) // Optionally reset seconds
+                        .truncatedTo(ChronoUnit.MINUTES)
 
                     onShowTimePickerChange(false)
                     onAutoUpdateChange(false)

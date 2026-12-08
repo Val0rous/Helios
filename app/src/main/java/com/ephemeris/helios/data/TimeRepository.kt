@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -71,7 +72,7 @@ class TimeRepository(
                     _currentTime.value = if (_isAutoUpdateEnabled.value) {
                         ZonedDateTime.now(newZone)
                     } else {
-                        _currentTime.value.withZoneSameInstant(newZone)
+                        _currentTime.value.withZoneSameInstant(newZone).truncatedTo(ChronoUnit.MINUTES)
                     }
                 }
             }
@@ -81,7 +82,11 @@ class TimeRepository(
     private fun parseZoneIdOrNull(id: String): ZoneId? = runCatching { ZoneId.of(id) }.getOrNull()
 
     fun setTime(newTime: ZonedDateTime) {
-        _currentTime.value = newTime
+        _currentTime.value = if (_isAutoUpdateEnabled.value) {
+            newTime
+        } else {
+            newTime.truncatedTo(ChronoUnit.MINUTES)
+        }
     }
 
     /**
@@ -89,7 +94,7 @@ class TimeRepository(
      */
     fun travelTo(newTime: ZonedDateTime) {
         _isAutoUpdateEnabled.value = false
-        _currentTime.value = newTime
+        _currentTime.value = newTime.truncatedTo(ChronoUnit.MINUTES)
     }
 
     fun setAutoUpdateEnabled(enabled: Boolean) {
@@ -97,6 +102,7 @@ class TimeRepository(
             resetToNow()
         } else {
             _isAutoUpdateEnabled.value = false
+            _currentTime.value = _currentTime.value.truncatedTo(ChronoUnit.MINUTES)
         }
     }
 
