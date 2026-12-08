@@ -1,0 +1,34 @@
+title = "Helios Secret Scanning Configuration"
+
+[extend]
+# Inherit all built-in gitleaks rules (Google Cloud AIza keys, GCP service accounts, AWS, GitHub, etc.)
+useDefault = true
+
+[[rules]]
+id = "helios-mapbox-token"
+description = "Mapbox public, secret, or temporary access token"
+regex = '''\b(?:pk|sk|tk)\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b'''
+tags = ["mapbox", "key"]
+
+[[rules]]
+id = "helios-weatherapi-key"
+description = "WeatherAPI.com API key assignment"
+regex = '''(?i)WEATHER_API_KEY\s*[:=]\s*["']?[0-9a-f]{24,64}["']?'''
+tags = ["weatherapi", "key"]
+
+[[rules]]
+id = "helios-cloudflare-dev-secret"
+description = "Helios Cloudflare Worker shared dev secret assignment"
+regex = '''(?i)(?:CLOUDFLARE_DEV_APP_SECRET|HELIOS_WORKER_DEV_SECRET|DEV_APP_SECRET)\s*[:=]\s*["']?[0-9a-f]{32,128}["']?'''
+tags = ["cloudflare", "secret"]
+
+[allowlist]
+description = "Ignore generated build artifacts, lockfiles, and gitleaks config itself"
+paths = [
+    '''^\.gitleaks\.toml$''',
+    '''^worker/package-lock\.json$''',
+    '''^worker/node_modules/''',
+    '''^worker/\.wrangler/''',
+    '''^app/build/''',
+    '''^\.gradle/''',
+]

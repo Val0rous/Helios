@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Ensure Homebrew binaries are discoverable when committing from Android Studio GUI on macOS
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# Layer 1: Hard-block sensitive local files from ever being staged (even via `git add -f`)
+BLOCKED_PATTERN='(^|/)(secrets\.properties|local\.properties|\.dev\.vars(\..*)?|.*\.keystore|.*\.jks|.*service[-_]?account.*\.json)$'
+STAGED_BLOCKED=$(git diff --cached --name-only --diff-filter=ACM | grep -E "$BLOCKED_PATTERN" || true)
+
+if [ -n "$STAGED_BLOCKED" ]; then
+    echo ""
+    echo "ERROR: Refusing to commit sensitive local file(s):"
+    echo "$STAGED_BLOCKED" | sed 's/^/  - /'
+    echo "Unstage them with: git reset HEAD <file>"
+    echo ""
+    exit 1
+fi
+
+# Layer 2: Scan staged diff with gitleaks
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo ""
+    echo "ERROR: gitleaks is not installed (required by Helios pre-commit hook)."
+    echo "Install it with: brew install gitleaks"
+    echo ""
+    exit 1
+fi
+
+gitleaks git --pre-commit --staged --redact --verbose
