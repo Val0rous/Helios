@@ -412,11 +412,11 @@ fun FullscreenShadeMap(
                         delay(0L)
                     }
 
-                    // 1. 3D terrain mesh (tileSize = 514 matches mapbox-terrain-dem-v1 1px tile padding)
+                    // 1. 3D terrain mesh (512px logical tile grid for mapbox-terrain-dem-v1)
                     style.addSource(
                         rasterDemSource(DEM_SOURCE_ID) {
                             url("mapbox://mapbox.mapbox-terrain-dem-v1")
-                            tileSize(514)
+                            tileSize(512)
                             maxzoom(14)
                         },
                     )

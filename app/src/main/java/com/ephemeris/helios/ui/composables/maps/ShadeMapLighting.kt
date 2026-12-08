@@ -143,12 +143,12 @@ private val LIGHTING_KEYFRAMES = listOf(
         buildingShadowColor = Color(0xFF232248),
         hillshadeShadowColor = Color(0xFF26254A),
         hillshadeHighlightColor = Color(0xFFF08874),
-        hillshadeExaggeration = 0.30,
+        hillshadeExaggeration = 0.28,
     ),
     LightingKeyframe(
         altitudeDeg = 1.2,
-        sunColor = Color(0xFFFF7242),
-        directIntensity = 1.08,
+        sunColor = Color(0xFFFF6F3C),
+        directIntensity = 0.84,
         ambientColor = Color(0xFF9C97CE),
         ambientIntensity = 0.36,
         buildingColor = Color(0xFFE7B099),
@@ -157,12 +157,12 @@ private val LIGHTING_KEYFRAMES = listOf(
         buildingShadowColor = Color(0xFF24244C),
         hillshadeShadowColor = Color(0xFF28264C),
         hillshadeHighlightColor = Color(0xFFFF906B),
-        hillshadeExaggeration = 0.42,
+        hillshadeExaggeration = 0.36,
     ),
     LightingKeyframe(
         altitudeDeg = 4.5,
-        sunColor = Color(0xFFFFA152),
-        directIntensity = 1.42,
+        sunColor = Color(0xFFFF9C47),
+        directIntensity = 0.98,
         ambientColor = Color(0xFFAAB4DF),
         ambientIntensity = 0.35,
         buildingColor = Color(0xFFF2CAA2),
@@ -171,12 +171,12 @@ private val LIGHTING_KEYFRAMES = listOf(
         buildingShadowColor = Color(0xFF22274E),
         hillshadeShadowColor = Color(0xFF272A4D),
         hillshadeHighlightColor = Color(0xFFFFB570),
-        hillshadeExaggeration = 0.54,
+        hillshadeExaggeration = 0.42,
     ),
     LightingKeyframe(
         altitudeDeg = 10.0,
-        sunColor = Color(0xFFFFD48E),
-        directIntensity = 1.24,
+        sunColor = Color(0xFFFFD082),
+        directIntensity = 0.94,
         ambientColor = Color(0xFFBCD0F2),
         ambientIntensity = 0.36,
         buildingColor = Color(0xFFF3E1C6),
@@ -185,12 +185,15 @@ private val LIGHTING_KEYFRAMES = listOf(
         buildingShadowColor = Color(0xFF1E2A4D),
         hillshadeShadowColor = Color(0xFF242F4C),
         hillshadeHighlightColor = Color(0xFFFFDDA4),
-        hillshadeExaggeration = 0.56,
+        // Stay strictly below 0.46 across all altitudes: Mapbox's hillshade.fragment.glsl computes
+        // (pow(base, slope) - 1) / (pow(base, maxValue) - 1) where base = 1.875 - intensity * 1.75;
+        // near intensity = 0.50 (base -> 1.0), mobile FP16 GPUs evaluate 0.0/0.0 = NaN ground patchwork!
+        hillshadeExaggeration = 0.44,
     ),
     LightingKeyframe(
         altitudeDeg = 20.0,
         sunColor = Color(0xFFFFF4DF),
-        directIntensity = 0.96,
+        directIntensity = 0.86,
         ambientColor = Color(0xFFD0E0FF),
         ambientIntensity = 0.37,
         buildingColor = Color(0xFFEEE8DF),
@@ -199,7 +202,7 @@ private val LIGHTING_KEYFRAMES = listOf(
         buildingShadowColor = Color(0xFF1C2C4B),
         hillshadeShadowColor = Color(0xFF25344A),
         hillshadeHighlightColor = Color(0xFFFFF6E3),
-        hillshadeExaggeration = 0.50,
+        hillshadeExaggeration = 0.40,
     ),
     LightingKeyframe(
         altitudeDeg = 45.0,
@@ -213,7 +216,7 @@ private val LIGHTING_KEYFRAMES = listOf(
         buildingShadowColor = Color(0xFF1A2B48),
         hillshadeShadowColor = Color(0xFF263549),
         hillshadeHighlightColor = Color(0xFFFFFDF7),
-        hillshadeExaggeration = 0.44,
+        hillshadeExaggeration = 0.36,
     ),
 )
 

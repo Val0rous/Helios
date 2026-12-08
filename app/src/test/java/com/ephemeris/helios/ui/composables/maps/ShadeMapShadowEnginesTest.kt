@@ -66,6 +66,27 @@ class ShadeMapShadowEnginesTest {
         assertEquals(0.0, belowCutoff.terrainShadowOpacity, 1e-6)
     }
 
+    @Test
+    fun lighting_avoidsHillshadeHalfSingularityAndStaysWithinMapboxSpecBoundsAcrossAllAltitudes() {
+        // Sweep every 0.1° from -18° to 90°
+        for (tenths in -180..900) {
+            val alt = tenths / 10.0
+            val state = ShadeMapLighting.evaluate(alt)
+            assertTrue(
+                "hillshadeExaggeration=${state.hillshadeExaggeration} at alt=$alt° must stay <= 0.46 to avoid FP16 0/0 NaN near 0.50",
+                state.hillshadeExaggeration in 0.0..0.46,
+            )
+            assertTrue(
+                "directIntensity=${state.directIntensity} at alt=$alt° must stay within Mapbox [0, 1] spec",
+                state.directIntensity in 0.0..1.0,
+            )
+            assertTrue(
+                "ambientIntensity=${state.ambientIntensity} at alt=$alt° must stay within Mapbox [0, 1] spec",
+                state.ambientIntensity in 0.0..1.0,
+            )
+        }
+    }
+
     // --- TerrainShadowMath tests ---
 
     @Test
