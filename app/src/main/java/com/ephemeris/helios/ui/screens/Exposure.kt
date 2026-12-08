@@ -28,9 +28,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
@@ -63,6 +65,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Slider
@@ -73,10 +77,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,6 +112,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.data.WeatherApiClient
@@ -114,6 +123,7 @@ import com.ephemeris.helios.data.WeatherState
 import com.ephemeris.helios.ui.composables.cards.SmallCardRow
 import com.ephemeris.helios.ui.composables.cards.UvIntensity
 import com.ephemeris.helios.ui.composables.charts.DecalobeShape
+import com.ephemeris.helios.ui.composables.charts.uvTierDotColor
 import com.ephemeris.helios.ui.composables.entries.HeaderEntry
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.LocalCustomColors
@@ -143,6 +153,7 @@ import com.ephemeris.helios.utils.calc.TanningSuitability
 import com.ephemeris.helios.utils.calc.VitaminDEstimate
 import com.ephemeris.helios.utils.calc.VitaminDGoalPreset
 import com.ephemeris.helios.utils.datastore.ResolvedUnits
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
@@ -151,57 +162,25 @@ import kotlin.math.roundToInt
 private val FIXED_TIMER_PRESETS = listOf(10, 15, 20, 30)
 private val BREAK_TIMER_PRESETS = listOf(3, 4, 5, 10, 15)
 
-enum class ExposureTab {
-    EXPOSURE,
-    VITAMIN_D,
-    ACTIVITY,
-}
-
 @Composable
-fun ExposureTabPage(
-    tab: ExposureTab,
+fun ExposureScreen(
     ui: ExposureUiState,
     timerRuntime: SunbathingTimerRuntime,
     vitaminDSession: VitaminDSessionRuntime,
     viewModel: ExposureViewModel,
+    modifier: Modifier = Modifier,
     onOpenUvDetail: () -> Unit = {},
-    onNavigateToExposureTab: () -> Unit = {},
+    onOpenProfile: () -> Unit = {},
 ) {
     val locale = LocalLocale.current.platformLocale
     val resolvedUnits = remember(ui.unitSystem, ui.customUnits, locale) {
         ui.unitSystem.resolve(locale = locale, customUnits = ui.customUnits)
     }
 
-    when (tab) {
-        ExposureTab.EXPOSURE -> ExposureOverviewTab(
-            ui = ui,
-            resolvedUnits = resolvedUnits,
-            viewModel = viewModel,
-            onOpenUvDetail = onOpenUvDetail,
-        )
-        ExposureTab.VITAMIN_D -> ExposureVitaminDTab(
-            ui = ui,
-            vitaminDSession = vitaminDSession,
-            viewModel = viewModel,
-        )
-        ExposureTab.ACTIVITY -> ExposureActivityTab(
-            ui = ui,
-            timerRuntime = timerRuntime,
-            viewModel = viewModel,
-            onOpenProfile = onNavigateToExposureTab,
-        )
-    }
-}
-
-@Composable
-private fun ExposureOverviewTab(
-    ui: ExposureUiState,
-    resolvedUnits: ResolvedUnits,
-    viewModel: ExposureViewModel,
-    onOpenUvDetail: () -> Unit,
-) {
-    var skinTypeExpanded by rememberSaveable { mutableStateOf(false) }
-    var spfExpanded by rememberSaveable { mutableStateOf(false) }
+    var vitaminDExpanded by rememberSaveable { mutableStateOf(true) }
+    var weatherExpanded by rememberSaveable { mutableStateOf(true) }
+    var activityExpanded by rememberSaveable { mutableStateOf(true) }
+    var timerExpanded by rememberSaveable { mutableStateOf(true) }
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -209,9 +188,23 @@ private fun ExposureOverviewTab(
             top = 12.dp,
             bottom = 16.dp + LocalBottomDockHeight.current,
         ),
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
     ) {
-        // 1. Hero row: UV Index Decalobe tile + Time-to-Burn / MED tile
+        // 1. Compact profile & gear recap at the top opening the Exposure Settings bottom sheet
+        item(key = "exposure_profile_strip") {
+            ActivityProfileStrip(
+                skinType = ui.skinType,
+                medMultiplier = ui.medMultiplier,
+                spf = ui.spf,
+                clothing = ui.clothing,
+                accessories = ui.accessories,
+                coverage = ui.coverage,
+                reapplyMinutes = ui.burnEstimate.reapplyMinutes,
+                onClick = onOpenProfile,
+            )
+        }
+
+        // 2. Hero row: UV Index Decalobe tile + Time-to-Burn / MED tile
         item(key = "exposure_hero") {
             SmallCardRow(
                 disableInnerHorizontalPadding = true,
@@ -236,66 +229,11 @@ private fun ExposureOverviewTab(
                     )
                 },
                 onLeftClick = onOpenUvDetail,
+                onRightClick = onOpenProfile,
             )
         }
 
-        // 2. Next 6 Hours Weather (WeatherAPI)
-        item(key = "exposure_weather_6h") {
-            SixHourWeatherCard(
-                weatherState = ui.weatherState,
-                zoneId = ui.currentTime.zone,
-                isLiveWeatherApplied = ui.isLiveWeatherApplied,
-                isLiveWeatherPausedByTimeMachine = ui.isLiveWeatherPausedByTimeMachine,
-                useLiveWeather = ui.useLiveWeather,
-                resolvedUnits = resolvedUnits,
-            ) {
-                viewModel.ensureWeatherLoaded(force = true)
-            }
-        }
-
-        // 3. Collapsible Skin Type & MED Dose Target
-        item(key = "exposure_skin_type") {
-            SkinTypeCard(
-                skinType = ui.skinType,
-                medMultiplier = ui.medMultiplier,
-                expanded = skinTypeExpanded,
-                onToggleExpand = { skinTypeExpanded = !skinTypeExpanded },
-                onSelectSkinType = viewModel::setSkinType,
-                onMedMultiplierChange = viewModel::setMedMultiplier,
-            )
-        }
-
-        // 4. Collapsible Sunscreen (SPF)
-        item(key = "exposure_spf") {
-            SpfCard(
-                spf = ui.spf,
-                activity = ui.activity,
-                expanded = spfExpanded,
-                onToggleExpand = { spfExpanded = !spfExpanded },
-                onSelectSpf = viewModel::setSpf,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ExposureVitaminDTab(
-    ui: ExposureUiState,
-    vitaminDSession: VitaminDSessionRuntime,
-    viewModel: ExposureViewModel,
-) {
-    var vitaminDExpanded by rememberSaveable { mutableStateOf(true) }
-    var coverageExpanded by rememberSaveable { mutableStateOf(true) }
-
-    LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(
-            top = 12.dp,
-            bottom = 16.dp + LocalBottomDockHeight.current,
-        ),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        // 1. Vitamin D Synthesis, Goal & Live Exposure Session
+        // 3. Vitamin D Synthesis & Live Exposure Session
         item(key = "exposure_vitamin_d") {
             VitaminDCard(
                 estimate = ui.vitaminDEstimate,
@@ -308,55 +246,25 @@ private fun ExposureVitaminDTab(
                 timerSessionVitaminDIu = ui.timerSessionVitaminDIu,
                 expanded = vitaminDExpanded,
                 onToggleExpand = { vitaminDExpanded = !vitaminDExpanded },
-                onGoalChange = viewModel::setVitaminDGoalIu,
             )
         }
 
-        // 2. Coverage & Gear directly below so toggling clothing updates IU/min & time-to-goal live
-        item(key = "exposure_coverage") {
-            CoverageGearCard(
-                clothing = ui.clothing,
-                accessories = ui.accessories,
-                coverage = ui.coverage,
-                expanded = coverageExpanded,
-                onToggleExpand = { coverageExpanded = !coverageExpanded },
-                onSelectClothing = viewModel::setClothing,
-                onToggleAccessory = viewModel::toggleAccessory,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ExposureActivityTab(
-    ui: ExposureUiState,
-    timerRuntime: SunbathingTimerRuntime,
-    viewModel: ExposureViewModel,
-    onOpenProfile: () -> Unit,
-) {
-    var activityExpanded by rememberSaveable { mutableStateOf(true) }
-    var timerExpanded by rememberSaveable { mutableStateOf(true) }
-
-    LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(
-            top = 12.dp,
-            bottom = 16.dp + LocalBottomDockHeight.current,
-        ),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        // Compact profile recap linking back to Exposure tab for Skin Type / MED / SPF tweaks
-        item(key = "exposure_activity_profile_strip") {
-            ActivityProfileStrip(
-                skinType = ui.skinType,
-                medMultiplier = ui.medMultiplier,
-                spf = ui.spf,
-                reapplyMinutes = ui.burnEstimate.reapplyMinutes,
-                onClick = onOpenProfile,
+        // 4. Next 6 Hours Weather (WeatherAPI)
+        item(key = "exposure_weather_6h") {
+            SixHourWeatherCard(
+                weatherState = ui.weatherState,
+                zoneId = ui.currentTime.zone,
+                isLiveWeatherApplied = ui.isLiveWeatherApplied,
+                isLiveWeatherPausedByTimeMachine = ui.isLiveWeatherPausedByTimeMachine,
+                useLiveWeather = ui.useLiveWeather,
+                resolvedUnits = resolvedUnits,
+                expanded = weatherExpanded,
+                onToggleExpand = { weatherExpanded = !weatherExpanded },
+                onRefresh = { viewModel.ensureWeatherLoaded(force = true) },
             )
         }
 
-        // 1. Outdoor Activity & Tailored Focus Advice
+        // 5. Outdoor Activity & Tailored Focus Advice
         item(key = "exposure_activity") {
             ActivityAdviceCard(
                 selectedActivity = ui.activity,
@@ -367,7 +275,7 @@ private fun ExposureActivityTab(
             )
         }
 
-        // 2. Sunbathing Rotation Timer & Tanning Window (shown when Sunbathing is selected)
+        // 6. Sunbathing Rotation Timer & Tanning Window (shown when Sunbathing is selected)
         item(key = "exposure_sunbathing_timer") {
             AnimatedVisibility(
                 visible = ui.activity == OutdoorActivity.SUNBATHING,
@@ -396,15 +304,161 @@ private fun ExposureActivityTab(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExposureProfileBottomSheet(
+    ui: ExposureUiState,
+    viewModel: ExposureViewModel,
+    showBottomSheet: Boolean,
+    onShowBottomSheetChange: (Boolean) -> Unit,
+) {
+    if (!showBottomSheet) return
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+
+    ModalBottomSheet(
+        onDismissRequest = { onShowBottomSheetChange(false) },
+        sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+    ) {
+        val navigationState = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
+        NavigationBackHandler(
+            state = navigationState,
+            isBackEnabled = true,
+            onBackCompleted = {
+                scope.launch { sheetState.hide() }.invokeOnCompletion {
+                    if (!sheetState.isVisible) {
+                        onShowBottomSheetChange(false)
+                    }
+                }
+            },
+        )
+
+        val cardContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        val summarySubtitle = remember(ui.skinType, ui.spf, ui.clothing, ui.coverage, ui.vitaminDGoalIu) {
+            "Type ${ui.skinType.roman} · ${ui.spf.label} · ${ui.clothing.shortLabel} (${ui.coverage.coveredPercent}%) · ${ExposureEngine.formatIu(ui.vitaminDGoalIu)}"
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = CircleShape,
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_apparel),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Exposure Settings",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = summarySubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = GoogleSansFlexRounded,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            SkinTypeCard(
+                skinType = ui.skinType,
+                medMultiplier = ui.medMultiplier,
+                expanded = ui.skinTypeExpanded,
+                onToggleExpand = { viewModel.setSkinTypeExpanded(!ui.skinTypeExpanded) },
+                onSelectSkinType = viewModel::setSkinType,
+                onMedMultiplierChange = viewModel::setMedMultiplier,
+                horizontalPadding = 0.dp,
+                containerColor = cardContainerColor,
+            )
+
+            SpfCard(
+                spf = ui.spf,
+                activity = ui.activity,
+                expanded = ui.spfExpanded,
+                onToggleExpand = { viewModel.setSpfExpanded(!ui.spfExpanded) },
+                onSelectSpf = viewModel::setSpf,
+                horizontalPadding = 0.dp,
+                containerColor = cardContainerColor,
+            )
+
+            CoverageGearCard(
+                clothing = ui.clothing,
+                accessories = ui.accessories,
+                coverage = ui.coverage,
+                expanded = ui.coverageExpanded,
+                onToggleExpand = { viewModel.setCoverageExpanded(!ui.coverageExpanded) },
+                onSelectClothing = viewModel::setClothing,
+                onToggleAccessory = viewModel::toggleAccessory,
+                horizontalPadding = 0.dp,
+                containerColor = cardContainerColor,
+            )
+
+            VitaminDGoalCard(
+                goalIu = ui.vitaminDGoalIu,
+                expanded = ui.vitaminDGoalExpanded,
+                onToggleExpand = { viewModel.setVitaminDGoalExpanded(!ui.vitaminDGoalExpanded) },
+                onGoalChange = viewModel::setVitaminDGoalIu,
+                horizontalPadding = 0.dp,
+                containerColor = cardContainerColor,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ActivityProfileStrip(
     skinType: FitzpatrickSkinType,
     medMultiplier: Double,
     spf: SpfOption,
+    clothing: ClothingCoverage,
+    accessories: Set<ProtectionAccessory>,
+    coverage: CoverageSummary,
     reapplyMinutes: Int?,
     onClick: () -> Unit,
 ) {
     val isStandardMed = abs(medMultiplier - 1.0) < 0.025
+    val orderedGear = remember(accessories) {
+        ProtectionAccessory.entries.filter { it in accessories }
+    }
+    val coverageGearText = remember(clothing, coverage.coveredPercent, orderedGear) {
+        buildString {
+            append("${clothing.label} · ${coverage.coveredPercent}%")
+            if (orderedGear.isNotEmpty()) {
+                append(" · ")
+                append(orderedGear.joinToString(" ") { it.chipEmoji() })
+            }
+        }
+    }
+
     Surface(
         onClick = onClick,
         color = MaterialTheme.colorScheme.surface,
@@ -418,11 +472,11 @@ private fun ActivityProfileStrip(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
                 modifier = Modifier.weight(1f),
             ) {
                 Box(
@@ -436,24 +490,39 @@ private fun ActivityProfileStrip(
                             shape = CircleShape,
                         ),
                 )
-                val profileText = buildString {
-                    append("Type ${skinType.roman}")
-                    if (!isStandardMed) {
-                        append(" · ${ExposureEngine.formatMedMultiplier(medMultiplier)} MED")
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    val profileText = buildString {
+                        append("Type ${skinType.roman}")
+                        if (!isStandardMed) {
+                            append(" · ${ExposureEngine.formatMedMultiplier(medMultiplier)} MED")
+                        }
+                        append(" · ${spf.label}")
                     }
-                    append(" · ${spf.label}")
+                    Text(
+                        text = profileText,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = GoogleSansFlexRounded,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = coverageGearText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = GoogleSansFlexRounded,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Text(
-                    text = profileText,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontFamily = GoogleSansFlexRounded,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
 
             Surface(
@@ -486,7 +555,6 @@ private fun VitaminDCard(
     timerSessionVitaminDIu: Int,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
-    onGoalChange: (Int) -> Unit,
 ) {
     val synthesizedRounded = session.synthesizedIu.roundToInt()
     val goalReached = session.hasStarted && synthesizedRounded >= estimate.goalIu
@@ -504,11 +572,6 @@ private fun VitaminDCard(
         estimate.minutesToGoal != null ->
             "${ExposureEngine.formatDurationCompact(estimate.minutesToGoal)} → ${ExposureEngine.formatIu(estimate.goalIu)}"
         else -> "Low UVB · ${ExposureEngine.formatIu(estimate.goalIu)}"
-    }
-
-    val nearestPreset = remember(estimate.goalIu) { VitaminDGoalPreset.nearestFor(estimate.goalIu) }
-    val exactPreset = remember(estimate.goalIu) {
-        VitaminDGoalPreset.entries.firstOrNull { it.iu == estimate.goalIu }
     }
 
     CollapsibleExposureCard(
@@ -740,118 +803,155 @@ private fun VitaminDCard(
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        Text(
+            text = "Calculated from UVB irradiance, Type ${skinType.roman} skin, ${spf.label}, and ${coverage.exposedPercent}% exposed body area.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
 
-        // Daily Goal Selector (400 IU – 5,000 IU)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@Composable
+private fun VitaminDGoalCard(
+    goalIu: Int,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onGoalChange: (Int) -> Unit,
+    horizontalPadding: Dp = 16.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+) {
+    val nearestPreset = remember(goalIu) { VitaminDGoalPreset.nearestFor(goalIu) }
+    val exactPreset = remember(goalIu) {
+        VitaminDGoalPreset.entries.firstOrNull { it.iu == goalIu }
+    }
+
+    CollapsibleExposureCard(
+        title = "Vitamin D Goal",
+        expanded = expanded,
+        onToggleExpand = onToggleExpand,
+        horizontalPadding = horizontalPadding,
+        containerColor = containerColor,
+        leading = {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_clear_day),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        summary = {
+            Text(
+                text = ExposureEngine.formatIu(goalIu),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = GoogleSansFlexRounded,
+                    fontFeatureSettings = "tnum",
+                ),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
+        },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Daily Goal",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                FilledTonalIconButton(
+                    onClick = { onGoalChange(goalIu - ExposureEngine.VITAMIN_D_STEP_IU) },
+                    enabled = goalIu > ExposureEngine.VITAMIN_D_MIN_GOAL_IU,
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Remove,
+                        contentDescription = "Decrease Vitamin D goal",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
                 Text(
-                    text = "Daily Goal",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    text = ExposureEngine.formatIu(goalIu),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = GoogleSansFlexRounded,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                FilledTonalIconButton(
+                    onClick = { onGoalChange(goalIu + ExposureEngine.VITAMIN_D_STEP_IU) },
+                    enabled = goalIu < ExposureEngine.VITAMIN_D_MAX_GOAL_IU,
+                    modifier = Modifier.size(30.dp),
                 ) {
-                    FilledTonalIconButton(
-                        onClick = { onGoalChange(estimate.goalIu - ExposureEngine.VITAMIN_D_STEP_IU) },
-                        enabled = estimate.goalIu > ExposureEngine.VITAMIN_D_MIN_GOAL_IU,
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Remove,
-                            contentDescription = "Decrease Vitamin D goal",
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    Text(
-                        text = ExposureEngine.formatIu(estimate.goalIu),
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = GoogleSansFlexRounded,
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Increase Vitamin D goal",
+                        modifier = Modifier.size(16.dp),
                     )
-                    FilledTonalIconButton(
-                        onClick = { onGoalChange(estimate.goalIu + ExposureEngine.VITAMIN_D_STEP_IU) },
-                        enabled = estimate.goalIu < ExposureEngine.VITAMIN_D_MAX_GOAL_IU,
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Increase Vitamin D goal",
-                            modifier = Modifier.size(16.dp),
+                }
+            }
+        }
+
+        Text(
+            text = if (exactPreset != null) {
+                "${exactPreset.guideline} · ${exactPreset.summary}"
+            } else {
+                "Custom (${ExposureEngine.formatMcgFromIu(goalIu)}) · Near ${nearestPreset.guideline}"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Medium,
+        )
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            VitaminDGoalPreset.entries.chunked(3).forEach { rowPresets ->
+                SegmentedButtonRow(
+                    items = rowPresets,
+                    selectedItem = exactPreset,
+                    onSelect = { onGoalChange(it.iu) },
+                    minHeight = 46.dp,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
+                ) { preset, selected ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "${preset.shortLabel} IU",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = GoogleSansFlexRounded,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = preset.mcgLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = GoogleSansFlexRounded,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
             }
-
-            Text(
-                text = if (exactPreset != null) {
-                    "${exactPreset.guideline} · ${exactPreset.summary}"
-                } else {
-                    "Custom (${ExposureEngine.formatMcgFromIu(estimate.goalIu)}) · Near ${nearestPreset.guideline}"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Medium,
-            )
-
-            val exactGoalPreset = VitaminDGoalPreset.entries.firstOrNull { it.iu == estimate.goalIu }
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                VitaminDGoalPreset.entries.chunked(3).forEach { rowPresets ->
-                    SegmentedButtonRow(
-                        items = rowPresets,
-                        selectedItem = exactGoalPreset,
-                        onSelect = { onGoalChange(it.iu) },
-                        minHeight = 46.dp,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
-                    ) { preset, selected ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "${preset.shortLabel} IU",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = GoogleSansFlexRounded,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                            Text(
-                                text = preset.mcgLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = GoogleSansFlexRounded,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                }
-            }
-
-            Text(
-                text = "Calculated from UVB irradiance, Type ${skinType.roman} skin, ${spf.label}, and ${coverage.exposedPercent}% exposed body area.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -863,6 +963,8 @@ private fun CollapsibleExposureCard(
     onToggleExpand: () -> Unit,
     leading: (@Composable () -> Unit)? = null,
     summary: (@Composable () -> Unit)? = null,
+    horizontalPadding: Dp = 16.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val chevronRotation by animateFloatAsState(
@@ -873,9 +975,9 @@ private fun CollapsibleExposureCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = horizontalPadding),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -1105,6 +1207,8 @@ private fun SixHourWeatherCard(
     isLiveWeatherPausedByTimeMachine: Boolean,
     useLiveWeather: Boolean,
     resolvedUnits: ResolvedUnits,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     val is24Hour = LocalIs24HourFormat.current
@@ -1119,63 +1223,43 @@ private fun SixHourWeatherCard(
         else -> "Manual sky"
     }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+    CollapsibleExposureCard(
+        title = "Next 6 Hours",
+        expanded = expanded,
+        onToggleExpand = onToggleExpand,
+        leading = {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_partly_cloudy_day),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        summary = {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
+                Surface(
+                    color = if (isLiveWeatherApplied) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                    contentColor = if (isLiveWeatherApplied) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    shape = CircleShape,
                 ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_partly_cloudy_day),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
                     Text(
-                        text = "Next 6 Hours",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = statusPill,
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
-                    Surface(
-                        color = if (isLiveWeatherApplied) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                        contentColor = if (isLiveWeatherApplied) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        shape = CircleShape,
-                    ) {
-                        Text(
-                            text = statusPill,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
                 }
 
                 if (weatherState !is WeatherState.MissingApiKey) {
@@ -1183,13 +1267,13 @@ private fun SixHourWeatherCard(
                         CircularProgressIndicator(
                             strokeWidth = 2.dp,
                             modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .size(18.dp),
+                                .padding(horizontal = 4.dp)
+                                .size(16.dp),
                         )
                     } else {
                         IconButton(
                             onClick = onRefresh,
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(28.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
@@ -1201,6 +1285,8 @@ private fun SixHourWeatherCard(
                     }
                 }
             }
+        },
+    ) {
 
             when {
                 weatherState is WeatherState.MissingApiKey -> {
@@ -1323,7 +1409,6 @@ private fun SixHourWeatherCard(
             }
         }
     }
-}
 
 @Composable
 private fun ForecastHourColumn(
@@ -1333,7 +1418,7 @@ private fun ForecastHourColumn(
     resolvedUnits: ResolvedUnits,
     modifier: Modifier = Modifier,
 ) {
-    val customColors = LocalCustomColors.current
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val timeLabel = remember(slot.timeEpochSec, zoneId, is24Hour) {
         val zdt = Instant.ofEpochSecond(slot.timeEpochSec).atZone(zoneId)
         if (is24Hour) {
@@ -1353,12 +1438,16 @@ private fun ForecastHourColumn(
         isDay = slot.isDay,
         cloudCoverPercent = slot.cloudCoverPercent,
     )
-    val uvColor = when {
-        slot.uv < 3.0 -> customColors.uvGreen
-        slot.uv < 6.0 -> customColors.uvYellow
-        slot.uv < 8.0 -> customColors.uvOrange
-        slot.uv < 11.0 -> customColors.uvRed
-        else -> customColors.uvPurple
+    val uvDotColor = uvTierDotColor(slot.uv.toFloat(), isDarkSurface)
+    val uvPillBgColor = uvDotColor ?: if (isDarkSurface) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    }
+    val uvPillTextColor = when {
+        uvDotColor == null -> MaterialTheme.colorScheme.onSurfaceVariant
+        uvDotColor.luminance() > 0.20f -> Color(0xFF141218)
+        else -> Color.White
     }
 
     Surface(
@@ -1431,7 +1520,7 @@ private fun ForecastHourColumn(
                 )
             }
             Surface(
-                color = uvColor.copy(alpha = 0.22f),
+                color = uvPillBgColor,
                 shape = CircleShape,
             ) {
                 Text(
@@ -1442,7 +1531,7 @@ private fun ForecastHourColumn(
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = "tnum",
                     ),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = uvPillTextColor,
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                 )
@@ -1459,6 +1548,8 @@ private fun SkinTypeCard(
     onToggleExpand: () -> Unit,
     onSelectSkinType: (FitzpatrickSkinType) -> Unit,
     onMedMultiplierChange: (Double) -> Unit,
+    horizontalPadding: Dp = 16.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val activeSwatchColor = Color(skinType.swatchColorHex)
     val isStandardMed = abs(medMultiplier - 1.0) < 0.025
@@ -1473,6 +1564,8 @@ private fun SkinTypeCard(
         title = "Skin Type & MED",
         expanded = expanded,
         onToggleExpand = onToggleExpand,
+        horizontalPadding = horizontalPadding,
+        containerColor = containerColor,
         leading = {
             Box(
                 modifier = Modifier
@@ -1702,6 +1795,8 @@ private fun SpfCard(
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onSelectSpf: (SpfOption) -> Unit,
+    horizontalPadding: Dp = 16.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val reapply = spf.reapplyIntervalMinutes(activity)
 
@@ -1709,6 +1804,8 @@ private fun SpfCard(
         title = "Sunscreen (SPF)",
         expanded = expanded,
         onToggleExpand = onToggleExpand,
+        horizontalPadding = horizontalPadding,
+        containerColor = containerColor,
         summary = {
             Surface(
                 color = if (spf != SpfOption.NONE) {
@@ -2018,11 +2115,15 @@ private fun CoverageGearCard(
     onToggleExpand: () -> Unit,
     onSelectClothing: (ClothingCoverage) -> Unit,
     onToggleAccessory: (ProtectionAccessory) -> Unit,
+    horizontalPadding: Dp = 16.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     CollapsibleExposureCard(
         title = "Coverage & Gear",
         expanded = expanded,
         onToggleExpand = onToggleExpand,
+        horizontalPadding = horizontalPadding,
+        containerColor = containerColor,
         summary = {
             Text(
                 text = "${clothing.shortLabel} · ${coverage.coveredPercent}%",

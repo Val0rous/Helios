@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -137,33 +138,6 @@ object NavbarItems {
     )
 }
 
-object ExposureNavbarItems {
-    const val ROUTE_EXPOSURE = "exposure_overview"
-    const val ROUTE_VITAMIN_D = "exposure_vitamin_d"
-    const val ROUTE_ACTIVITY = "exposure_activity"
-
-    val items = listOf(
-        NavbarItem(
-            label = R.string.exposure,
-            icon = R.drawable.ic_beach_access,
-            filledIcon = R.drawable.ic_beach_access_filled,
-            route = ROUTE_EXPOSURE,
-        ),
-        NavbarItem(
-            label = R.string.vitamin_d,
-            icon = R.drawable.ic_clear_day,
-            filledIcon = R.drawable.ic_clear_day_filled,
-            route = ROUTE_VITAMIN_D,
-        ),
-        NavbarItem(
-            label = R.string.activity,
-            icon = R.drawable.ic_timer,
-            filledIcon = R.drawable.ic_timer_filled,
-            route = ROUTE_ACTIVITY,
-        ),
-    )
-}
-
 object MapsNavbarItems {
     val items = listOf(
         NavbarItem(
@@ -210,8 +184,8 @@ fun HeliosBottomDock(
     onTimeChange: (ZonedDateTime) -> Unit,
     onAutoUpdateChange: (Boolean) -> Unit,
     onResetToNow: () -> Unit,
-    selectedIndex: Int,
-    onSelectTab: (Int) -> Unit,
+    selectedIndex: Int = 0,
+    onSelectTab: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
     items: List<NavbarItem> = NavbarItems.items,
     badgeIndices: Set<Int> = emptySet(),
@@ -295,12 +269,16 @@ fun HeliosBottomDock(
                             lightPhasePreferences = lightPhasePreferences,
                         )
 
-                        Navbar(
-                            selectedIndex = selectedIndex,
-                            onSelectTab = onSelectTab,
-                            items = items,
-                            badgeIndices = badgeIndices,
-                        )
+                        if (items.isNotEmpty()) {
+                            Navbar(
+                                selectedIndex = selectedIndex,
+                                onSelectTab = onSelectTab,
+                                items = items,
+                                badgeIndices = badgeIndices,
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
                     }
                 }
             }

@@ -309,6 +309,10 @@ data class AppSettings(
     val exposureTanningTargetFraction: Double? = null,
     val exposureBreakEnabled: Boolean = false,
     val exposureBreakMinutes: Int = 4,
+    val exposureSkinTypeExpanded: Boolean = true,
+    val exposureSpfExpanded: Boolean = true,
+    val exposureCoverageExpanded: Boolean = true,
+    val exposureVitaminDGoalExpanded: Boolean = true,
 ) {
     fun resolvedUnits(locale: Locale = Locale.getDefault()): ResolvedUnits =
         unitSystem.resolve(locale = locale, customUnits = customUnits)
@@ -360,6 +364,10 @@ class SettingsDataStore(private val context: Context) {
     private val exposureTanningTargetFractionKey = doublePreferencesKey("exposure_tanning_target_fraction")
     private val exposureBreakEnabledKey = booleanPreferencesKey("exposure_break_enabled")
     private val exposureBreakMinutesKey = intPreferencesKey("exposure_break_minutes")
+    private val exposureSkinTypeExpandedKey = booleanPreferencesKey("exposure_skin_type_expanded")
+    private val exposureSpfExpandedKey = booleanPreferencesKey("exposure_spf_expanded")
+    private val exposureCoverageExpandedKey = booleanPreferencesKey("exposure_coverage_expanded")
+    private val exposureVitaminDGoalExpandedKey = booleanPreferencesKey("exposure_vitamin_d_goal_expanded")
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data
         .map { preferences ->
@@ -426,6 +434,10 @@ class SettingsDataStore(private val context: Context) {
                 exposureBreakEnabled = preferences[exposureBreakEnabledKey] ?: false,
                 exposureBreakMinutes = (preferences[exposureBreakMinutesKey] ?: 4)
                     .coerceIn(1, 180),
+                exposureSkinTypeExpanded = preferences[exposureSkinTypeExpandedKey] ?: true,
+                exposureSpfExpanded = preferences[exposureSpfExpandedKey] ?: true,
+                exposureCoverageExpanded = preferences[exposureCoverageExpandedKey] ?: true,
+                exposureVitaminDGoalExpanded = preferences[exposureVitaminDGoalExpandedKey] ?: true,
             )
         }
 
@@ -648,6 +660,30 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setExposureBreakMinutes(minutes: Int) {
         context.dataStore.edit { preferences ->
             preferences[exposureBreakMinutesKey] = minutes.coerceIn(1, 180)
+        }
+    }
+
+    suspend fun setExposureSkinTypeExpanded(expanded: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureSkinTypeExpandedKey] = expanded
+        }
+    }
+
+    suspend fun setExposureSpfExpanded(expanded: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureSpfExpandedKey] = expanded
+        }
+    }
+
+    suspend fun setExposureCoverageExpanded(expanded: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureCoverageExpandedKey] = expanded
+        }
+    }
+
+    suspend fun setExposureVitaminDGoalExpanded(expanded: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureVitaminDGoalExpandedKey] = expanded
         }
     }
 }

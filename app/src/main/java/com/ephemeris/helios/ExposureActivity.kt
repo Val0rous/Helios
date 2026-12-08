@@ -30,8 +30,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -47,7 +45,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,23 +54,19 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventState
-import com.ephemeris.helios.ui.composables.ExposureNavbarItems
 import com.ephemeris.helios.ui.composables.ExposureTimerBar
 import com.ephemeris.helios.ui.composables.HeliosBottomDock
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
-import com.ephemeris.helios.ui.composables.SettingsBottomSheet
 import com.ephemeris.helios.ui.composables.TopBar
 import com.ephemeris.helios.ui.composables.rememberFabScrollConnection
 import com.ephemeris.helios.ui.composables.cards.CelestialBodyTelemetry
 import com.ephemeris.helios.ui.composables.cards.MetricDetailPanel
 import com.ephemeris.helios.ui.composables.cards.PinnedCompactTelemetryHeader
 import com.ephemeris.helios.ui.composables.charts.MetricDetailType
-import com.ephemeris.helios.ui.screens.ExposureTab
-import com.ephemeris.helios.ui.screens.ExposureTabPage
+import com.ephemeris.helios.ui.screens.ExposureProfileBottomSheet
+import com.ephemeris.helios.ui.screens.ExposureScreen
 import com.ephemeris.helios.service.ExposureTimerNotification
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.viewmodels.ExposureViewModel
@@ -83,9 +76,7 @@ import com.ephemeris.helios.utils.LocationPermissionWrapper
 import com.ephemeris.helios.utils.calc.YearlyChartEngine
 import com.ephemeris.helios.utils.charts.LocalTrajectoryCenterMode
 import com.ephemeris.helios.utils.datastore.MoonDeclinationMode as PrefMoonDeclinationMode
-import kotlinx.coroutines.launch
 import org.koin.androidx.viewmodel.ext.android.viewModel
-import kotlin.math.abs
 
 class ExposureActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModel()
@@ -96,9 +87,6 @@ class ExposureActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            val pagerState = rememberPagerState(initialPage = 0) { ExposureNavbarItems.items.size }
-            val coroutineScope = rememberCoroutineScope()
-
             val coordinates by vm.coordinates.collectAsStateWithLifecycle()
             val isDataStoreLoaded by vm.isDataStoreLoaded.collectAsStateWithLifecycle()
             val locationStatus by vm.locationStatus.collectAsStateWithLifecycle()
@@ -140,13 +128,9 @@ class ExposureActivity : ComponentActivity() {
             val is24HourFormat = appSettings.timeFormat.is24Hour(context)
 
             var activeDetail by remember { mutableStateOf<MetricDetailType?>(null) }
-            var showSettingsSheet by remember { mutableStateOf(false) }
+            var showProfileSheet by remember { mutableStateOf(false) }
             var isFabVisible by remember { mutableStateOf(true) }
             val fabScrollConnection = rememberFabScrollConnection { isFabVisible = it }
-
-            LaunchedEffect(pagerState.currentPage) {
-                isFabVisible = true
-            }
 
             val isExposureRunning = exposureBarState.isRunning
             val hasActiveExposureSession = exposureBarState.isActive
@@ -168,24 +152,6 @@ class ExposureActivity : ComponentActivity() {
                 isBackEnabled = activeDetail != null,
                 onBackCompleted = { activeDetail = null },
             )
-
-            val tabNavState = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
-            NavigationBackHandler(
-                state = tabNavState,
-                isBackEnabled = activeDetail == null && pagerState.currentPage != 0,
-                onBackCompleted = {
-                    coroutineScope.launch {
-                        pagerState.animateScrollToPage(0)
-                    }
-                },
-            )
-
-            val activeTimerBadges = remember(vitaminDSession.isRunning, timerRuntime.isRunning) {
-                buildSet {
-                    if (vitaminDSession.isRunning) add(1)
-                    if (timerRuntime.isRunning) add(2)
-                }
-            }
 
             HeliosTheme {
                 var bottomDockHeight by remember { mutableStateOf(0.dp) }
@@ -237,8 +203,11 @@ class ExposureActivity : ComponentActivity() {
                                             isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
                                             onRefreshWeather = vm::refreshWeather,
                                             resolvedUnits = resolvedUnits,
-                                            onSettingsClick = { showSettingsSheet = true },
+                                            onSettingsClick = { showProfileSheet = true },
+                                            settingsIconRes = R.drawable.ic_apparel,
+                                            settingsContentDescription = "Exposure settings",
                                             onBackClick = { finish() },
+                                            showLocationButton = false,
                                         )
                                     },
                                     contentWindowInsets = WindowInsets.safeDrawing.only(
@@ -311,37 +280,18 @@ class ExposureActivity : ComponentActivity() {
                                             phase = ui.sun.phase,
                                         )
 
-                                        HorizontalPager(
-                                            state = pagerState,
+                                        ExposureScreen(
+                                            ui = ui,
+                                            timerRuntime = timerRuntime,
+                                            vitaminDSession = vitaminDSession,
+                                            viewModel = exposureVm,
+                                            onOpenUvDetail = { activeDetail = MetricDetailType.SUN_UV_INDEX },
+                                            onOpenProfile = { showProfileSheet = true },
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .weight(1f)
                                                 .nestedScroll(fabScrollConnection),
-                                        ) { page ->
-                                            val childOwner = rememberNavigationEventDispatcherOwner(
-                                                enabled = pagerState.currentPage == page && activeDetail == null,
-                                            )
-                                            val tab = when (ExposureNavbarItems.items[page].route) {
-                                                ExposureNavbarItems.ROUTE_VITAMIN_D -> ExposureTab.VITAMIN_D
-                                                ExposureNavbarItems.ROUTE_ACTIVITY -> ExposureTab.ACTIVITY
-                                                else -> ExposureTab.EXPOSURE
-                                            }
-                                            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides childOwner) {
-                                                ExposureTabPage(
-                                                    tab = tab,
-                                                    ui = ui,
-                                                    timerRuntime = timerRuntime,
-                                                    vitaminDSession = vitaminDSession,
-                                                    viewModel = exposureVm,
-                                                    onOpenUvDetail = { activeDetail = MetricDetailType.SUN_UV_INDEX },
-                                                    onNavigateToExposureTab = {
-                                                        coroutineScope.launch {
-                                                            pagerState.animateScrollToPage(0)
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
+                                        )
                                     }
                                 }
 
@@ -376,7 +326,7 @@ class ExposureActivity : ComponentActivity() {
                                     }
                                 }
 
-                            // Persistent floating dock: collapsible TimeMachine + Exposure 3-tab icon Navbar
+                            // Persistent floating dock: TimeMachine only (no bottom navbar)
                             HeliosBottomDock(
                                 time = currentTime,
                                 coordinates = coordinates,
@@ -384,19 +334,7 @@ class ExposureActivity : ComponentActivity() {
                                 onTimeChange = vm::setTime,
                                 onAutoUpdateChange = vm::setAutoUpdateEnabled,
                                 onResetToNow = vm::resetToNow,
-                                selectedIndex = pagerState.currentPage,
-                                onSelectTab = { index ->
-                                    activeDetail = null
-                                    coroutineScope.launch {
-                                        if (abs(index - pagerState.currentPage) <= 1) {
-                                            pagerState.animateScrollToPage(index)
-                                        } else {
-                                            pagerState.scrollToPage(index)
-                                        }
-                                    }
-                                },
-                                items = ExposureNavbarItems.items,
-                                badgeIndices = activeTimerBadges,
+                                items = emptyList(),
                                 lightPhasePreferences = appSettings.lightPhasePreferences,
                                 aboveTimeMachine = {
                                     AnimatedVisibility(
@@ -454,19 +392,14 @@ class ExposureActivity : ComponentActivity() {
                             )
                         }
 
-                        SettingsBottomSheet(
-                            settings = appSettings,
-                            onSetUnitSystem = vm::setUnitSystem,
-                            onSetCustomUnits = vm::setCustomUnits,
-                            onSetUseHorizonDip = vm::setUseHorizonDip,
-                            onSetUseInstantaneousSemidiameter = vm::setUseInstantaneousSemidiameter,
-                            onSetCoordinateFormat = vm::setCoordinateFormat,
-                            onSetTimeFormat = vm::setTimeFormat,
-                            onSetTrajectoryCenterMode = vm::setTrajectoryCenterMode,
-                            onSetLightPhasePreferences = vm::setLightPhasePreferences,
-                            showBottomSheet = showSettingsSheet,
-                            onShowBottomSheetChange = { showSettingsSheet = it },
-                        )
+                        exposureUiState?.let { ui ->
+                            ExposureProfileBottomSheet(
+                                ui = ui,
+                                viewModel = exposureVm,
+                                showBottomSheet = showProfileSheet,
+                                onShowBottomSheetChange = { showProfileSheet = it },
+                            )
+                        }
                     }
                 }
             }

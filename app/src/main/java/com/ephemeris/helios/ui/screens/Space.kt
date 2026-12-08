@@ -71,10 +71,7 @@ fun Space(
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(
-            top = 8.dp,
-            bottom = 16.dp + LocalBottomDockHeight.current,
-        ),
+        contentPadding = PaddingValues(bottom = 16.dp + LocalBottomDockHeight.current),
         modifier = Modifier.fillMaxSize(),
     ) {
         item(key = "space_chart") {

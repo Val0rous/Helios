@@ -80,6 +80,10 @@ data class ExposureUiState(
     val advice: ActivityAdvice,
     val timerConfig: SunbathingTimerConfig,
     val previewSchedule: SunbathingSchedule,
+    val skinTypeExpanded: Boolean = true,
+    val spfExpanded: Boolean = true,
+    val coverageExpanded: Boolean = true,
+    val vitaminDGoalExpanded: Boolean = true,
 )
 
 private data class BurnCacheKey(
@@ -241,6 +245,30 @@ class ExposureViewModel(
     fun setClothing(clothing: ClothingCoverage) {
         viewModelScope.launch {
             settingsDataStore.setExposureClothing(clothing)
+        }
+    }
+
+    fun setSkinTypeExpanded(expanded: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setExposureSkinTypeExpanded(expanded)
+        }
+    }
+
+    fun setSpfExpanded(expanded: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setExposureSpfExpanded(expanded)
+        }
+    }
+
+    fun setCoverageExpanded(expanded: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setExposureCoverageExpanded(expanded)
+        }
+    }
+
+    fun setVitaminDGoalExpanded(expanded: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setExposureVitaminDGoalExpanded(expanded)
         }
     }
 
@@ -575,6 +603,10 @@ class ExposureViewModel(
             advice = advice,
             timerConfig = timerCfg,
             previewSchedule = previewSchedule,
+            skinTypeExpanded = settings.exposureSkinTypeExpanded,
+            spfExpanded = settings.exposureSpfExpanded,
+            coverageExpanded = settings.exposureCoverageExpanded,
+            vitaminDGoalExpanded = settings.exposureVitaminDGoalExpanded,
         )
     }
 }

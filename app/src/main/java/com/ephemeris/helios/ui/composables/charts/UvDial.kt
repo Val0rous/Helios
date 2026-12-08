@@ -54,6 +54,23 @@ object DecalobeShape : Shape {
 }
 
 /**
+ * High-chroma UV Index tier dot color matching [UvCircleIndicator], shifting discretely at
+ * UV 2 (Low), UV 5 (Moderate), and UV 10 (Very High). Returns `null` when UV is effectively zero
+ * (`< 0.05`, i.e. "None").
+ */
+fun uvTierDotColor(uv: Float, isDarkSurface: Boolean): Color? = when {
+    uv < 0.05f -> null
+    uv < 2f -> if (isDarkSurface) Color(0xFF43A047) else Color(0xFF2E7D32)
+    uv < 3f -> if (isDarkSurface) Color(0xFF76FF03) else Color(0xFF4CAF50)
+    uv < 5f -> if (isDarkSurface) Color(0xFFFFEE58) else Color(0xFFFDD835)
+    uv < 6f -> if (isDarkSurface) Color(0xFFFFB300) else Color(0xFFFFA000)
+    uv < 8f -> if (isDarkSurface) Color(0xFFFF7043) else Color(0xFFF57C00)
+    uv < 10f -> if (isDarkSurface) Color(0xFFFF5252) else Color(0xFFE53935)
+    uv < 11f -> if (isDarkSurface) Color(0xFFD32F2F) else Color(0xFFB71C1C)
+    else -> if (isDarkSurface) Color(0xFFBA68C8) else Color(0xFF7B1FA2)
+}
+
+/**
  * 5-circle Google Weather-style UV Index tier indicator arranged along the bottom semicircle
  * nestled inside the lower 5 lobes of [DecalobeShape] (`Low`, `Moderate`, `High`, `Very High`, `Extreme`).
  *

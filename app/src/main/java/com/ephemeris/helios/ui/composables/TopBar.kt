@@ -1,5 +1,6 @@
 package com.ephemeris.helios.ui.composables
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.EaseInOut
@@ -98,6 +99,8 @@ fun TopBar(
     onRefreshWeather: () -> Unit = {},
     resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
     onSettingsClick: () -> Unit = {},
+    @DrawableRes settingsIconRes: Int = R.drawable.ic_page_info,
+    settingsContentDescription: String = "Settings",
     onBackClick: (() -> Unit)? = null,
     showLocationButton: Boolean = true,
 ) {
@@ -122,7 +125,7 @@ fun TopBar(
     TopAppBar(
         modifier = Modifier
             .background(barContainerColor)
-            .padding(bottom = 2.dp),
+            .padding(bottom = 6.dp),
         navigationIcon = {
             if (onBackClick != null) {
                 IconButton(onClick = onBackClick) {
@@ -230,9 +233,9 @@ fun TopBar(
                 onClick = onSettingsClick,
             ) {
                 Icon(
-                    painter = painterResource(id = R.drawable.ic_page_info),
+                    painter = painterResource(id = settingsIconRes),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    contentDescription = "Settings",
+                    contentDescription = settingsContentDescription,
                 )
             }
         },
