@@ -1,6 +1,5 @@
 package com.ephemeris.helios.data
 
-import com.ephemeris.helios.BuildConfig
 import com.mapbox.common.MapboxOptions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +18,7 @@ sealed interface MapboxTokenState {
  * Manages short-lived Mapbox temporary (`tk.*`) tokens minted by Helios's Cloudflare Worker.
  *
  * Tokens are cached in memory and automatically refreshed 5 minutes before expiry.
- * When `HELIOS_WORKER_URL` is not yet configured locally, falls back to `BuildConfig.MAPBOX_PUBLIC_TOKEN`.
+ * Zero static Mapbox tokens are bundled in the APK.
  */
 class MapboxTokenRepository(
     private val backendClient: HeliosBackendClient,
@@ -41,16 +40,9 @@ class MapboxTokenRepository(
         }
 
         if (!backendClient.isConfigured) {
-            val fallback = BuildConfig.MAPBOX_PUBLIC_TOKEN.trim()
-            if (fallback.isNotEmpty()) {
-                MapboxOptions.accessToken = fallback
-                _tokenState.value = MapboxTokenState.Ready(
-                    token = fallback,
-                    expiresAtEpochMs = Long.MAX_VALUE,
-                )
-                return fallback
-            }
-            _tokenState.value = MapboxTokenState.Error("Mapbox token service not configured")
+            _tokenState.value = MapboxTokenState.Error(
+                "Add CLOUDFLARE_WORKER_URL in secrets.properties to load ShadeMap",
+            )
             return null
         }
 

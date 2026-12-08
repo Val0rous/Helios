@@ -684,7 +684,7 @@ private fun LiveWeatherSettingsCard(
                         )
                         Text(
                             text = when {
-                                isMissingKey -> "Add WEATHER_API_KEY in secrets.properties"
+                                isMissingKey -> "Add CLOUDFLARE_WORKER_URL in secrets.properties"
                                 isLiveWeatherPausedByTimeMachine -> "Auto-disabled while using TimeMachine"
                                 isLiveWeatherApplied -> "Applying current sky conditions (Now only)"
                                 else -> "Pull current weather when TimeMachine is Now"

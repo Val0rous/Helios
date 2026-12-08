@@ -1275,13 +1275,13 @@ private fun SixHourWeatherCard(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = "WeatherAPI key required",
+                                text = "Weather service not configured",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Add WEATHER_API_KEY=<your_key> in secrets.properties to load the 6-hour forecast and optional live sky conditions.",
+                                text = "Add CLOUDFLARE_WORKER_URL in secrets.properties to load the 6-hour forecast and optional live sky conditions.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -5,8 +5,6 @@ import com.ephemeris.helios.R
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.CloudType
 import com.ephemeris.helios.utils.calc.GroundSurface
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -15,12 +13,6 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
-import java.util.Locale
 
 data class WeatherCurrent(
     val lastUpdatedEpochSec: Long,
@@ -105,8 +97,6 @@ data class WeatherSnapshot(
 }
 
 object WeatherApiClient {
-    private const val BASE_URL = "https://api.weatherapi.com/v1/forecast.json"
-    private const val TIMEOUT_MS = 10_000
 
     private val STORM_CODES = setOf(
         1087, // Thundery outbreaks possible
@@ -167,45 +157,6 @@ object WeatherApiClient {
         conditionCode == 1009 || cloudCoverPercent >= 80 -> R.drawable.ic_cloud
         cloudCoverPercent >= 25 -> if (isDay) R.drawable.ic_partly_cloudy_day else R.drawable.ic_partly_cloudy_night
         else -> if (isDay) R.drawable.ic_clear_day else R.drawable.ic_bedtime
-    }
-
-    suspend fun fetchForecast(
-        apiKey: String,
-        latitude: Double,
-        longitude: Double,
-    ): Result<WeatherSnapshot> = withContext(Dispatchers.IO) {
-        runCatching {
-            val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
-            val query = String.format(Locale.US, "%.4f,%.4f", latitude, longitude)
-            val endpoint = "$BASE_URL?key=$encodedKey&q=$query&days=2&aqi=no&alerts=no"
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = TIMEOUT_MS
-                readTimeout = TIMEOUT_MS
-                setRequestProperty("Accept", "application/json")
-            }
-            try {
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val body = stream?.use { s ->
-                    BufferedReader(InputStreamReader(s)).readText()
-                }.orEmpty()
-
-                if (code !in 200..299) {
-                    val apiError = runCatching {
-                        Json.parseToJsonElement(body).jsonObject
-                            .obj("error")?.str("message")
-                    }.getOrNull()
-                    throw IllegalStateException(
-                        apiError?.takeIf { it.isNotBlank() } ?: "WeatherAPI HTTP $code",
-                    )
-                }
-
-                parseForecastJson(body, latitude, longitude, System.currentTimeMillis())
-            } finally {
-                conn.disconnect()
-            }
-        }
     }
 
     internal fun parseForecastJson(

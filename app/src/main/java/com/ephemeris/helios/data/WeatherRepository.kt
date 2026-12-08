@@ -1,6 +1,5 @@
 package com.ephemeris.helios.data
 
-import com.ephemeris.helios.BuildConfig
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.location.Coordinates
@@ -61,8 +60,7 @@ class WeatherRepository(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val fetchMutex = Mutex()
 
-    private val directApiKey: String = BuildConfig.WEATHER_API_KEY.trim()
-    val hasApiKey: Boolean = backendClient.isConfigured || directApiKey.isNotEmpty()
+    val hasApiKey: Boolean = backendClient.isConfigured
 
     private val _weatherState = MutableStateFlow<WeatherState>(
         if (hasApiKey) WeatherState.Idle else WeatherState.MissingApiKey,
@@ -185,18 +183,10 @@ class WeatherRepository(
             }
 
             _weatherState.value = WeatherState.Loading(previous = existing)
-            val result = if (backendClient.isConfigured) {
-                backendClient.fetchWeatherForecast(
-                    latitude = coords.latitude,
-                    longitude = coords.longitude,
-                )
-            } else {
-                WeatherApiClient.fetchForecast(
-                    apiKey = directApiKey,
-                    latitude = coords.latitude,
-                    longitude = coords.longitude,
-                )
-            }
+            val result = backendClient.fetchWeatherForecast(
+                latitude = coords.latitude,
+                longitude = coords.longitude,
+            )
             result.fold(
                 onSuccess = { snapshot ->
                     _weatherState.value = WeatherState.Ready(snapshot)

@@ -33,6 +33,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.ephemeris.helios.data.MapboxTokenRepository
 import com.ephemeris.helios.ui.composables.HeliosBottomDock
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.MapsNavbarItems
@@ -45,14 +47,22 @@ import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.LocationPermissionWrapper
 import com.ephemeris.helios.utils.MapType
 import com.ephemeris.helios.utils.charts.LocalTrajectoryCenterMode
+import kotlinx.coroutines.launch
+import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 
 class MapsActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModel()
+    private val mapboxTokenRepository: MapboxTokenRepository by inject()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // Pre-warm the 1-hour Mapbox temporary token as soon as Maps opens so ShadeMap loads instantly
+        lifecycleScope.launch {
+            mapboxTokenRepository.ensureValidToken()
+        }
 
         val initialMapTypeName = intent.getStringExtra(EXTRA_INITIAL_MAP_TYPE)
             ?: MapType.AZIMUTH.name

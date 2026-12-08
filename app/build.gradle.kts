@@ -22,8 +22,10 @@ fun escapeBuildConfigString(value: String): String =
 
 secrets {
     propertiesFileName = "secrets.properties"
-    // Never compile build-time, non-Android, or debug-only tokens into every BuildConfig
+    // Never compile build-time, non-Android, server-side, or debug-only tokens into every BuildConfig
     ignoreList.add("MAPBOX_DOWNLOADS_TOKEN")
+    ignoreList.add("MAPBOX_PUBLIC_TOKEN")
+    ignoreList.add("WEATHER_API_KEY")
     ignoreList.add("MAPS_API_KEY_IOS")
     ignoreList.add("CLOUDFLARE_WORKER_URL")
     ignoreList.add("CLOUDFLARE_DEV_APP_SECRET")
