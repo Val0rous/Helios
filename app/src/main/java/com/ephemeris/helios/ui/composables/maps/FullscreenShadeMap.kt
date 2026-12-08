@@ -38,6 +38,7 @@ import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.location.Coordinates
 import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.SphericalUtil
+import com.mapbox.android.gestures.MoveGestureDetector
 import com.mapbox.bindgen.Value
 import com.mapbox.common.Cancelable
 import com.mapbox.common.MapboxOptions
@@ -64,10 +65,13 @@ import com.mapbox.maps.extension.style.layers.addLayer
 import com.mapbox.maps.extension.style.layers.generated.fillExtrusionLayer
 import com.mapbox.maps.extension.style.layers.generated.hillshadeLayer
 import com.mapbox.maps.extension.style.layers.generated.rasterLayer
+import com.mapbox.maps.extension.style.layers.properties.generated.ProjectionName
 import com.mapbox.maps.extension.style.layers.properties.generated.RasterResampling
 import com.mapbox.maps.extension.style.light.generated.ambientLight
 import com.mapbox.maps.extension.style.light.generated.directionalLight
 import com.mapbox.maps.extension.style.light.setLight
+import com.mapbox.maps.extension.style.projection.generated.projection
+import com.mapbox.maps.extension.style.projection.generated.setProjection
 import com.mapbox.maps.extension.style.sources.addSource
 import com.mapbox.maps.extension.style.sources.customRasterSource
 import com.mapbox.maps.extension.style.sources.generated.ImageSource
@@ -78,6 +82,7 @@ import com.mapbox.maps.extension.style.sources.updateImage
 import com.mapbox.maps.extension.style.terrain.generated.setTerrain
 import com.mapbox.maps.extension.style.terrain.generated.terrain
 import com.mapbox.maps.extension.style.types.transitionOptions
+import com.mapbox.maps.plugin.gestures.OnMoveListener
 import com.mapbox.maps.plugin.gestures.gestures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -177,12 +182,15 @@ fun FullscreenShadeMap(
     val bottomPadPx = with(density) { bottomDockHeight.toPx().toDouble() }
     var mapSizePx by remember { mutableStateOf(IntSize.Zero) }
 
-    // Initial Camera Setup
+    val initialPolar = PolarProjectionMath.isPolarLatitude(location.latitude)
+    val useGlobeProjection = PolarProjectionMath.isNearPolarLatitude(location.latitude)
+
+    // Initial Camera Setup (use Globe-friendly overview zoom at polar latitudes beyond ±85°)
     val mapViewportState = rememberMapViewportState {
         setCameraOptions {
             center(Point.fromLngLat(location.longitude, location.latitude))
-            zoom(16.0)
-            pitch(60.0)
+            zoom(if (initialPolar) 3.2 else 16.0)
+            pitch(if (initialPolar) 0.0 else 60.0)
             bearing(0.0)
             padding(EdgeInsets(topPadPx, 0.0, bottomPadPx, 0.0))
         }
@@ -191,6 +199,8 @@ fun FullscreenShadeMap(
     val latestLocation by rememberUpdatedState(location)
     val latestSolarPosition by rememberUpdatedState(currentSolarPosition)
     var isProgrammaticMove by remember { mutableStateOf(false) }
+    var hasUserPanGesture by remember { mutableStateOf(false) }
+    var wasPolar by remember { mutableStateOf(initialPolar) }
 
     // Shadow engines & active state (shared provider preserves RAM + disk DEM caches across visits)
     val appCacheDir = LocalContext.current.applicationContext.cacheDir
@@ -201,6 +211,7 @@ fun FullscreenShadeMap(
     val pendingTileJobs = remember { ConcurrentHashMap<CanonicalTileID, Job>() }
 
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+    var moveListenerRef by remember { mutableStateOf<OnMoveListener?>(null) }
     var styleReadyVersion by remember { mutableIntStateOf(0) }
     var cachedBuildings by remember { mutableStateOf<List<BuildingFootprint>>(emptyList()) }
     var cachedBuildingBounds by remember { mutableStateOf<GeoBounds?>(null) }
@@ -212,6 +223,10 @@ fun FullscreenShadeMap(
 
     DisposableEffect(Unit) {
         onDispose {
+            moveListenerRef?.let { listener ->
+                mapViewRef?.gestures?.removeOnMoveListener(listener)
+            }
+            moveListenerRef = null
             mapIdleCancelable?.cancel()
             queryBuildingsCancelable?.cancel()
             engineScope.cancel()
@@ -222,10 +237,13 @@ fun FullscreenShadeMap(
     }
 
     // --- TWO-WAY BINDING: MAP TO VIEWMODEL ---
+    // Only commit camera center updates after an actual user pan gesture so Mapbox's Mercator
+    // latitude clamp (±85.05°) never overwrites polar coordinates.
     LaunchedEffect(mapViewportState.cameraState?.center) {
-        if (isProgrammaticMove) return@LaunchedEffect
+        if (isProgrammaticMove || !hasUserPanGesture) return@LaunchedEffect
         delay(500)
-        if (isProgrammaticMove) return@LaunchedEffect
+        if (isProgrammaticMove || !hasUserPanGesture) return@LaunchedEffect
+        hasUserPanGesture = false
         val center = mapViewportState.cameraState?.center ?: return@LaunchedEffect
         val newTarget = LatLng(center.latitude(), center.longitude())
         val currentLoc = latestLocation
@@ -245,25 +263,50 @@ fun FullscreenShadeMap(
 
     // --- TWO-WAY BINDING: VIEWMODEL TO MAP ---
     LaunchedEffect(location.latitude, location.longitude) {
+        val nowPolar = PolarProjectionMath.isPolarLatitude(location.latitude)
         val center = mapViewportState.cameraState?.center
+        val currentZoom = mapViewportState.cameraState?.zoom ?: 16.0
         val currentTarget = if (center != null) LatLng(center.latitude(), center.longitude()) else null
         val newTarget = LatLng(location.latitude, location.longitude)
+        val polarTransition = nowPolar != wasPolar
 
-        if (currentTarget == null || SphericalUtil.computeDistanceBetween(currentTarget, newTarget) > 10.0) {
+        if (currentTarget == null || polarTransition || SphericalUtil.computeDistanceBetween(currentTarget, newTarget) > 10.0) {
             isProgrammaticMove = true
+            hasUserPanGesture = false
             try {
                 mapViewportState.setCameraOptions {
                     center(Point.fromLngLat(location.longitude, location.latitude))
+                    if (nowPolar && (polarTransition || currentZoom > 5.0)) {
+                        zoom(3.2)
+                        pitch(0.0)
+                    } else if (!nowPolar && polarTransition && currentZoom < 6.0) {
+                        zoom(12.0)
+                        pitch(45.0)
+                    }
                 }
             } finally {
+                wasPolar = nowPolar
                 isProgrammaticMove = false
             }
         }
     }
 
+    // Switch seamlessly to 3D Globe projection at high latitudes (> 80°) so the polar caps render
+    // cleanly without affecting mid-latitude Mercator terrain & building shadow accuracy.
+    LaunchedEffect(useGlobeProjection, styleReadyVersion) {
+        val style = mapViewRef?.mapboxMap?.style ?: return@LaunchedEffect
+        if (!style.isValid()) return@LaunchedEffect
+        style.setProjection(
+            projection(if (useGlobeProjection) ProjectionName.GLOBE else ProjectionName.MERCATOR),
+        )
+    }
+
     fun refreshBuildingFootprints(mapView: MapView) {
         val cam = mapView.mapboxMap.cameraState
-        if (cam.zoom < BuildingShadowMath.MIN_ZOOM_FOR_BUILDING_SHADOWS) {
+        if (cam.zoom < BuildingShadowMath.MIN_ZOOM_FOR_BUILDING_SHADOWS ||
+            abs(cam.center.latitude()) > 84.5 ||
+            PolarProjectionMath.isPolarLatitude(latestLocation.latitude)
+        ) {
             if (cachedBuildings.isNotEmpty()) {
                 cachedBuildings = emptyList()
                 cachedBuildingBounds = null
@@ -433,12 +476,34 @@ fun FullscreenShadeMap(
             // low-sun building shadows + 3D extruded buildings.
             MapEffect(Unit) { mapView ->
                 mapViewRef = mapView
+                val moveListener = object : OnMoveListener {
+                    override fun onMoveBegin(detector: MoveGestureDetector) {
+                        hasUserPanGesture = true
+                    }
+
+                    override fun onMove(detector: MoveGestureDetector): Boolean = false
+
+                    override fun onMoveEnd(detector: MoveGestureDetector) = Unit
+                }
+                moveListenerRef?.let { mapView.gestures.removeOnMoveListener(it) }
+                moveListenerRef = moveListener
+                mapView.gestures.addOnMoveListener(moveListener)
+
                 mapIdleCancelable?.cancel()
                 mapIdleCancelable = mapView.mapboxMap.subscribeMapIdle {
                     refreshBuildingFootprints(mapView)
                 }
 
                 mapView.mapboxMap.loadStyle(Style.OUTDOORS) { style ->
+                    style.setProjection(
+                        projection(
+                            if (PolarProjectionMath.isNearPolarLatitude(latestLocation.latitude)) {
+                                ProjectionName.GLOBE
+                            } else {
+                                ProjectionName.MERCATOR
+                            },
+                        ),
+                    )
                     val initialSolar = latestSolarPosition
                     val initialLighting = ShadeMapLighting.evaluate(initialSolar.altitude)
                     val instantTransition = transitionOptions {

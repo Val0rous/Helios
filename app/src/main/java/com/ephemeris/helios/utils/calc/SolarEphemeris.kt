@@ -1474,14 +1474,15 @@ object SolarEphemeris {
         val safeCosAlt = max(0.00001, cos(altitudeRad))
         val speedDegPerMin = 0.25 * (cos(latRad) * cos(params.declinationRad) * -sin(hourAngleRad)) / safeCosAlt
 
-        // 4. Calculate raw Azimuth
-        val cosAz = (sin(params.declinationRad) - sin(altitudeRad) * sin(latRad)) / (cos(altitudeRad) * cos(latRad))
-
-        // Coerce is necessary to prevent NaN errors from tiny floating point rounding overflows
-        val rawAzimuthDeg = Math.toDegrees(acos(cosAz.coerceIn(-1.0, 1.0)))
-
-        // 5. Adjust for morning vs. afternoon
-        val azimuthDeg = if (hourAngleDeg > 0) 360.0 - rawAzimuthDeg else rawAzimuthDeg
+        // 4. Calculate Azimuth clockwise from True North (0°=N, 90°=E, 180°=S, 270°=W).
+        // Using atan2(east, north) avoids the cos(lat) = 0 division singularity at both poles (±90°)
+        // while remaining mathematically identical to acos(cosAz) at every other latitude.
+        val azRad = atan2(
+            -cos(params.declinationRad) * sin(hourAngleRad),
+            sin(params.declinationRad) * cos(latRad) -
+                cos(params.declinationRad) * sin(latRad) * cos(hourAngleRad),
+        )
+        val azimuthDeg = ((Math.toDegrees(azRad) % 360.0) + 360.0) % 360.0
 
         // Keep full unrounded precision for downstream physics (shadows, air mass, charts);
         // display formatting rounds at the UI boundary.

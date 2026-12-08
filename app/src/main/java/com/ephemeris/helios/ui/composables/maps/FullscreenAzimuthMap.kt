@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,6 +58,7 @@ import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.MapColorScheme
 import com.google.maps.android.SphericalUtil
+import com.google.maps.android.compose.CameraMoveStartedReason
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.rememberCameraPositionState
@@ -234,7 +236,15 @@ fun FullscreenAzimuthMap(
     val is24Hour = LocalIs24HourFormat.current
     val coroutineScope = rememberCoroutineScope()
 
-    val initialCenter = remember { LatLng(location.latitude, location.longitude) }
+    val isPolar = PolarProjectionMath.isPolarLatitude(location.latitude)
+    var polarBearingDeg by remember { mutableFloatStateOf(0f) }
+
+    val initialCenter = remember {
+        LatLng(
+            location.latitude.coerceIn(-85.0, 85.0),
+            location.longitude,
+        )
+    }
     val cameraPositionState = rememberCameraPositionState {
         position = CameraPosition.fromLatLngZoom(initialCenter, 10f)
     }
@@ -242,13 +252,26 @@ fun FullscreenAzimuthMap(
     val bottomDockHeight = LocalBottomDockHeight.current
     val latestLocation by rememberUpdatedState(location)
     var isProgrammaticMove by remember { mutableStateOf(false) }
+    var hasUserPanGesture by remember { mutableStateOf(false) }
 
     // --- TWO-WAY BINDING: MAP TO VIEWMODEL ---
-    // Watch the user panning the map. When they stop, wait 500ms and update the ViewModel.
-    LaunchedEffect(cameraPositionState.isMoving) {
-        if (!cameraPositionState.isMoving && !isProgrammaticMove) {
+    // Only commit camera center updates triggered by an actual user gesture so Google Maps'
+    // Web Mercator latitude clamp (±85.01°) can never overwrite polar coordinates.
+    LaunchedEffect(cameraPositionState.isMoving, isPolar) {
+        if (isPolar) {
+            hasUserPanGesture = false
+            return@LaunchedEffect
+        }
+        if (cameraPositionState.isMoving) {
+            if (!isProgrammaticMove &&
+                cameraPositionState.cameraMoveStartedReason == CameraMoveStartedReason.GESTURE
+            ) {
+                hasUserPanGesture = true
+            }
+        } else if (hasUserPanGesture && !isProgrammaticMove) {
             delay(500)
-            if (isProgrammaticMove) return@LaunchedEffect
+            if (isProgrammaticMove || !hasUserPanGesture) return@LaunchedEffect
+            hasUserPanGesture = false
             val newTarget = cameraPositionState.position.target
             val currentLoc = latestLocation
             val oldTarget = LatLng(currentLoc.latitude, currentLoc.longitude)
@@ -260,7 +283,7 @@ fun FullscreenAzimuthMap(
                         longitude = newTarget.longitude,
                         locationName = null,
                         timezoneId = null,
-                    )
+                    ),
                 )
             }
         }
@@ -269,10 +292,15 @@ fun FullscreenAzimuthMap(
     // --- TWO-WAY BINDING: VIEWMODEL TO MAP ---
     // If global location updates externally (e.g. GPS button), animate to the new location.
     LaunchedEffect(location.latitude, location.longitude) {
+        if (PolarProjectionMath.isPolarLatitude(location.latitude)) {
+            hasUserPanGesture = false
+            return@LaunchedEffect
+        }
         val currentTarget = cameraPositionState.position.target
         val newTarget = LatLng(location.latitude, location.longitude)
         if (SphericalUtil.computeDistanceBetween(currentTarget, newTarget) > 10.0) {
             isProgrammaticMove = true
+            hasUserPanGesture = false
             try {
                 cameraPositionState.animate(CameraUpdateFactory.newLatLng(newTarget))
             } finally {
@@ -384,7 +412,11 @@ fun FullscreenAzimuthMap(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(cameraPositionState) {
+            .then(
+                if (isPolar) {
+                    Modifier
+                } else {
+                    Modifier.pointerInput(cameraPositionState) {
                 var lastTapUpTimeMs = 0L
                 var lastTapUpPos = Offset.Zero
                 val doubleTapTimeoutMs = viewConfiguration.doubleTapTimeoutMillis
@@ -490,41 +522,66 @@ fun FullscreenAzimuthMap(
                         }
                     }
                 }
-            },
+            }
+        }),
     ) {
-        GoogleMap(
-            modifier = Modifier.fillMaxSize(),
-            cameraPositionState = cameraPositionState,
-            contentPadding = PaddingValues(
-                top = topContentPadding,
-                bottom = bottomDockHeight,
-            ),
-            uiSettings = MapUiSettings(
-                compassEnabled = true,
-                mapToolbarEnabled = false,
-                myLocationButtonEnabled = false,
-                scrollGesturesEnabled = true,
-                tiltGesturesEnabled = true,
-                rotationGesturesEnabled = true,
-                zoomControlsEnabled = false,
-                zoomGesturesEnabled = true,
-            ),
-            googleMapOptionsFactory = {
-                GoogleMapOptions().mapColorScheme(
-                    if (effectiveIsDarkTheme) MapColorScheme.DARK else MapColorScheme.LIGHT
-                )
-            },
-        )
+        if (isPolar) {
+            PolarAzimuthalMap(
+                latitude = location.latitude,
+                longitude = location.longitude,
+                topContentPadding = topContentPadding,
+                bottomContentPadding = bottomDockHeight,
+                interactive = true,
+                bearingDeg = polarBearingDeg,
+                onBearingChange = { polarBearingDeg = it },
+                onCenterSettled = { newLat, newLon ->
+                    val currentLoc = latestLocation
+                    onMapCenterSettled(
+                        currentLoc.copy(
+                            latitude = newLat,
+                            longitude = newLon,
+                            locationName = null,
+                            timezoneId = null,
+                        ),
+                    )
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            GoogleMap(
+                modifier = Modifier.fillMaxSize(),
+                cameraPositionState = cameraPositionState,
+                contentPadding = PaddingValues(
+                    top = topContentPadding,
+                    bottom = bottomDockHeight,
+                ),
+                uiSettings = MapUiSettings(
+                    compassEnabled = true,
+                    mapToolbarEnabled = false,
+                    myLocationButtonEnabled = false,
+                    scrollGesturesEnabled = true,
+                    tiltGesturesEnabled = true,
+                    rotationGesturesEnabled = true,
+                    zoomControlsEnabled = false,
+                    zoomGesturesEnabled = true,
+                ),
+                googleMapOptionsFactory = {
+                    GoogleMapOptions().mapColorScheme(
+                        if (effectiveIsDarkTheme) MapColorScheme.DARK else MapColorScheme.LIGHT,
+                    )
+                },
+            )
+        }
 
         // --- 120 FPS SCREEN-SPACE AZIMUTH HUD OVERLAY ---
-        // Reads cameraPositionState.position ONLY inside the DrawScope so rotating, panning,
+        // Reads camera bearing/tilt ONLY inside the DrawScope so rotating, panning,
         // zooming, or tilting causes ZERO recompositions and ZERO Binder IPC calls.
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val camPos = cameraPositionState.position
-            val bearingRad = Math.toRadians(camPos.bearing.toDouble())
+            val camBearing = if (isPolar) polarBearingDeg else cameraPositionState.position.bearing
+            val bearingRad = Math.toRadians(camBearing.toDouble())
             val cosB = cos(bearingRad).toFloat()
             val sinB = sin(bearingRad).toFloat()
-            val tiltDeg = camPos.tilt
+            val tiltDeg = if (isPolar) 0f else cameraPositionState.position.tilt
             val isTilted = tiltDeg > 0.1f
             val tiltRad = Math.toRadians(tiltDeg.toDouble())
             val cosTilt = cos(tiltRad).toFloat()
@@ -762,7 +819,7 @@ fun FullscreenAzimuthMap(
             for (item in compassDirectionItems) {
                 val pt = projectAzimuth(item.azimuthDeg, bandCenterRadiusPx)
                 val textRotation = if (!isTilted) {
-                    var screenAngle = (item.azimuthDeg - camPos.bearing).toFloat()
+                    var screenAngle = (item.azimuthDeg - camBearing).toFloat()
                     screenAngle = (screenAngle % 360f + 360f) % 360f
                     when {
                         screenAngle > 90f && screenAngle < 270f -> screenAngle - 180f

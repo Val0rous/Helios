@@ -16,6 +16,7 @@
     <string name="shademap">ShadeMap</string>
     <string name="compass_3d">3D Compass</string>
     <string name="ar_mode">AR Mode</string>
+    <string name="street_view">Street View</string>
     <string name="back">Back</string>
 
     <string name="elevation">Elevation</string>

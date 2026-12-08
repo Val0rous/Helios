@@ -134,6 +134,32 @@ class YearlyChartEngineAndMetricsTest {
             "Summer daylight (${data.daylightHours[junSolsticeDay]}h) should exceed winter (${data.daylightHours[decSolsticeDay]}h)",
             data.daylightHours[junSolsticeDay] > data.daylightHours[decSolsticeDay] + 4.5f,
         )
+        // Continuous analytical durations: smooth day-to-day steps (< 0.1h/day at mid-latitude) and not 15-min quantized
+        var maxDailyStep = 0f
+        var nonQuarterHourCount = 0
+        for (i in 0 until data.dayCount - 1) {
+            val step = abs(data.daylightHours[i + 1] - data.daylightHours[i])
+            if (step > maxDailyStep) maxDailyStep = step
+            val modQuarter = abs((data.daylightHours[i] * 4f) - kotlin.math.round(data.daylightHours[i] * 4f))
+            if (modQuarter > 0.05f) nonQuarterHourCount++
+        }
+        assertTrue("Daily daylight change at 42°N should be smooth (< 0.1h/day), was $maxDailyStep", maxDailyStep < 0.1f)
+        assertTrue("Analytical daylight durations should be continuous (not 15m quantized)", nonQuarterHourCount > 200)
+    }
+
+    @Test
+    fun yearlyMoonRiseSet_computesContinuousUptimeAndFullAltitudeGrid() {
+        val data = YearlyChartEngine.computeYearlyMoonRiseSet(equinoxNoon, rome)
+        assertEquals(365, data.dayCount)
+        assertEquals(data.dayCount * data.altitudeRows, data.altitudeGrid.size)
+        assertTrue("Altitude grid should have >= 97 vertical samples", data.altitudeRows >= 97)
+        assertTrue("All moon uptimes should stay within [0..24]", data.uptimeHours.all { it in 0f..24f })
+
+        // Verify continuous sub-interval uptime (not quantized to 0.5h steps)
+        val nonHalfHourCount = data.uptimeHours.count { h ->
+            abs((h * 2f) - kotlin.math.round(h * 2f)) > 0.05f
+        }
+        assertTrue("Moon uptime should be continuous (not 30m quantized), got $nonHalfHourCount non-0.5h days", nonHalfHourCount > 200)
     }
 
     @Test

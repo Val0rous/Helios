@@ -146,6 +146,12 @@ object MapsNavbarItems {
             filledIcon = R.drawable.ic_view_in_ar_filled,
             route = MapType.AR_VIEW.name,
         ),
+        NavbarItem(
+            label = R.string.street_view,
+            icon = R.drawable.ic_streetview,
+            filledIcon = R.drawable.ic_streetview_filled,
+            route = MapType.STREET_VIEW.name,
+        ),
     )
 }
 

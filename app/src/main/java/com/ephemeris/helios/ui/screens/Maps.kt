@@ -105,6 +105,15 @@ fun Maps(
                     topOverlayHeight = topOverlayHeight,
                 )
             }
+
+            MapType.STREET_VIEW -> {
+                MapFeaturePlaceholder(
+                    iconRes = R.drawable.ic_streetview_filled,
+                    title = stringResource(R.string.street_view),
+                    description = "360° street-level panorama preview with Sun and Moon paths aligned to real horizons.",
+                    topOverlayHeight = topOverlayHeight,
+                )
+            }
         }
 
         InfoPager(

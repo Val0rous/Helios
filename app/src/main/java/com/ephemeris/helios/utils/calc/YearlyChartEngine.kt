@@ -103,6 +103,11 @@ data class YearlyMoonRiseSetData(
     val moonsetHours: FloatArray,
     val uptimeHours: FloatArray,
     val isUpAllDay: BooleanArray,
+    /** Vertical samples per day for the Moon altitude heatmap (00:00..24:00 inclusive). */
+    val altitudeRows: Int,
+    /** Flattened [day * altitudeRows + row] apparent lunar altitudes in degrees. */
+    val altitudeGrid: FloatArray,
+    val horizonAltDeg: Float,
 )
 
 /** Daily angular velocity bundle: °/min curve, 24-hour °/h histogram, and Δv/min 2nd derivative. */
@@ -736,6 +741,30 @@ object YearlyChartEngine {
     // 2. YEARLY RISE & SET (SUN & MOON)
     // =========================================================================
 
+    /**
+     * Exact analytical duration (in hours, `0f..24f`) that a body at declination `(sinDec, cosDec)`
+     * spends above altitude [altDeg] for observer latitude `(sinLat, cosLat)`.
+     */
+    private fun hoursAboveAltitude(
+        sinLat: Double,
+        cosLat: Double,
+        sinDec: Double,
+        cosDec: Double,
+        altDeg: Double,
+    ): Float {
+        val denom = cosLat * cosDec
+        val sinAlt = sin(Math.toRadians(altDeg))
+        if (abs(denom) < 1e-12) {
+            return if (sinLat * sinDec >= sinAlt) 24f else 0f
+        }
+        val cosH = (sinAlt - sinLat * sinDec) / denom
+        return when {
+            cosH <= -1.0 -> 24f
+            cosH >= 1.0 -> 0f
+            else -> (24.0 / PI * acos(cosH)).toFloat()
+        }
+    }
+
     fun computeYearlySunRiseSet(
         currentTime: ZonedDateTime,
         coordinates: Coordinates,
@@ -761,7 +790,9 @@ object YearlyChartEngine {
         val astroHours = FloatArray(dayCount)
         val nightHours = FloatArray(dayCount)
 
-        val photoRows = 96 // 15-minute vertical resolution
+        val photoIntervals = 144 // 10-minute spacing
+        val photoRows = photoIntervals + 1 // 145 exact endpoint samples: 00:00..24:00 inclusive
+        val dtHours = 24.0 / photoIntervals
         val photoGrid = FloatArray(dayCount * photoRows)
 
         for (dayIdx in 0 until dayCount) {
@@ -773,20 +804,13 @@ object YearlyChartEngine {
             val cosDec = cos(decRad)
             val eot = posNoon.eotMinutes
 
-            var daySamples = 0
-            var civilSamples = 0
-            var nautSamples = 0
-            var astroSamples = 0
-            var nightSamples = 0
-
             var prevAlt = Double.NaN
             var prevHour = 0.0
             var riseH = Float.NaN
             var setH = Float.NaN
-            var allAbove = true
 
             for (row in 0 until photoRows) {
-                val hour = (row + 0.5) * (24.0 / photoRows)
+                val hour = row * dtHours
                 val tst = (hour * 60.0) + eot + (4.0 * lon) - (60.0 * tzOffset)
                 var haDeg = (tst / 4.0) - 180.0
                 while (haDeg < -180.0) haDeg += 360.0
@@ -796,24 +820,15 @@ object YearlyChartEngine {
 
                 photoGrid[dayIdx * photoRows + row] = altDeg.toFloat()
 
-                when {
-                    altDeg >= horizonAlt -> daySamples++
-                    altDeg >= SolarEphemeris.ALT_CIVIL_TWILIGHT -> civilSamples++
-                    altDeg >= SolarEphemeris.ALT_NAUTICAL_TWILIGHT -> nautSamples++
-                    altDeg >= SolarEphemeris.ALT_ASTRONOMICAL_TWILIGHT -> astroSamples++
-                    else -> nightSamples++
-                }
-                if (altDeg < horizonAlt) allAbove = false
-
-                if (!prevAlt.isNaN()) {
+                if (row > 0) {
                     val prevDiff = prevAlt - horizonAlt
                     val curDiff = altDeg - horizonAlt
                     if (prevDiff < 0.0 && curDiff >= 0.0 && riseH.isNaN()) {
                         val frac = (-prevDiff / (curDiff - prevDiff)).coerceIn(0.0, 1.0)
-                        riseH = (prevHour + frac * (hour - prevHour)).toFloat()
+                        riseH = (prevHour + frac * dtHours).toFloat()
                     } else if (prevDiff >= 0.0 && curDiff < 0.0 && setH.isNaN()) {
                         val frac = (prevDiff / (prevDiff - curDiff)).coerceIn(0.0, 1.0)
-                        setH = (prevHour + frac * (hour - prevHour)).toFloat()
+                        setH = (prevHour + frac * dtHours).toFloat()
                     }
                 }
                 prevAlt = altDeg
@@ -822,14 +837,28 @@ object YearlyChartEngine {
 
             sunriseHours[dayIdx] = riseH
             sunsetHours[dayIdx] = setH
-            isPolarDay[dayIdx] = allAbove
 
-            val scale = 24f / photoRows
-            daylightHours[dayIdx] = daySamples * scale
-            civilHours[dayIdx] = civilSamples * scale
-            nauticalHours[dayIdx] = nautSamples * scale
-            astroHours[dayIdx] = astroSamples * scale
-            nightHours[dayIdx] = nightSamples * scale
+            // Exact continuous analytical durations eliminate discrete sample-count stair-stepping
+            val aboveDay = hoursAboveAltitude(sinLat, cosLat, sinDec, cosDec, horizonAlt)
+            val aboveCivil = maxOf(
+                aboveDay,
+                hoursAboveAltitude(sinLat, cosLat, sinDec, cosDec, SolarEphemeris.ALT_CIVIL_TWILIGHT),
+            )
+            val aboveNaut = maxOf(
+                aboveCivil,
+                hoursAboveAltitude(sinLat, cosLat, sinDec, cosDec, SolarEphemeris.ALT_NAUTICAL_TWILIGHT),
+            )
+            val aboveAstro = maxOf(
+                aboveNaut,
+                hoursAboveAltitude(sinLat, cosLat, sinDec, cosDec, SolarEphemeris.ALT_ASTRONOMICAL_TWILIGHT),
+            )
+
+            isPolarDay[dayIdx] = aboveDay >= 23.999f
+            daylightHours[dayIdx] = aboveDay
+            civilHours[dayIdx] = (aboveCivil - aboveDay).coerceAtLeast(0f)
+            nauticalHours[dayIdx] = (aboveNaut - aboveCivil).coerceAtLeast(0f)
+            astroHours[dayIdx] = (aboveAstro - aboveNaut).coerceAtLeast(0f)
+            nightHours[dayIdx] = (24f - aboveAstro).coerceAtLeast(0f)
         }
 
         return YearlySunRiseSetData(
@@ -870,7 +899,10 @@ object YearlyChartEngine {
         val sinLat = sin(latRad)
         val cosLat = cos(latRad)
         val lon = coordinates.longitude
-        val samples = 48
+        val intervals = 96 // 15-minute intervals
+        val altitudeRows = intervals + 1 // 97 exact endpoint samples: 00:00..24:00 inclusive
+        val dtHours = 24.0 / intervals
+        val altitudeGrid = FloatArray(dayCount * altitudeRows)
 
         for (dayIdx in 0 until dayCount) {
             val d = jan1.plusDays(dayIdx.toLong())
@@ -900,11 +932,11 @@ object YearlyChartEngine {
             var prevH = 0.0
             var riseH = Float.NaN
             var setH = Float.NaN
-            var upCount = 0
+            var upHours = 0.0
             var allAbove = true
 
-            for (s in 0 until samples) {
-                val hour = (s + 0.5) * (24.0 / samples)
+            for (row in 0 until altitudeRows) {
+                val hour = row * dtHours
                 val frac = hour / 24.0
                 val ra = ra0 + frac * dRa
                 val dec = dec0 + frac * dDec
@@ -916,17 +948,24 @@ object YearlyChartEngine {
                 val parallaxRad = asin((EARTH_RADIUS_KM / dist).coerceIn(0.0, 0.1)) * cos(geoAltRad)
                 val altDeg = Math.toDegrees(geoAltRad - parallaxRad)
 
-                if (altDeg >= horizonAlt) upCount++ else allAbove = false
+                altitudeGrid[dayIdx * altitudeRows + row] = altDeg.toFloat()
+                if (altDeg < horizonAlt) allAbove = false
 
-                if (!prevAlt.isNaN()) {
+                if (row > 0) {
                     val prevDiff = prevAlt - horizonAlt
                     val curDiff = altDeg - horizonAlt
-                    if (prevDiff < 0.0 && curDiff >= 0.0 && riseH.isNaN()) {
-                        val f = (-prevDiff / (curDiff - prevDiff)).coerceIn(0.0, 1.0)
-                        riseH = (prevH + f * (hour - prevH)).toFloat()
-                    } else if (prevDiff >= 0.0 && curDiff < 0.0 && setH.isNaN()) {
-                        val f = (prevDiff / (prevDiff - curDiff)).coerceIn(0.0, 1.0)
-                        setH = (prevH + f * (hour - prevH)).toFloat()
+                    when {
+                        prevDiff >= 0.0 && curDiff >= 0.0 -> upHours += dtHours
+                        prevDiff < 0.0 && curDiff >= 0.0 -> {
+                            val f = (-prevDiff / (curDiff - prevDiff)).coerceIn(0.0, 1.0)
+                            upHours += (1.0 - f) * dtHours
+                            if (riseH.isNaN()) riseH = (prevH + f * dtHours).toFloat()
+                        }
+                        prevDiff >= 0.0 && curDiff < 0.0 -> {
+                            val f = (prevDiff / (prevDiff - curDiff)).coerceIn(0.0, 1.0)
+                            upHours += f * dtHours
+                            if (setH.isNaN()) setH = (prevH + f * dtHours).toFloat()
+                        }
                     }
                 }
                 prevAlt = altDeg
@@ -935,7 +974,7 @@ object YearlyChartEngine {
 
             riseHours[dayIdx] = riseH
             setHours[dayIdx] = setH
-            uptimeHours[dayIdx] = upCount * (24f / samples)
+            uptimeHours[dayIdx] = upHours.toFloat().coerceIn(0f, 24f)
             isUpAllDay[dayIdx] = allAbove
         }
 
@@ -947,6 +986,9 @@ object YearlyChartEngine {
             moonsetHours = setHours,
             uptimeHours = uptimeHours,
             isUpAllDay = isUpAllDay,
+            altitudeRows = altitudeRows,
+            altitudeGrid = altitudeGrid,
+            horizonAltDeg = horizonAlt.toFloat(),
         )
     }
 

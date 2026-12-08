@@ -12,15 +12,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -57,6 +61,8 @@ import com.ephemeris.helios.utils.calc.YearlyMoonRiseSetData
 import com.ephemeris.helios.utils.calc.YearlySunRiseSetData
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -653,6 +659,77 @@ private fun buildSeriesHorizontalBrush(
 // 2. YEARLY SUN RISE/SET (STANDARD + TWILIGHTS, PHOTO LIGHT, STACKED DAYLENGTH)
 // =========================================================================
 
+private const val RISE_SET_BITMAP_HEIGHT = 288
+
+private fun smoothCoverage(value: Float, threshold: Float, grad: Float): Float {
+    val t = ((value - threshold) / grad + 0.5f).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+private fun blendArgb(c0: Int, c1: Int, t: Float): Int {
+    val inv = 1f - t
+    val a = (((c0 ushr 24) and 0xFF) * inv + ((c1 ushr 24) and 0xFF) * t + 0.5f).toInt().coerceIn(0, 255)
+    val r = (((c0 ushr 16) and 0xFF) * inv + ((c1 ushr 16) and 0xFF) * t + 0.5f).toInt().coerceIn(0, 255)
+    val g = (((c0 ushr 8) and 0xFF) * inv + ((c1 ushr 8) and 0xFF) * t + 0.5f).toInt().coerceIn(0, 255)
+    val b = ((c0 and 0xFF) * inv + (c1 and 0xFF) * t + 0.5f).toInt().coerceIn(0, 255)
+    return (a shl 24) or (r shl 16) or (g shl 8) or b
+}
+
+/**
+ * Renders a 2× horizontally upsampled, 2D-gradient anti-aliased bitmap from a `[dayCount × srcRows]`
+ * altitude grid (where `row = 0` is `00:00` bottom and `row = srcRows - 1` is `24:00` top).
+ * Analytic partial derivatives give razor-smooth curves across steep twilight & diagonal lunar bands.
+ */
+private inline fun renderSmoothAltitudeBitmap(
+    grid: FloatArray,
+    dayCount: Int,
+    srcRows: Int,
+    outH: Int = RISE_SET_BITMAP_HEIGHT,
+    shadePixel: (altDeg: Float, screenGrad: Float) -> Int,
+): Bitmap {
+    val outW = (dayCount * 2).coerceAtLeast(1)
+    val pixels = IntArray(outW * outH)
+    val maxDay = (dayCount - 1).coerceAtLeast(1)
+    val maxRow = (srcRows - 1).coerceAtLeast(1)
+    val dayStepPerPx = maxDay.toFloat() / (outW - 1).coerceAtLeast(1).toFloat()
+    val rowStepPerPx = maxRow.toFloat() / outH.toFloat()
+
+    for (py in 0 until outH) {
+        val hourFrac = (outH - 1 - py + 0.5f) / outH.toFloat()
+        val rowF = (hourFrac * maxRow).coerceIn(0f, maxRow.toFloat())
+        val y0 = floor(rowF).toInt()
+        val y1 = if (y0 < maxRow) y0 + 1 else y0
+        val fy = rowF - y0
+        val invFy = 1f - fy
+        val dstRowOffset = py * outW
+
+        for (px in 0 until outW) {
+            val dayF = (px * dayStepPerPx).coerceIn(0f, maxDay.toFloat())
+            val x0 = floor(dayF).toInt()
+            val x1 = if (x0 < maxDay) x0 + 1 else x0
+            val fx = dayF - x0
+
+            val col0 = x0 * srcRows
+            val col1 = x1 * srcRows
+            val a00 = grid[col0 + y0]
+            val a10 = grid[col1 + y0]
+            val a01 = grid[col0 + y1]
+            val a11 = grid[col1 + y1]
+
+            val aBottom = a00 + (a10 - a00) * fx
+            val aTop = a01 + (a11 - a01) * fx
+            val alt = aBottom + (aTop - aBottom) * fy
+
+            val dAltDx = ((a10 - a00) * invFy + (a11 - a01) * fy) * dayStepPerPx
+            val dAltDy = (aTop - aBottom) * rowStepPerPx
+            val grad = hypot(dAltDx, dAltDy).coerceAtLeast(0.05f)
+
+            pixels[dstRowOffset + px] = shadePixel(alt, grad)
+        }
+    }
+    return Bitmap.createBitmap(pixels, outW, outH, Bitmap.Config.ARGB_8888)
+}
+
 enum class SunRiseSetChartMode(val label: String) {
     RISE_SET("Rise & Set"),
     PHOTO_LIGHT("Photo Light"),
@@ -687,61 +764,55 @@ fun YearlySunRiseSetChart(
         )
     }
 
-    // Standard Rise & Set bitmap with Civil / Nautical / Astronomical twilight bands
+    // Smooth 2D anti-aliased Rise & Set bitmap with Civil / Nautical / Astronomical twilight bands
     val standardRiseSetBitmap = remember(data, mode, colors) {
         if (mode != SunRiseSetChartMode.RISE_SET) {
             null
         } else {
-            val w = data.dayCount
-            val h = data.photoRows
-            val pixels = IntArray(w * h)
-            val horizon = data.horizonAltDeg.toDouble()
+            val horizonF = data.horizonAltDeg
             val dayArgb = colors.dayBackground.copy(alpha = 0.90f).toArgb()
             val civilArgb = colors.civilTwilight.copy(alpha = 0.90f).toArgb()
             val nauticalArgb = colors.nauticalTwilight.copy(alpha = 0.90f).toArgb()
             val astroArgb = colors.astronomicalTwilight.copy(alpha = 0.90f).toArgb()
             val nightArgb = colors.nightBackground.copy(alpha = 0.92f).toArgb()
 
-            for (day in 0 until w) {
-                for (row in 0 until h) {
-                    val alt = data.photoAltitudeGrid[day * h + row].toDouble()
-                    val argb = when {
-                        alt >= horizon -> dayArgb
-                        alt >= -6.0 -> civilArgb
-                        alt >= -12.0 -> nauticalArgb
-                        alt >= -18.0 -> astroArgb
-                        else -> nightArgb
-                    }
-                    val imgY = h - 1 - row
-                    pixels[imgY * w + day] = argb
-                }
-            }
-            Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
+            renderSmoothAltitudeBitmap(
+                grid = data.photoAltitudeGrid,
+                dayCount = data.dayCount,
+                srcRows = data.photoRows,
+            ) { alt, grad ->
+                var argb = nightArgb
+                val tAstro = smoothCoverage(alt, -18f, grad)
+                if (tAstro > 0f) argb = blendArgb(argb, astroArgb, tAstro)
+                val tNaut = smoothCoverage(alt, -12f, grad)
+                if (tNaut > 0f) argb = blendArgb(argb, nauticalArgb, tNaut)
+                val tCivil = smoothCoverage(alt, -6f, grad)
+                if (tCivil > 0f) argb = blendArgb(argb, civilArgb, tCivil)
+                val tDay = smoothCoverage(alt, horizonF, grad)
+                if (tDay > 0f) argb = blendArgb(argb, dayArgb, tDay)
+                argb
+            }.asImageBitmap()
         }
     }
 
-    // Crisp 365x96 TimeMachine SolarColorMap bitmap using user LightPhasePreferences
+    // Smooth 2× upsampled TimeMachine SolarColorMap bitmap via O(1) LUT lookup
     val photoBitmap = remember(data, mode, lightPhasePreferences) {
         if (mode != SunRiseSetChartMode.PHOTO_LIGHT) {
             null
         } else {
-            val w = data.dayCount
-            val h = data.photoRows
-            val pixels = IntArray(w * h)
-            val horizon = data.horizonAltDeg.toDouble()
-            for (day in 0 until w) {
-                for (row in 0 until h) {
-                    val alt = data.photoAltitudeGrid[day * h + row].toDouble()
-                    val c = SolarColorMap.getColorForAltitude(alt, horizon, lightPhasePreferences)
-                    val imgY = h - 1 - row
-                    pixels[imgY * w + day] = c.toArgb()
-                }
-            }
-            Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
+            val lut = SolarColorMap.getArgbLut(data.horizonAltDeg.toDouble(), lightPhasePreferences)
+            renderSmoothAltitudeBitmap(
+                grid = data.photoAltitudeGrid,
+                dayCount = data.dayCount,
+                srcRows = data.photoRows,
+            ) { alt, _ ->
+                SolarColorMap.lookupArgb(lut, alt.toDouble())
+            }.asImageBitmap()
         }
     }
 
     val monthLetters = "JFMAMJJASOND"
+    val dayLengthLayerPaint = remember { Paint().apply { alpha = 0.92f } }
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val leftPad = if (is24Hour) 32.dp.toPx() else 36.dp.toPx()
@@ -763,6 +834,7 @@ fun YearlySunRiseSetChart(
                             image = bmp,
                             dstOffset = IntOffset(leftPad.roundToInt(), topPad.roundToInt()),
                             dstSize = IntSize(plotW.roundToInt().coerceAtLeast(1), plotH.roundToInt().coerceAtLeast(1)),
+                            filterQuality = FilterQuality.Medium,
                         )
                     }
 
@@ -804,8 +876,13 @@ fun YearlySunRiseSetChart(
                             prevSet = Float.NaN
                         }
                     }
-                    drawPath(risePath, color = colors.sunPath, style = Stroke(width = 1.8.dp.toPx()))
-                    drawPath(setPath, color = colors.sunPath, style = Stroke(width = 1.8.dp.toPx()))
+                    val boundaryStroke = Stroke(
+                        width = 1.8.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    )
+                    drawPath(risePath, color = colors.sunPath, style = boundaryStroke)
+                    drawPath(setPath, color = colors.sunPath, style = boundaryStroke)
                 }
 
                 SunRiseSetChartMode.PHOTO_LIGHT -> {
@@ -814,38 +891,50 @@ fun YearlySunRiseSetChart(
                             image = bmp,
                             dstOffset = IntOffset(leftPad.roundToInt(), topPad.roundToInt()),
                             dstSize = IntSize(plotW.roundToInt().coerceAtLeast(1), plotH.roundToInt().coerceAtLeast(1)),
+                            filterQuality = FilterQuality.Medium,
                         )
                     }
                 }
 
                 SunRiseSetChartMode.DAY_LENGTH -> {
-                    val colW = (plotW / data.dayCount) + 0.8f
+                    // Build smooth cumulative vector paths from topPad down to each twilight boundary,
+                    // composited inside a single 0.92-alpha layer for zero hairline seams or double-tinting.
+                    val dayPath = Path().apply { moveTo(leftPad, topPad) }
+                    val civilPath = Path().apply { moveTo(leftPad, topPad) }
+                    val nauticalPath = Path().apply { moveTo(leftPad, topPad) }
+                    val astroPath = Path().apply { moveTo(leftPad, topPad) }
+
                     for (d in 0 until data.dayCount) {
                         val x = mapDayX(d.toFloat())
-                        var yCursor = topPad
-                        fun drawBand(hours: Float, color: Color) {
-                            if (hours <= 0.001f) return
-                            val hPx = (hours / 24f) * plotH
-                            drawRect(
-                                color = color,
-                                topLeft = Offset(x, yCursor),
-                                size = Size(colW, hPx + 0.5f),
-                            )
-                            yCursor += hPx
-                        }
-                        drawBand(data.daylightHours[d], colors.dayBackground.copy(alpha = 0.92f))
-                        drawBand(data.civilHours[d], colors.civilTwilight.copy(alpha = 0.92f))
-                        drawBand(data.nauticalHours[d], colors.nauticalTwilight.copy(alpha = 0.92f))
-                        drawBand(data.astroHours[d], colors.astronomicalTwilight.copy(alpha = 0.92f))
-                        val remaining = (topPad + plotH - yCursor).coerceAtLeast(0f)
-                        if (remaining > 0f) {
-                            drawRect(
-                                color = colors.nightBackground.copy(alpha = 0.92f),
-                                topLeft = Offset(x, yCursor),
-                                size = Size(colW, remaining),
-                            )
-                        }
+                        val hDay = data.daylightHours[d]
+                        val hCivil = hDay + data.civilHours[d]
+                        val hNaut = hCivil + data.nauticalHours[d]
+                        val hAstro = hNaut + data.astroHours[d]
+
+                        dayPath.lineTo(x, topPad + (hDay / 24f).coerceIn(0f, 1f) * plotH)
+                        civilPath.lineTo(x, topPad + (hCivil / 24f).coerceIn(0f, 1f) * plotH)
+                        nauticalPath.lineTo(x, topPad + (hNaut / 24f).coerceIn(0f, 1f) * plotH)
+                        astroPath.lineTo(x, topPad + (hAstro / 24f).coerceIn(0f, 1f) * plotH)
                     }
+
+                    val rightEdge = leftPad + plotW
+                    dayPath.lineTo(rightEdge, topPad); dayPath.close()
+                    civilPath.lineTo(rightEdge, topPad); civilPath.close()
+                    nauticalPath.lineTo(rightEdge, topPad); nauticalPath.close()
+                    astroPath.lineTo(rightEdge, topPad); astroPath.close()
+
+                    val canvas = drawContext.canvas
+                    canvas.saveLayer(Rect(leftPad, topPad, rightEdge, topPad + plotH), dayLengthLayerPaint)
+                    drawRect(
+                        color = colors.nightBackground.copy(alpha = 1f),
+                        topLeft = Offset(leftPad, topPad),
+                        size = Size(plotW, plotH),
+                    )
+                    drawPath(astroPath, color = colors.astronomicalTwilight.copy(alpha = 1f))
+                    drawPath(nauticalPath, color = colors.nauticalTwilight.copy(alpha = 1f))
+                    drawPath(civilPath, color = colors.civilTwilight.copy(alpha = 1f))
+                    drawPath(dayPath, color = colors.dayBackground.copy(alpha = 1f))
+                    canvas.restore()
                 }
             }
         }
@@ -942,6 +1031,31 @@ fun YearlyMoonRiseSetChart(
     }
     val monthLetters = "JFMAMJJASOND"
 
+    // Smooth 2D anti-aliased diagonal lunar visibility ribbons (zero vertical-rect stair-stepping)
+    val moonRiseSetBitmap = remember(data, mode, colors) {
+        if (mode != MoonRiseSetChartMode.RISE_SET) {
+            null
+        } else {
+            val nightColor = colors.nightBackground.copy(alpha = 0.88f)
+            val nightArgb = nightColor.toArgb()
+            val moonArgb = colors.moonPath.copy(alpha = 0.72f).compositeOver(nightColor).toArgb()
+            val horizonF = data.horizonAltDeg
+
+            renderSmoothAltitudeBitmap(
+                grid = data.altitudeGrid,
+                dayCount = data.dayCount,
+                srcRows = data.altitudeRows,
+            ) { alt, grad ->
+                val t = smoothCoverage(alt, horizonF, grad)
+                when {
+                    t <= 0f -> nightArgb
+                    t >= 1f -> moonArgb
+                    else -> blendArgb(nightArgb, moonArgb, t)
+                }
+            }.asImageBitmap()
+        }
+    }
+
     Canvas(modifier = modifier.fillMaxSize()) {
         val leftPad = if (is24Hour) 32.dp.toPx() else 36.dp.toPx()
         val rightPad = 10.dp.toPx()
@@ -955,52 +1069,38 @@ fun YearlyMoonRiseSetChart(
         fun mapHourY(hour: Float): Float = topPad + (1f - (hour / 24f).coerceIn(0f, 1f)) * plotH
 
         clipRect(leftPad, topPad, leftPad + plotW, topPad + plotH) {
-            drawRect(
-                color = colors.nightBackground.copy(alpha = 0.88f),
-                topLeft = Offset(leftPad, topPad),
-                size = Size(plotW, plotH),
-            )
-            val colW = (plotW / data.dayCount) + 0.8f
-            val moonBand = colors.moonPath.copy(alpha = 0.72f)
-
-            for (d in 0 until data.dayCount) {
-                val x = mapDayX(d.toFloat())
-                if (mode == MoonRiseSetChartMode.UPTIME) {
-                    val hPx = (data.uptimeHours[d] / 24f).coerceIn(0f, 1f) * plotH
-                    drawRect(
-                        color = moonBand,
-                        topLeft = Offset(x, topPad),
-                        size = Size(colW, hPx),
+            if (mode == MoonRiseSetChartMode.RISE_SET) {
+                moonRiseSetBitmap?.let { bmp ->
+                    drawImage(
+                        image = bmp,
+                        dstOffset = IntOffset(leftPad.roundToInt(), topPad.roundToInt()),
+                        dstSize = IntSize(plotW.roundToInt().coerceAtLeast(1), plotH.roundToInt().coerceAtLeast(1)),
+                        filterQuality = FilterQuality.Medium,
                     )
-                } else {
-                    val r = data.moonriseHours[d]
-                    val s = data.moonsetHours[d]
-                    when {
-                        data.isUpAllDay[d] -> drawRect(moonBand, Offset(x, topPad), Size(colW, plotH))
-                        r.isFinite() && s.isFinite() -> {
-                            if (r <= s) {
-                                val yTop = mapHourY(s)
-                                val yBot = mapHourY(r)
-                                drawRect(moonBand, Offset(x, yTop), Size(colW, (yBot - yTop).coerceAtLeast(0f)))
-                            } else {
-                                val ySet = mapHourY(s)
-                                val yRise = mapHourY(r)
-                                drawRect(moonBand, Offset(x, ySet), Size(colW, (topPad + plotH - ySet).coerceAtLeast(0f)))
-                                drawRect(moonBand, Offset(x, topPad), Size(colW, (yRise - topPad).coerceAtLeast(0f)))
-                            }
-                        }
-
-                        r.isFinite() -> {
-                            val yRise = mapHourY(r)
-                            drawRect(moonBand, Offset(x, topPad), Size(colW, (yRise - topPad).coerceAtLeast(0f)))
-                        }
-
-                        s.isFinite() -> {
-                            val ySet = mapHourY(s)
-                            drawRect(moonBand, Offset(x, ySet), Size(colW, (topPad + plotH - ySet).coerceAtLeast(0f)))
-                        }
-                    }
                 }
+            } else {
+                drawRect(
+                    color = colors.nightBackground.copy(alpha = 0.88f),
+                    topLeft = Offset(leftPad, topPad),
+                    size = Size(plotW, plotH),
+                )
+                val moonBand = colors.moonPath.copy(alpha = 0.72f)
+                val uptimeFill = Path().apply { moveTo(leftPad, topPad) }
+                val uptimeStroke = Path()
+                for (d in 0 until data.dayCount) {
+                    val x = mapDayX(d.toFloat())
+                    val y = topPad + (data.uptimeHours[d] / 24f).coerceIn(0f, 1f) * plotH
+                    uptimeFill.lineTo(x, y)
+                    if (d == 0) uptimeStroke.moveTo(x, y) else uptimeStroke.lineTo(x, y)
+                }
+                uptimeFill.lineTo(leftPad + plotW, topPad)
+                uptimeFill.close()
+                drawPath(uptimeFill, color = moonBand)
+                drawPath(
+                    uptimeStroke,
+                    color = colors.moonPath,
+                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
             }
         }
 

@@ -652,4 +652,89 @@ class EphemerisCalculationsTest {
         val posDecPerigee = LunarEphemeris.calculatePosition(decPerigee, rome)
         assertEquals(posDecPerigee.distanceKm, LunarEphemeris.calculateDistanceKm(decPerigee), 1e-6)
     }
+
+    @Test
+    fun southAndNorthPole_solarAndLunarAzimuthSweepContinuouslyLikeClockHand() {
+        val decSolstice = LocalDate.of(2026, 12, 21)
+        val junSolstice = LocalDate.of(2026, 6, 21)
+        val equinox = LocalDate.of(2026, 3, 20)
+
+        // Signed angular delta (deg) in (-180, 180]
+        fun signedDeltaDeg(prev: Double, next: Double): Double {
+            var d = (next - prev) % 360.0
+            if (d > 180.0) d -= 360.0
+            if (d <= -180.0) d += 360.0
+            return d
+        }
+
+        // 1. South Pole (-90°, 0°): Sun sweeps smoothly counter-clockwise at -15°/hr (-0.25°/min)
+        for (date in listOf(decSolstice, equinox)) {
+            var prevAz = SolarEphemeris.getPositionAtHour(date, 0.0, -90.0, 0.0, 0.0).azimuth
+            var totalSignedSweep = 0.0
+            for (minute in 1..1440) {
+                val pos = SolarEphemeris.getPositionAtHour(date, minute / 60.0, -90.0, 0.0, 0.0)
+                assertFalse("Azimuth must not be NaN at South Pole", pos.azimuth.isNaN())
+                assertTrue("Azimuth must stay in [0, 360)", pos.azimuth in 0.0..360.0)
+                val step = signedDeltaDeg(prevAz, pos.azimuth)
+                assertEquals(
+                    "South Pole solar azimuth must decrease smoothly by ~0.25°/min (minute=$minute, date=$date)",
+                    -0.25,
+                    step,
+                    0.02,
+                )
+                totalSignedSweep += step
+                prevAz = pos.azimuth
+            }
+            assertEquals(-360.0, totalSignedSweep, 0.5)
+        }
+
+        // 2. North Pole (+90°, 0°): Sun sweeps smoothly clockwise at +15°/hr (+0.25°/min)
+        run {
+            var prevAz = SolarEphemeris.getPositionAtHour(junSolstice, 0.0, 90.0, 0.0, 0.0).azimuth
+            var totalSignedSweep = 0.0
+            for (minute in 1..1440) {
+                val pos = SolarEphemeris.getPositionAtHour(junSolstice, minute / 60.0, 90.0, 0.0, 0.0)
+                assertFalse(pos.azimuth.isNaN())
+                val step = signedDeltaDeg(prevAz, pos.azimuth)
+                assertEquals(
+                    "North Pole solar azimuth must increase smoothly by ~0.25°/min (minute=$minute)",
+                    +0.25,
+                    step,
+                    0.02,
+                )
+                totalSignedSweep += step
+                prevAz = pos.azimuth
+            }
+            assertEquals(360.0, totalSignedSweep, 0.5)
+        }
+
+        // 3. South Pole Lunar azimuth also sweeps smoothly counter-clockwise (~-0.24°/min)
+        val southPoleCoords = Coordinates(-90.0, 0.0, 2835.0)
+        val lunarModel = LunarEphemeris.createDailyModel(decSolstice, southPoleCoords, ZoneOffset.UTC)
+        val hours = DoubleArray(1441) { it / 60.0 }
+        val moonAlts = FloatArray(1441)
+        val moonAzs = FloatArray(1441)
+        lunarModel.fillDailyCurve(hours, moonAlts, moonAzs)
+        for (minute in 1..1440) {
+            val step = signedDeltaDeg(moonAzs[minute - 1].toDouble(), moonAzs[minute].toDouble())
+            assertTrue(
+                "South Pole lunar azimuth must step smoothly counter-clockwise (step=$step at min=$minute)",
+                step in -0.35..-0.15,
+            )
+        }
+
+        // 4. Non-polar sanity check: Rome (North), Sydney (South), Equator match exact quadrants
+        val romeNoon = SolarEphemeris.getPositionAtHour(junSolstice, 12.0, 41.9028, 12.4964, 1.0)
+        assertEquals(180.0, romeNoon.azimuth, 15.0) // Due South around noon
+        val romeMorning = SolarEphemeris.getPositionAtHour(equinox, 7.0, 41.9028, 12.4964, 1.0)
+        assertTrue("Rome morning sun is Easterly", romeMorning.azimuth in 80.0..120.0)
+        val romeEvening = SolarEphemeris.getPositionAtHour(equinox, 17.0, 41.9028, 12.4964, 1.0)
+        assertTrue("Rome evening sun is Westerly", romeEvening.azimuth in 240.0..280.0)
+
+        val sydneyNoon = SolarEphemeris.getPositionAtHour(equinox, 12.0, -33.8688, 151.2093, 10.0)
+        assertTrue(
+            "Sydney noon sun is Northerly (az=${sydneyNoon.azimuth})",
+            sydneyNoon.azimuth <= 20.0 || sydneyNoon.azimuth >= 340.0,
+        )
+    }
 }
