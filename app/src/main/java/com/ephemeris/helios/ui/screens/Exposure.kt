@@ -2763,50 +2763,6 @@ private fun SunbathingTimerCard(
             )
         }
 
-            // Horizontal orientation relative to Sun
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Horizontal Sun Direction",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Sun ${sunAzNorm.roundToInt()}° $sunCardinal · ${ui.sun.altitude.roundToInt()}° alt",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = GoogleSansFlexRounded,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                SegmentedButtonRow(
-                    items = HorizontalSunAlignment.entries,
-                    selectedItem = config.alignment,
-                    onSelect = onAlignmentChange,
-                ) { alignment, selected ->
-                    Text(
-                        text = alignment.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    text = config.alignment.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
             // Interval / Minimum window duration controls paired directly with collapsible Tanning Window
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2952,6 +2908,50 @@ private fun SunbathingTimerCard(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            // Horizontal orientation relative to Sun
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Horizontal Sun Direction",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Sun ${sunAzNorm.roundToInt()}° $sunCardinal · ${ui.sun.altitude.roundToInt()}° alt",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = GoogleSansFlexRounded,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                SegmentedButtonRow(
+                    items = HorizontalSunAlignment.entries,
+                    selectedItem = config.alignment,
+                    onSelect = onAlignmentChange,
+                ) { alignment, selected ->
+                    Text(
+                        text = alignment.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = config.alignment.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             // Customizable combinations & rotation order
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
