@@ -29,8 +29,14 @@ internal data class ShadeMapLightingState(
     val sunColorArgb: Int
         get() = sunColor.toArgb()
 
+    val sunColorHex: String
+        get() = sunColor.toHexRgb()
+
     val ambientColorArgb: Int
         get() = ambientColor.toArgb()
+
+    val ambientColorHex: String
+        get() = ambientColor.toHexRgb()
 
     val buildingColorHex: String
         get() = buildingColor.toHexRgb()
@@ -212,22 +218,22 @@ private val LIGHTING_KEYFRAMES = listOf(
 )
 
 internal object ShadeMapLighting {
-    /** Mapbox's native 3D CSM shadows start clipping around 15° altitude; hand off across 18°→14°. */
-    const val NATIVE_HANDOFF_HIGH_DEG = 18.0
-    const val NATIVE_HANDOFF_LOW_DEG = 14.0
     const val SHADOW_CUTOFF_ALTITUDE_DEG = -1.5
 
     fun evaluate(altitudeDeg: Double): ShadeMapLightingState {
         val kf = interpolateKeyframe(altitudeDeg)
 
-        // Smooth handoff from Mapbox native 3D shadows (≥18°) to our custom projected shadows (≤14°)
-        val nativeBlend = smoothstep(NATIVE_HANDOFF_LOW_DEG, NATIVE_HANDOFF_HIGH_DEG, altitudeDeg)
-        val nativeShadowIntensity = 0.85 * nativeBlend
+        // Permanently disable Mapbox's native CSM shadow maps (which clamp at ~15°, cause
+        // 19° terrain cascade patchwork, and produce roof shadow-acne flickering). Our unified
+        // BuildingShadowRenderer projects accurate building shadows continuously across 0°–90°
+        // while Mapbox's directional + ambient PBR lights remain active for warm/cool facade tinting.
+        val nativeShadowIntensity = 0.0
 
-        // Custom building shadows ramp in across 18°→14°, stay full down to 1.5°, and dissolve cleanly to -1.5°
-        val customFadeIn = 1.0 - nativeBlend
-        val customHorizonFade = smoothstep(SHADOW_CUTOFF_ALTITUDE_DEG, 1.5, altitudeDeg)
-        val customBuildingShadowOpacity = 0.54 * customFadeIn * customHorizonFade
+        // Smooth horizon fade-in (-1.5° -> +1.5°) and gentle daylight balance (0.54 low-sun -> 0.46 midday)
+        val horizonGate = smoothstep(SHADOW_CUTOFF_ALTITUDE_DEG, 1.5, altitudeDeg)
+        val highSunTaper = smoothstep(15.0, 45.0, altitudeDeg)
+        val peakBuildingOpacity = lerpDouble(0.54, 0.46, highSunTaper)
+        val customBuildingShadowOpacity = peakBuildingOpacity * horizonGate
 
         // Sync terrain shadow fade-out strictly to SHADOW_CUTOFF_ALTITUDE_DEG (-1.5°)
         val terrainHorizonGate = smoothstep(SHADOW_CUTOFF_ALTITUDE_DEG, 0.0, altitudeDeg)

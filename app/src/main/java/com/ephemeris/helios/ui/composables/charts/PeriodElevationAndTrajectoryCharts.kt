@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -53,7 +54,59 @@ private const val ELEVATION_MAX_DEG = 90f
 private const val TRAJECTORY_BAND_STEPS = 360
 
 /**
- * Renders Monthly or Yearly peak elevation curves for Sun, Moon, or Sun+Moon Combo.
+ * Descriptor for a single celestial body inside the unified [PeriodElevationChart].
+ */
+data class PeriodElevationSeries(
+    val series: MetricSeries,
+    val strokeColor: Color,
+    val fillTopColor: Color? = null,
+    val strokeWidthDp: Float = 1.9f,
+    val calloutPrefix: String? = null,
+    val drawIcon: (DrawScope.(iconSize: Float, isBelow: Boolean) -> Unit)? = null,
+)
+
+/**
+ * Coordinate-mapping scope for optional background underlays (such as the seasonal Milky Way
+ * nebula ribbon) inside [PeriodElevationChart].
+ */
+class PeriodElevationUnderlayScope(
+    val zeroYPixel: Float,
+    val mapX: (Float) -> Float,
+    val mapYDeg: (Float) -> Float,
+)
+
+/**
+ * Descriptor for a single celestial body inside the unified [PeriodTrajectoryChart].
+ */
+data class PeriodTrajectorySeries(
+    val data: PeriodTrajectoryData,
+    val bandColor: Color,
+    val extremeColor: Color,
+    val equinoxColor: Color,
+    val todayColor: Color,
+    val currentAzimuth: Float? = null,
+    val currentAltitude: Float? = null,
+    val showBand: Boolean = true,
+    val showExtremeLines: Boolean = true,
+    val showApexLabels: Boolean = false,
+    val todayStrokeWidthDp: Float = 2.3f,
+    val drawIcon: (DrawScope.(iconSize: Float, isBelow: Boolean) -> Unit)? = null,
+)
+
+/**
+ * Coordinate-mapping scope for optional background underlays (such as the rotating Milky Way
+ * band) inside [PeriodTrajectoryChart].
+ */
+class PeriodTrajectoryUnderlayScope(
+    val zeroYPixel: Float,
+    val shiftAz: (Float) -> Float,
+    val mapX: (Float) -> Float,
+    val mapYDeg: (Float) -> Float,
+)
+
+/**
+ * Convenience overload for Sun, Moon, or Sun+Moon Combo Monthly/Yearly Elevation charts —
+ * delegates directly to the unified multi-series [PeriodElevationChart].
  */
 @Composable
 fun PeriodElevationChart(
@@ -65,6 +118,73 @@ fun PeriodElevationChart(
     isApparentElevation: Boolean = IS_APPARENT_ELEVATION_DEFAULT,
 ) {
     if (primarySeries == null) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    val colors = LocalCustomColors.current
+    val primaryStroke = if (isPrimaryMoon) colors.moonPath else colors.sunPath
+    val primaryFill = if (isPrimaryMoon) colors.fills.moonBackground else colors.fills.dayBackground
+    val secondaryStroke = colors.moonPath
+    val secondaryFill = colors.fills.moonBackground
+
+    val seriesList = remember(
+        primarySeries,
+        secondarySeries,
+        isPrimaryMoon,
+        primaryStroke,
+        primaryFill,
+        secondaryStroke,
+        secondaryFill,
+    ) {
+        buildList {
+            if (secondarySeries != null) {
+                add(
+                    PeriodElevationSeries(
+                        series = secondarySeries,
+                        strokeColor = secondaryStroke.copy(alpha = 0.85f),
+                        fillTopColor = secondaryFill.copy(alpha = 0.24f),
+                        strokeWidthDp = 1.75f,
+                    ),
+                )
+            }
+            add(
+                PeriodElevationSeries(
+                    series = primarySeries,
+                    strokeColor = primaryStroke,
+                    fillTopColor = primaryFill.copy(alpha = 0.42f),
+                    strokeWidthDp = 2.25f,
+                    calloutPrefix = if (isPrimaryMoon) "Peak" else "Noon",
+                ),
+            )
+        }
+    }
+
+    PeriodElevationChart(
+        seriesList = seriesList,
+        horizonAltDeg = horizonAltDeg,
+        modifier = modifier,
+        isApparentElevation = isApparentElevation,
+    )
+}
+
+/**
+ * Unified Monthly / Yearly Elevation chart supporting Sun, Moon, Sun+Moon Combo, and Space
+ * (5 Planets + Milky Way) with identical axes, `sin`/`lin` projection, horizon line, and date marker.
+ */
+@Composable
+fun PeriodElevationChart(
+    seriesList: List<PeriodElevationSeries>,
+    horizonAltDeg: Float,
+    modifier: Modifier = Modifier,
+    isApparentElevation: Boolean = IS_APPARENT_ELEVATION_DEFAULT,
+    minDegOverride: Float? = null,
+    backgroundUnderlay: (DrawScope.(PeriodElevationUnderlayScope) -> Unit)? = null,
+) {
+    val referenceSeries = seriesList.lastOrNull()?.series
+    if (referenceSeries == null) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
@@ -94,18 +214,13 @@ fun PeriodElevationChart(
         )
     }
 
-    val primaryStroke = if (isPrimaryMoon) colors.moonPath else colors.sunPath
-    val primaryFill = if (isPrimaryMoon) colors.fills.moonBackground else colors.fills.dayBackground
-    val secondaryStroke = colors.moonPath
-    val secondaryFill = colors.fills.moonBackground
-
     Canvas(modifier = modifier.fillMaxSize()) {
         val topPad = 16.dp.toPx()
         val bottomPad = 16.dp.toPx()
         val plotW = size.width.coerceAtLeast(1f)
         val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
 
-        val minDeg = NOON_ELEVATION_MIN_DEG
+        val minDeg = minDegOverride ?: NOON_ELEVATION_MIN_DEG
         val maxDeg = ELEVATION_MAX_DEG
 
         fun projectY(deg: Float): Float = if (isApparentElevation) transformApparentElevation(deg) else deg
@@ -113,8 +228,8 @@ fun PeriodElevationChart(
         val maxY = projectY(maxDeg)
         val ySpan = (maxY - minY).coerceAtLeast(1f)
 
-        val xRange = (primarySeries.maxX - primarySeries.minX).coerceAtLeast(1f)
-        fun mapX(x: Float): Float = ((x - primarySeries.minX) / xRange).coerceIn(0f, 1f) * plotW
+        val xRange = (referenceSeries.maxX - referenceSeries.minX).coerceAtLeast(1f)
+        fun mapX(x: Float): Float = ((x - referenceSeries.minX) / xRange).coerceIn(0f, 1f) * plotW
         fun mapYDeg(deg: Float): Float = topPad + (1f - ((projectY(deg) - minY) / ySpan)) * plotH
 
         val horizonY = mapYDeg(horizonAltDeg)
@@ -134,32 +249,35 @@ fun PeriodElevationChart(
             size = Size(size.width, (size.height - clampedHorizonY).coerceAtLeast(0f)),
         )
 
-        // 2. Curves & area fills clipped to full canvas
+        // 2. Optional background underlay (e.g. seasonal Milky Way ribbon)
+        if (backgroundUnderlay != null) {
+            clipRect(left = 0f, top = 0f, right = size.width, bottom = size.height) {
+                backgroundUnderlay(
+                    PeriodElevationUnderlayScope(
+                        zeroYPixel = clampedHorizonY,
+                        mapX = ::mapX,
+                        mapYDeg = ::mapYDeg,
+                    ),
+                )
+            }
+        }
+
+        // 3. Curves & optional area fills clipped to full canvas
         clipRect(left = 0f, top = 0f, right = size.width, bottom = size.height) {
-            if (secondarySeries != null) {
+            for (item in seriesList) {
                 drawSeriesCurve(
-                    series = secondarySeries,
-                    strokeColor = secondaryStroke.copy(alpha = 0.85f),
-                    fillTopColor = secondaryFill.copy(alpha = 0.24f),
+                    series = item.series,
+                    strokeColor = item.strokeColor,
+                    fillTopColor = item.fillTopColor,
                     baselineY = clampedHorizonY,
-                    strokeWidthPx = 1.75.dp.toPx(),
+                    strokeWidthPx = item.strokeWidthDp.dp.toPx(),
                     mapX = ::mapX,
                     mapY = ::mapYDeg,
                 )
             }
-
-            drawSeriesCurve(
-                series = primarySeries,
-                strokeColor = primaryStroke,
-                fillTopColor = primaryFill.copy(alpha = 0.42f),
-                baselineY = clampedHorizonY,
-                strokeWidthPx = 2.25.dp.toPx(),
-                mapX = ::mapX,
-                mapY = ::mapYDeg,
-            )
         }
 
-        // 3. Solid horizon line matching DailyChart
+        // 4. Solid horizon line matching DailyChart
         if (horizonY in 0f..size.height) {
             drawLine(
                 color = colorScheme.outline,
@@ -169,11 +287,12 @@ fun PeriodElevationChart(
             )
         }
 
-        // 4. Horizontal degree gridlines & inside-edge Y labels (-20°..90° in sin, -15°..90° in lin)
+        // 5. Horizontal degree gridlines & inside-edge Y labels
         val ticks: List<Int> = if (isApparentElevation) {
             APPARENT_DEGREE_TICKS.filter { it >= minDeg && it <= maxDeg }
         } else {
-            (-15..90 step 15).toList()
+            val startTick = ((minDeg / 15f).toInt() * 15).coerceAtLeast(-90)
+            (startTick..90 step 15).toList()
         }
         val leftLabelPad = 4.dp.toPx()
         val horizontalGridColor = colorScheme.outline.copy(alpha = ChartAlphas.GRID_HORIZONTAL)
@@ -198,10 +317,10 @@ fun PeriodElevationChart(
             )
         }
 
-        // 5. Full-height vertical gridlines & inside-bottom X labels
+        // 6. Full-height vertical gridlines & inside-bottom X labels
         val verticalGridColor = colorScheme.outlineVariant.copy(alpha = ChartAlphas.GRID_VERTICAL)
         val bottomLabelPad = 2.dp.toPx()
-        for ((tx, label) in primarySeries.xTicks) {
+        for ((tx, label) in referenceSeries.xTicks) {
             val xPx = mapX(tx)
             if (xPx > 1f && xPx < size.width - 1f) {
                 drawLine(
@@ -220,8 +339,8 @@ fun PeriodElevationChart(
             )
         }
 
-        // 6. Current date vertical marker + live dots
-        val curX = mapX(primarySeries.currentX)
+        // 7. Current date vertical marker + live body icons / dots
+        val curX = mapX(referenceSeries.currentX)
         drawLine(
             color = colors.dropLine.copy(alpha = 0.55f),
             start = Offset(curX, 0f),
@@ -230,40 +349,55 @@ fun PeriodElevationChart(
             pathEffect = markerDashEffect,
         )
 
-        if (secondarySeries != null && secondarySeries.currentY.isFinite()) {
-            val secY = mapYDeg(secondarySeries.currentY).coerceIn(4.dp.toPx(), size.height - 4.dp.toPx())
-            drawCircle(color = colorScheme.surface, radius = 4.5.dp.toPx(), center = Offset(curX, secY))
-            drawCircle(color = secondaryStroke, radius = 3.2.dp.toPx(), center = Offset(curX, secY))
-        }
+        for ((index, item) in seriesList.withIndex()) {
+            val curVal = item.series.currentY
+            if (!curVal.isFinite()) continue
+            val curY = mapYDeg(curVal).coerceIn(6.dp.toPx(), size.height - 6.dp.toPx())
+            val isBelow = curVal < horizonAltDeg
 
-        if (primarySeries.currentY.isFinite()) {
-            val curY = mapYDeg(primarySeries.currentY).coerceIn(4.dp.toPx(), size.height - 4.dp.toPx())
-            drawCircle(color = colorScheme.surface, radius = 5.5.dp.toPx(), center = Offset(curX, curY))
-            drawCircle(color = primaryStroke, radius = 4.dp.toPx(), center = Offset(curX, curY))
-
-            // Compact value callout near the top, staying clear of left Y-axis labels
-            val labelText = "${if (isPrimaryMoon) "Peak" else "Noon"} ${primarySeries.currentY.roundToInt()}°"
-            val measured = textMeasurer.measure(labelText, calloutStyle)
-            val minBadgeX = 30.dp.toPx()
-            val maxBadgeX = (size.width - measured.size.width - 6.dp.toPx()).coerceAtLeast(minBadgeX)
-            val badgeX = (curX + 6.dp.toPx()).let { candidate ->
-                if (candidate > maxBadgeX) {
-                    (curX - measured.size.width - 6.dp.toPx()).coerceIn(minBadgeX, maxBadgeX)
-                } else {
-                    candidate.coerceIn(minBadgeX, maxBadgeX)
+            if (item.drawIcon != null) {
+                val iconSizePx = (if (isBelow) 11.dp else 16.dp).toPx()
+                translate(left = curX - iconSizePx / 2f, top = curY - iconSizePx / 2f) {
+                    item.drawIcon.invoke(this, iconSizePx, isBelow)
                 }
+            } else {
+                val isTopPrimary = index == seriesList.lastIndex
+                drawCircle(
+                    color = colorScheme.surface,
+                    radius = (if (isTopPrimary) 5.5f else 4.5f).dp.toPx(),
+                    center = Offset(curX, curY),
+                )
+                drawCircle(
+                    color = item.strokeColor,
+                    radius = (if (isTopPrimary) 4.0f else 3.2f).dp.toPx(),
+                    center = Offset(curX, curY),
+                )
             }
-            drawText(
-                textLayoutResult = measured,
-                topLeft = Offset(badgeX, 4.dp.toPx()),
-            )
+
+            if (item.calloutPrefix != null) {
+                val labelText = "${item.calloutPrefix} ${curVal.roundToInt()}°"
+                val measured = textMeasurer.measure(labelText, calloutStyle)
+                val minBadgeX = 30.dp.toPx()
+                val maxBadgeX = (size.width - measured.size.width - 6.dp.toPx()).coerceAtLeast(minBadgeX)
+                val badgeX = (curX + 6.dp.toPx()).let { candidate ->
+                    if (candidate > maxBadgeX) {
+                        (curX - measured.size.width - 6.dp.toPx()).coerceIn(minBadgeX, maxBadgeX)
+                    } else {
+                        candidate.coerceIn(minBadgeX, maxBadgeX)
+                    }
+                }
+                drawText(
+                    textLayoutResult = measured,
+                    topLeft = Offset(badgeX, 4.dp.toPx()),
+                )
+            }
         }
     }
 }
 
 /**
- * Renders Monthly or Yearly Trajectory (Elevation vs. Azimuth) showing Solstices / Lunistices,
- * Equinox / Equatorial path, a subtle shaded band between extremes, and Today's trajectory on top.
+ * Convenience overload for Sun, Moon, or Sun+Moon Combo Monthly/Yearly Trajectory charts —
+ * delegates directly to the unified multi-series [PeriodTrajectoryChart].
  */
 @Composable
 fun PeriodTrajectoryChart(
@@ -276,7 +410,76 @@ fun PeriodTrajectoryChart(
     modifier: Modifier = Modifier,
     isApparentElevation: Boolean = IS_APPARENT_ELEVATION_DEFAULT,
 ) {
-    val primary = sunData ?: moonData
+    if (sunData == null && moonData == null) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    val colors = LocalCustomColors.current
+    val seriesList = remember(
+        sunData,
+        moonData,
+        currentSunAzimuth,
+        currentSunAltitude,
+        currentMoonAzimuth,
+        currentMoonAltitude,
+        colors,
+    ) {
+        buildList {
+            if (moonData != null) {
+                add(
+                    PeriodTrajectorySeries(
+                        data = moonData,
+                        bandColor = colors.fills.moonBackground.copy(alpha = if (sunData != null) 0.14f else 0.24f),
+                        extremeColor = colors.moonPath.copy(alpha = 0.45f),
+                        equinoxColor = colors.moonPath.copy(alpha = 0.30f),
+                        todayColor = colors.moonPath,
+                        currentAzimuth = currentMoonAzimuth,
+                        currentAltitude = currentMoonAltitude,
+                        showApexLabels = sunData == null,
+                    ),
+                )
+            }
+            if (sunData != null) {
+                add(
+                    PeriodTrajectorySeries(
+                        data = sunData,
+                        bandColor = colors.fills.dayBackground.copy(alpha = 0.22f),
+                        extremeColor = colors.sunPath.copy(alpha = 0.55f),
+                        equinoxColor = colors.sunPath.copy(alpha = 0.38f),
+                        todayColor = colors.sunPath,
+                        currentAzimuth = currentSunAzimuth,
+                        currentAltitude = currentSunAltitude,
+                        showApexLabels = true,
+                    ),
+                )
+            }
+        }
+    }
+
+    PeriodTrajectoryChart(
+        seriesList = seriesList,
+        modifier = modifier,
+        isApparentElevation = isApparentElevation,
+    )
+}
+
+/**
+ * Unified Monthly / Yearly Trajectory chart supporting Sun, Moon, Sun+Moon Combo, and Space
+ * (5 Planets + rotating Milky Way background band).
+ */
+@Composable
+fun PeriodTrajectoryChart(
+    seriesList: List<PeriodTrajectorySeries>,
+    modifier: Modifier = Modifier,
+    isApparentElevation: Boolean = IS_APPARENT_ELEVATION_DEFAULT,
+    sharedBandData: PeriodTrajectoryData? = null,
+    sharedBandColor: Color = Color.Transparent,
+    backgroundUnderlay: (DrawScope.(PeriodTrajectoryUnderlayScope) -> Unit)? = null,
+) {
+    val primary = seriesList.lastOrNull()?.data
     if (primary == null) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -309,11 +512,13 @@ fun PeriodTrajectoryChart(
     val trajectoryCenterMode = LocalTrajectoryCenterMode.current
     val shiftNorth = trajectoryCenterMode.shouldShiftToNorth(primary.shiftToNorthCenter)
 
-    val sunBandIntervals = remember(sunData, shiftNorth) {
-        sunData?.let { precomputeTrajectoryIntervals(it, shiftNorth) }
+    val sharedBandIntervals = remember(sharedBandData, shiftNorth) {
+        sharedBandData?.let { precomputeTrajectoryIntervals(it, shiftNorth) }
     }
-    val moonBandIntervals = remember(moonData, shiftNorth) {
-        moonData?.let { precomputeTrajectoryIntervals(it, shiftNorth) }
+    val seriesIntervals = remember(seriesList, shiftNorth) {
+        seriesList.map { s ->
+            if (s.showBand) precomputeTrajectoryIntervals(s.data, shiftNorth) else null
+        }
     }
 
     Canvas(modifier = modifier.fillMaxSize()) {
@@ -325,7 +530,7 @@ fun PeriodTrajectoryChart(
         val minY = -90f
         val maxY = 90f
 
-        fun shiftAz(az: Float): Float = if (shiftNorth) (az + 180f) % 360f else ((az % 360f) + 360f) % 360f
+        fun shiftAz(az: Float): Float = if (shiftNorth) ((az + 180f) % 360f + 360f) % 360f else ((az % 360f) + 360f) % 360f
         fun mapX(shiftedAz: Float): Float = (shiftedAz / 360f).coerceIn(0f, 1f) * plotW
         fun mapY(alt: Float): Float {
             val projected = if (isApparentElevation) transformApparentElevation(alt) else alt
@@ -347,36 +552,42 @@ fun PeriodTrajectoryChart(
             size = Size(size.width, (size.height - horizonY).coerceAtLeast(0f)),
         )
 
-        // 2. Trajectory curves & shaded bands spanning full canvas
+        // 2. Optional background underlay (e.g. rotating Milky Way band) + swept sky bands & curves
         clipRect(left = 0f, top = 0f, right = size.width, bottom = size.height) {
-            if (moonData != null && moonBandIntervals != null) {
-                drawTrajectoryBundle(
-                    data = moonData,
-                    bandIntervals = moonBandIntervals,
-                    bandColor = colors.fills.moonBackground.copy(alpha = if (sunData != null) 0.14f else 0.24f),
-                    extremeColor = colors.moonPath.copy(alpha = 0.45f),
-                    equinoxColor = colors.moonPath.copy(alpha = 0.30f),
-                    todayColor = colors.moonPath,
+            backgroundUnderlay?.invoke(
+                this,
+                PeriodTrajectoryUnderlayScope(
+                    zeroYPixel = horizonY,
                     shiftAz = ::shiftAz,
                     mapX = ::mapX,
+                    mapYDeg = ::mapY,
+                ),
+            )
+
+            if (sharedBandIntervals != null && sharedBandColor.alpha > 0.001f) {
+                drawTrajectoryBandIntervals(
+                    bandIntervals = sharedBandIntervals,
+                    bandColor = sharedBandColor,
+                    mapX = ::mapX,
                     mapY = ::mapY,
-                    textMeasurer = if (sunData == null) textMeasurer else null,
-                    legendStyle = legendStyle,
                 )
             }
 
-            if (sunData != null && sunBandIntervals != null) {
+            for (idx in seriesList.indices) {
+                val item = seriesList[idx]
                 drawTrajectoryBundle(
-                    data = sunData,
-                    bandIntervals = sunBandIntervals,
-                    bandColor = colors.fills.dayBackground.copy(alpha = 0.22f),
-                    extremeColor = colors.sunPath.copy(alpha = 0.55f),
-                    equinoxColor = colors.sunPath.copy(alpha = 0.38f),
-                    todayColor = colors.sunPath,
+                    data = item.data,
+                    bandIntervals = seriesIntervals[idx],
+                    bandColor = item.bandColor,
+                    extremeColor = item.extremeColor,
+                    equinoxColor = item.equinoxColor,
+                    todayColor = item.todayColor,
+                    todayStrokeWidthDp = item.todayStrokeWidthDp,
+                    showExtremeLines = item.showExtremeLines,
                     shiftAz = ::shiftAz,
                     mapX = ::mapX,
                     mapY = ::mapY,
-                    textMeasurer = textMeasurer,
+                    textMeasurer = if (item.showApexLabels) textMeasurer else null,
                     legendStyle = legendStyle,
                 )
             }
@@ -438,18 +649,40 @@ fun PeriodTrajectoryChart(
             )
         }
 
-        // 6. Live body markers on today's trajectory
-        if (moonData != null && currentMoonAzimuth != null && currentMoonAltitude != null) {
-            val mx = mapX(shiftAz(currentMoonAzimuth))
-            val my = mapY(currentMoonAltitude)
-            drawCircle(color = colorScheme.surface, radius = 5.5.dp.toPx(), center = Offset(mx, my))
-            drawCircle(color = colors.moonPath, radius = 4.dp.toPx(), center = Offset(mx, my))
-        }
-        if (sunData != null && currentSunAzimuth != null && currentSunAltitude != null) {
-            val sx = mapX(shiftAz(currentSunAzimuth))
-            val sy = mapY(currentSunAltitude)
-            drawCircle(color = colorScheme.surface, radius = 6.dp.toPx(), center = Offset(sx, sy))
-            drawCircle(color = colors.sun, radius = 4.5.dp.toPx(), center = Offset(sx, sy))
+        // 6. Live body icons / markers on today's trajectory
+        for ((index, item) in seriesList.withIndex()) {
+            val az = item.currentAzimuth ?: continue
+            val alt = item.currentAltitude ?: continue
+            val px = mapX(shiftAz(az))
+            val py = mapY(alt)
+            val isBelow = alt < item.data.horizonAltDeg
+
+            if (item.drawIcon != null) {
+                val iconSizePx = (if (isBelow) 11.5.dp else 19.dp).toPx()
+                if (!isBelow) {
+                    clipRect(bottom = horizonY - 1.5f) {
+                        translate(left = px - iconSizePx / 2f, top = py - iconSizePx / 2f) {
+                            item.drawIcon.invoke(this, iconSizePx, false)
+                        }
+                    }
+                } else {
+                    translate(left = px - iconSizePx / 2f, top = py - iconSizePx / 2f) {
+                        item.drawIcon.invoke(this, iconSizePx, true)
+                    }
+                }
+            } else {
+                val isTopPrimary = index == seriesList.lastIndex
+                drawCircle(
+                    color = colorScheme.surface,
+                    radius = (if (isTopPrimary) 6.0f else 5.5f).dp.toPx(),
+                    center = Offset(px, py),
+                )
+                drawCircle(
+                    color = if (isTopPrimary && item.todayColor == colors.sunPath) colors.sun else item.todayColor,
+                    radius = (if (isTopPrimary) 4.5f else 4.0f).dp.toPx(),
+                    center = Offset(px, py),
+                )
+            }
         }
     }
 }
@@ -458,12 +691,6 @@ fun PeriodTrajectoryChart(
  * Exact closed-form altitude intervals in `[-90°, +90°]` where a celestial body whose declination
  * sweeps continuously across `[decMin, decMax]` can appear at observer latitude [latRad] and
  * true azimuth [azRad].
- *
- * Derived directly from the spherical triangle identity:
- * `sin(dec) = sin(lat)*sin(alt) + cos(lat)*cos(alt)*cos(az) = R * sin(alt + alpha)`.
- * Because `alt` spans `[-pi/2, +pi/2]` (length `pi`), the valid set has 0, 1, or 2 disjoint
- * closed altitude intervals — accurately capturing equatorial/tropical zenith & nadir arches
- * without ever bridging empty horizon gaps.
  */
 internal fun computeTrajectoryAltitudeIntervals(
     latRad: Double,
@@ -550,110 +777,124 @@ private fun precomputeTrajectoryIntervals(
     }
 }
 
+private fun DrawScope.drawTrajectoryBandIntervals(
+    bandIntervals: Array<List<Pair<Float, Float>>>,
+    bandColor: Color,
+    mapX: (Float) -> Float,
+    mapY: (Float) -> Float,
+) {
+    val steps = bandIntervals.size - 1
+    if (steps < 1) return
+    val bandPath = Path()
+    val azStep = 360f / steps
+    for (k in 0 until steps) {
+        val prev = bandIntervals[k]
+        val curr = bandIntervals[k + 1]
+        if (prev.isEmpty() && curr.isEmpty()) continue
+        val x0 = mapX(k * azStep)
+        val x1 = mapX((k + 1) * azStep)
+
+        when {
+            prev.size == 1 && curr.size == 1 -> {
+                bandPath.moveTo(x0, mapY(prev[0].second))
+                bandPath.lineTo(x1, mapY(curr[0].second))
+                bandPath.lineTo(x1, mapY(curr[0].first))
+                bandPath.lineTo(x0, mapY(prev[0].first))
+                bandPath.close()
+            }
+
+            prev.size == 2 && curr.size == 2 -> {
+                for (j in 0..1) {
+                    bandPath.moveTo(x0, mapY(prev[j].second))
+                    bandPath.lineTo(x1, mapY(curr[j].second))
+                    bandPath.lineTo(x1, mapY(curr[j].first))
+                    bandPath.lineTo(x0, mapY(prev[j].first))
+                    bandPath.close()
+                }
+            }
+
+            prev.size == 2 && curr.size == 1 -> {
+                val xMid = (x0 + x1) * 0.5f
+                val yPinch = mapY((prev[0].second + prev[1].first) * 0.5f)
+                bandPath.moveTo(x0, mapY(prev[1].second))
+                bandPath.lineTo(x1, mapY(curr[0].second))
+                bandPath.lineTo(x1, mapY(curr[0].first))
+                bandPath.lineTo(x0, mapY(prev[0].first))
+                bandPath.lineTo(x0, mapY(prev[0].second))
+                bandPath.lineTo(xMid, yPinch)
+                bandPath.lineTo(x0, mapY(prev[1].first))
+                bandPath.close()
+            }
+
+            prev.size == 1 && curr.size == 2 -> {
+                val xMid = (x0 + x1) * 0.5f
+                val yPinch = mapY((curr[0].second + curr[1].first) * 0.5f)
+                bandPath.moveTo(x0, mapY(prev[0].second))
+                bandPath.lineTo(x1, mapY(curr[1].second))
+                bandPath.lineTo(x1, mapY(curr[1].first))
+                bandPath.lineTo(xMid, yPinch)
+                bandPath.lineTo(x1, mapY(curr[0].second))
+                bandPath.lineTo(x1, mapY(curr[0].first))
+                bandPath.lineTo(x0, mapY(prev[0].first))
+                bandPath.close()
+            }
+
+            prev.isEmpty() -> {
+                for (c in curr) {
+                    val yMid = mapY((c.first + c.second) * 0.5f)
+                    bandPath.moveTo(x0, yMid)
+                    bandPath.lineTo(x1, mapY(c.second))
+                    bandPath.lineTo(x1, mapY(c.first))
+                    bandPath.close()
+                }
+            }
+
+            curr.isEmpty() -> {
+                for (p in prev) {
+                    val yMid = mapY((p.first + p.second) * 0.5f)
+                    bandPath.moveTo(x0, mapY(p.second))
+                    bandPath.lineTo(x1, yMid)
+                    bandPath.lineTo(x0, mapY(p.first))
+                    bandPath.close()
+                }
+            }
+        }
+    }
+    drawPath(path = bandPath, color = bandColor)
+}
+
 private fun DrawScope.drawTrajectoryBundle(
     data: PeriodTrajectoryData,
-    bandIntervals: Array<List<Pair<Float, Float>>>,
+    bandIntervals: Array<List<Pair<Float, Float>>>?,
     bandColor: Color,
     extremeColor: Color,
     equinoxColor: Color,
     todayColor: Color,
+    todayStrokeWidthDp: Float,
+    showExtremeLines: Boolean,
     shiftAz: (Float) -> Float,
     mapX: (Float) -> Float,
     mapY: (Float) -> Float,
     textMeasurer: TextMeasurer?,
     legendStyle: TextStyle,
 ) {
-    val steps = bandIntervals.size - 1
-    if (steps >= 1) {
-        val bandPath = Path()
-        val azStep = 360f / steps
-        for (k in 0 until steps) {
-            val prev = bandIntervals[k]
-            val curr = bandIntervals[k + 1]
-            if (prev.isEmpty() && curr.isEmpty()) continue
-            val x0 = mapX(k * azStep)
-            val x1 = mapX((k + 1) * azStep)
+    if (bandIntervals != null) {
+        drawTrajectoryBandIntervals(bandIntervals, bandColor, mapX, mapY)
+    }
 
-            when {
-                prev.size == 1 && curr.size == 1 -> {
-                    bandPath.moveTo(x0, mapY(prev[0].second))
-                    bandPath.lineTo(x1, mapY(curr[0].second))
-                    bandPath.lineTo(x1, mapY(curr[0].first))
-                    bandPath.lineTo(x0, mapY(prev[0].first))
-                    bandPath.close()
-                }
+    if (showExtremeLines) {
+        val dashThin = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+        val dotThin = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx()))
 
-                prev.size == 2 && curr.size == 2 -> {
-                    for (j in 0..1) {
-                        bandPath.moveTo(x0, mapY(prev[j].second))
-                        bandPath.lineTo(x1, mapY(curr[j].second))
-                        bandPath.lineTo(x1, mapY(curr[j].first))
-                        bandPath.lineTo(x0, mapY(prev[j].first))
-                        bandPath.close()
-                    }
-                }
+        drawWrappedTrajectory(data.highExtreme, extremeColor, 1.3.dp.toPx(), dashThin, shiftAz, mapX, mapY)
+        drawWrappedTrajectory(data.lowExtreme, extremeColor, 1.3.dp.toPx(), dashThin, shiftAz, mapX, mapY)
 
-                prev.size == 2 && curr.size == 1 -> {
-                    val xMid = (x0 + x1) * 0.5f
-                    val yPinch = mapY((prev[0].second + prev[1].first) * 0.5f)
-                    bandPath.moveTo(x0, mapY(prev[1].second))
-                    bandPath.lineTo(x1, mapY(curr[0].second))
-                    bandPath.lineTo(x1, mapY(curr[0].first))
-                    bandPath.lineTo(x0, mapY(prev[0].first))
-                    bandPath.lineTo(x0, mapY(prev[0].second))
-                    bandPath.lineTo(xMid, yPinch)
-                    bandPath.lineTo(x0, mapY(prev[1].first))
-                    bandPath.close()
-                }
-
-                prev.size == 1 && curr.size == 2 -> {
-                    val xMid = (x0 + x1) * 0.5f
-                    val yPinch = mapY((curr[0].second + curr[1].first) * 0.5f)
-                    bandPath.moveTo(x0, mapY(prev[0].second))
-                    bandPath.lineTo(x1, mapY(curr[1].second))
-                    bandPath.lineTo(x1, mapY(curr[1].first))
-                    bandPath.lineTo(xMid, yPinch)
-                    bandPath.lineTo(x1, mapY(curr[0].second))
-                    bandPath.lineTo(x1, mapY(curr[0].first))
-                    bandPath.lineTo(x0, mapY(prev[0].first))
-                    bandPath.close()
-                }
-
-                prev.isEmpty() -> {
-                    for (c in curr) {
-                        val yMid = mapY((c.first + c.second) * 0.5f)
-                        bandPath.moveTo(x0, yMid)
-                        bandPath.lineTo(x1, mapY(c.second))
-                        bandPath.lineTo(x1, mapY(c.first))
-                        bandPath.close()
-                    }
-                }
-
-                curr.isEmpty() -> {
-                    for (p in prev) {
-                        val yMid = mapY((p.first + p.second) * 0.5f)
-                        bandPath.moveTo(x0, mapY(p.second))
-                        bandPath.lineTo(x1, yMid)
-                        bandPath.lineTo(x0, mapY(p.first))
-                        bandPath.close()
-                    }
-                }
-            }
+        data.middleCurve?.let {
+            drawWrappedTrajectory(it, equinoxColor, 1.1.dp.toPx(), dotThin, shiftAz, mapX, mapY)
         }
-        drawPath(path = bandPath, color = bandColor)
     }
 
-    val dashThin = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
-    val dotThin = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx()))
-
-    drawWrappedTrajectory(data.highExtreme, extremeColor, 1.3.dp.toPx(), dashThin, shiftAz, mapX, mapY)
-    drawWrappedTrajectory(data.lowExtreme, extremeColor, 1.3.dp.toPx(), dashThin, shiftAz, mapX, mapY)
-
-    data.middleCurve?.let {
-        drawWrappedTrajectory(it, equinoxColor, 1.1.dp.toPx(), dotThin, shiftAz, mapX, mapY)
-    }
-
-    drawWrappedTrajectory(data.todayCurve, todayColor, 2.3.dp.toPx(), null, shiftAz, mapX, mapY)
+    drawWrappedTrajectory(data.todayCurve, todayColor, todayStrokeWidthDp.dp.toPx(), null, shiftAz, mapX, mapY)
 
     if (textMeasurer != null) {
         fun drawApexLabel(curve: TrajectoryCurve, offsetY: Float) {
@@ -714,7 +955,7 @@ private fun DrawScope.drawWrappedTrajectory(
 private fun DrawScope.drawSeriesCurve(
     series: MetricSeries,
     strokeColor: Color,
-    fillTopColor: Color,
+    fillTopColor: Color?,
     baselineY: Float,
     strokeWidthPx: Float,
     mapX: (Float) -> Float,
@@ -723,7 +964,7 @@ private fun DrawScope.drawSeriesCurve(
     val n = series.xValues.size
     if (n < 2) return
     val strokePath = Path()
-    val fillPath = Path()
+    val fillPath = if (fillTopColor != null) Path() else null
 
     var i = 0
     while (i < n) {
@@ -736,26 +977,28 @@ private fun DrawScope.drawSeriesCurve(
         val startX = mapX(series.xValues[segStart])
         val startY = mapY(series.yValues[segStart])
         strokePath.moveTo(startX, startY)
-        fillPath.moveTo(startX, baselineY)
-        fillPath.lineTo(startX, startY)
+        fillPath?.moveTo(startX, baselineY)
+        fillPath?.lineTo(startX, startY)
 
         for (k in segStart + 1..segEnd) {
             val px = mapX(series.xValues[k])
             val py = mapY(series.yValues[k])
             strokePath.lineTo(px, py)
-            fillPath.lineTo(px, py)
+            fillPath?.lineTo(px, py)
         }
-        fillPath.lineTo(mapX(series.xValues[segEnd]), baselineY)
-        fillPath.close()
+        fillPath?.lineTo(mapX(series.xValues[segEnd]), baselineY)
+        fillPath?.close()
     }
 
-    drawPath(
-        path = fillPath,
-        brush = Brush.verticalGradient(
-            0f to fillTopColor,
-            1f to fillTopColor.copy(alpha = 0.03f),
-        ),
-    )
+    if (fillPath != null && fillTopColor != null) {
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                0f to fillTopColor,
+                1f to fillTopColor.copy(alpha = 0.03f),
+            ),
+        )
+    }
     drawPath(
         path = strokePath,
         color = strokeColor,

@@ -432,4 +432,39 @@ class YearlyChartEngineAndMetricsTest {
         assertTrue("Expected minDeclination < -23.4°, got ${yearlyData.minDeclinationDeg}", yearlyData.minDeclinationDeg < -23.4f)
         assertTrue("Expected maxDeclination > +23.4°, got ${yearlyData.maxDeclinationDeg}", yearlyData.maxDeclinationDeg > 23.4f)
     }
+
+    @Test
+    fun computePeriodSpaceElevationsAndTrajectories_coverAllFivePlanetsAndMilkyWay() {
+        for (timeframe in listOf(ChartTimeframe.MONTHLY, ChartTimeframe.YEARLY)) {
+            val elev = YearlyChartEngine.computePeriodSpaceElevations(equinoxNoon, rome, timeframe)
+            assertEquals(PlanetaryEphemeris.Planet.entries.size, elev.planetSeries.size)
+            for (planet in PlanetaryEphemeris.Planet.entries) {
+                val series = elev.planetSeries[planet]!!
+                assertTrue("Expected non-empty series for $planet ($timeframe)", series.xValues.isNotEmpty())
+                assertEquals(series.xValues.size, series.yValues.size)
+                assertTrue("All peak elevations for $planet must be finite in [-90, 90]", series.yValues.all { it.isFinite() && it in -90f..90f })
+                assertTrue(series.currentY.isFinite())
+            }
+            assertEquals(elev.milkyWayPeakSeries.xValues.size, elev.milkyWayDarkSkyFraction.size)
+            assertTrue(elev.milkyWayDarkSkyFraction.all { it in 0f..1f })
+
+            val traj = YearlyChartEngine.computePeriodSpaceTrajectories(equinoxNoon, rome, timeframe)
+            assertEquals(PlanetaryEphemeris.Planet.entries.size, traj.planetTrajectories.size)
+            assertTrue(
+                "Ecliptic bounds must be ordered: min=${traj.eclipticMinDecDeg} max=${traj.eclipticMaxDecDeg}",
+                traj.eclipticMinDecDeg <= traj.eclipticMaxDecDeg,
+            )
+            for (planet in PlanetaryEphemeris.Planet.entries) {
+                val pt = traj.planetTrajectories[planet]!!
+                assertTrue("Today trajectory must be populated for $planet ($timeframe)", pt.todayCurve.azimuths.isNotEmpty())
+                assertTrue(pt.todayCurve.altitudes.all { it.isFinite() })
+            }
+        }
+
+        // Milky Way dark-sky weight must peak around June (~day 172) and trough in December (~day 355)
+        val yearly = YearlyChartEngine.computePeriodSpaceElevations(equinoxNoon, rome, ChartTimeframe.YEARLY)
+        val juneWeight = yearly.milkyWayDarkSkyFraction[171]
+        val decWeight = yearly.milkyWayDarkSkyFraction[354]
+        assertTrue("Expected June Milky Way prominence ($juneWeight) >> December ($decWeight)", juneWeight > decWeight + 0.5f)
+    }
 }

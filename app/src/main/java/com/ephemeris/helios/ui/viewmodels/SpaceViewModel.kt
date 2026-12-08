@@ -37,6 +37,11 @@ data class PlanetRowUi(
     val isAboveHorizon: Boolean get() = position.altitude > PlanetaryEphemeris.ALT_RISE_SET
 }
 
+data class SpaceDailyCurves(
+    val planetCurves: Map<PlanetaryEphemeris.Planet, PlanetaryEphemeris.PlanetaryDailyCurve>,
+    val milkyWayCurve: MilkyWayEphemeris.DailyCurve,
+)
+
 data class SpaceUiState(
     val currentTime: ZonedDateTime,
     val coordinates: Coordinates,
@@ -46,6 +51,7 @@ data class SpaceUiState(
     val milkyWayVisibility: MilkyWayEphemeris.DailyVisibility,
     val milkyWaySeason: MilkyWayEphemeris.SeasonInfo,
     val planets: List<PlanetRowUi>,
+    val dailyCurves: SpaceDailyCurves,
     val moonIlluminationPercent: Double,
     val sunAltitudeDeg: Double,
 )
@@ -72,6 +78,7 @@ private data class SpaceSeasonCacheKey(
 private data class SpaceDailyBundle(
     val milkyWayVisibility: MilkyWayEphemeris.DailyVisibility,
     val planetEvents: Map<PlanetaryEphemeris.Planet, PlanetaryEphemeris.PlanetaryDailyEvents>,
+    val dailyCurves: SpaceDailyCurves,
 )
 
 class SpaceViewModel(
@@ -188,9 +195,29 @@ class SpaceViewModel(
                     coordinates = coords,
                 )
             }
+            val planetCurves = PlanetaryEphemeris.Planet.entries.associateWith { planet ->
+                PlanetaryEphemeris.calculateDailyCurve(
+                    planet = planet,
+                    date = date,
+                    zoneId = zoneId,
+                    coordinates = coords,
+                    stepMinutes = 10.0,
+                )
+            }
+            val milkyWayCurve = MilkyWayEphemeris.calculateDailyCurve(
+                date = date,
+                zoneId = zoneId,
+                coordinates = coords,
+                stepMinutes = 10.0,
+                sunAltitudeAtWallHour = sunAltSampler,
+            )
             SpaceDailyBundle(
                 milkyWayVisibility = visibility,
                 planetEvents = eventsMap,
+                dailyCurves = SpaceDailyCurves(
+                    planetCurves = planetCurves,
+                    milkyWayCurve = milkyWayCurve,
+                ),
             ).also {
                 cachedDailyKey = dailyKey
                 cachedDailyBundle = it
@@ -200,7 +227,7 @@ class SpaceViewModel(
         val arch = MilkyWayEphemeris.calculateArchGeometry(
             zonedDateTime = time,
             coordinates = coords,
-            bandStepDeg = 10.0,
+            bandStepDeg = 4.0,
         )
 
         val planets = PlanetaryEphemeris.Planet.entries.map { planet ->
@@ -219,6 +246,7 @@ class SpaceViewModel(
             milkyWayVisibility = dailyBundle.milkyWayVisibility,
             milkyWaySeason = seasonInfo,
             planets = planets,
+            dailyCurves = dailyBundle.dailyCurves,
             moonIlluminationPercent = moonIllum,
             sunAltitudeDeg = live.sun.position.altitude,
         )

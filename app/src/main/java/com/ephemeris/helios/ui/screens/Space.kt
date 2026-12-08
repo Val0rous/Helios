@@ -1,10 +1,8 @@
 package com.ephemeris.helios.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
+import com.ephemeris.helios.ui.composables.cards.SpaceChartCard
+import com.ephemeris.helios.ui.composables.charts.drawPlanetIcon
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.viewmodels.PlanetRowUi
 import com.ephemeris.helios.ui.viewmodels.SpaceUiState
@@ -77,6 +77,16 @@ fun Space(
         ),
         modifier = Modifier.fillMaxSize(),
     ) {
+        item(key = "space_chart") {
+            SpaceChartCard(
+                currentTime = ui.currentTime,
+                coordinates = ui.coordinates,
+                milkyWayArch = ui.milkyWayArch,
+                planets = ui.planets,
+                dailyCurves = ui.dailyCurves,
+            )
+        }
+
         item(key = "space_milky_way") {
             MilkyWaySpaceCard(
                 ui = ui,
@@ -472,7 +482,6 @@ private fun PlanetItemSurface(
 ) {
     val pos = item.position
     val ev = item.events
-    val planetColor = planetAccentColor(item.planet)
     val cardinal = remember(pos.azimuth) { ExposureEngine.azimuthToCardinal(pos.azimuth) }
     val azNorm = ((pos.azimuth % 360.0) + 360.0) % 360.0
     val sideTag = if (pos.isEvening) "Evening" else "Morning"
@@ -513,23 +522,17 @@ private fun PlanetItemSurface(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(planetColor)
-                            .border(
-                                width = if (item.planet == PlanetaryEphemeris.Planet.SATURN) 2.dp else 1.dp,
-                                color = if (item.planet == PlanetaryEphemeris.Planet.SATURN) {
-                                    planetColor.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                },
-                                shape = CircleShape,
-                            ),
-                    )
+                    val ringTilt = pos.saturnRingTiltDeg?.toFloat() ?: 22f
+                    Canvas(modifier = Modifier.size(24.dp)) {
+                        drawPlanetIcon(
+                            planet = item.planet,
+                            iconSize = size.minDimension,
+                            isBelow = false,
+                            saturnRingTiltDeg = ringTilt,
+                        )
+                    }
                     Text(
                         text = item.planet.displayName,
                         style = MaterialTheme.typography.titleSmall,
@@ -708,14 +711,6 @@ private fun EventTimeColumn(
             color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         )
     }
-}
-
-private fun planetAccentColor(planet: PlanetaryEphemeris.Planet): Color = when (planet) {
-    PlanetaryEphemeris.Planet.MERCURY -> Color(0xFFA8A39D)
-    PlanetaryEphemeris.Planet.VENUS -> Color(0xFFF3D59B)
-    PlanetaryEphemeris.Planet.MARS -> Color(0xFFD96B43)
-    PlanetaryEphemeris.Planet.JUPITER -> Color(0xFFD4A373)
-    PlanetaryEphemeris.Planet.SATURN -> Color(0xFFE5C478)
 }
 
 private fun formatClockHour(decimalHour: Double?, is24Hour: Boolean): String {

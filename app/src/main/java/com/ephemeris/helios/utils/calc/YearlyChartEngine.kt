@@ -518,6 +518,220 @@ object YearlyChartEngine {
         )
     }
 
+    data class PeriodSpaceElevationData(
+        val planetSeries: Map<PlanetaryEphemeris.Planet, MetricSeries>,
+        val milkyWayPeakSeries: MetricSeries,
+        val milkyWayDarkSkyFraction: FloatArray,
+    )
+
+    data class PeriodSpaceTrajectoryData(
+        val planetTrajectories: Map<PlanetaryEphemeris.Planet, PeriodTrajectoryData>,
+        val eclipticMinDecDeg: Float,
+        val eclipticMaxDecDeg: Float,
+        val shiftToNorthCenter: Boolean,
+    )
+
+    /**
+     * Computes Monthly or Yearly daily peak (meridian culmination) elevations for all 5 visible
+     * planets plus the Milky Way Galactic Center (with a per-day dark-sky visibility weight so
+     * the Milky Way background nebula glows strongest during dark-sky core season).
+     */
+    fun computePeriodSpaceElevations(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        timeframe: ChartTimeframe,
+    ): PeriodSpaceElevationData {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val lat = coordinates.latitude
+
+        val isMonthly = timeframe == ChartTimeframe.MONTHLY
+        val dayCount = if (isMonthly) date.lengthOfMonth() else date.lengthOfYear()
+        val startDate = if (isMonthly) date.withDayOfMonth(1) else LocalDate.of(date.year, 1, 1)
+        val x = FloatArray(dayCount) { i -> if (isMonthly) (i + 1).toFloat() else i.toFloat() }
+        val minX = if (isMonthly) 1f else 0f
+        val maxX = if (isMonthly) dayCount.toFloat() else (dayCount - 1).toFloat()
+        val curIdx = (if (isMonthly) date.dayOfMonth - 1 else date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        val curX = x[curIdx]
+        val ticks = if (isMonthly) buildMonthDayTicks(dayCount) else buildYearMonthTicks(date.year)
+
+        // Planets move slowly in declination (< 0.5°/day), so step=2 for Yearly gives < 0.01° error
+        val step = if (isMonthly) 1 else 2
+
+        val planetMap = LinkedHashMap<PlanetaryEphemeris.Planet, MetricSeries>(PlanetaryEphemeris.Planet.entries.size)
+        for (planet in PlanetaryEphemeris.Planet.entries) {
+            val y = FloatArray(dayCount) { Float.NaN }
+            var i = 0
+            while (i < dayCount) {
+                val d = startDate.plusDays(i.toLong())
+                val dec = PlanetaryEphemeris.calculateDeclinationDeg(planet, d, zone)
+                y[i] = (90.0 - abs(lat - dec)).coerceIn(-90.0, 90.0).toFloat()
+                i += step
+            }
+            if (y[dayCount - 1].isNaN()) {
+                val dLast = startDate.plusDays((dayCount - 1).toLong())
+                val dec = PlanetaryEphemeris.calculateDeclinationDeg(planet, dLast, zone)
+                y[dayCount - 1] = (90.0 - abs(lat - dec)).coerceIn(-90.0, 90.0).toFloat()
+            }
+            if (step > 1) {
+                for (k in 0 until dayCount) {
+                    if (y[k].isNaN()) {
+                        val prev = k - 1
+                        val next = (k + 1).coerceAtMost(dayCount - 1)
+                        y[k] = 0.5f * (y[prev] + y[next])
+                    }
+                }
+            }
+            planetMap[planet] = MetricSeries(
+                xValues = x,
+                yValues = y,
+                minX = minX,
+                maxX = maxX,
+                currentX = curX,
+                currentY = y[curIdx],
+                xTicks = ticks,
+                unit = "°",
+            )
+        }
+
+        // Milky Way Galactic Center (Sgr A*): culmination altitude is ~constant (90 - |lat - (-29.01°)|),
+        // while its dark-sky prominence peaks near opposition to the Sun (~June 21, RA ≈ 17h45m vs Sun RA ≈ 6h).
+        val coreCulmAlt = (90.0 - abs(lat - MilkyWayEphemeris.GALACTIC_CENTER_DEC_J2000_DEG))
+            .coerceIn(-90.0, 90.0).toFloat()
+        val mwY = FloatArray(dayCount) { coreCulmAlt }
+        val darkWeight = FloatArray(dayCount)
+        for (k in 0 until dayCount) {
+            val d = startDate.plusDays(k.toLong())
+            // Sun longitude ≈ 90° around June 21 when Sgr A* (RA 266.4°) culminates at local midnight.
+            val doyFrac = (d.dayOfYear - 172.0) / 365.25
+            // Cosine alignment with midnight culmination (1.0 in Jun, 0.0 in Dec)
+            val nightAlignment = (0.5 + 0.5 * cos(2.0 * PI * doyFrac)).coerceIn(0.0, 1.0)
+            // Keep subtle presence even off-season, boosted strongly during prime Milky Way season
+            darkWeight[k] = (0.22 + 0.78 * nightAlignment).toFloat()
+        }
+
+        val mwSeries = MetricSeries(
+            xValues = x,
+            yValues = mwY,
+            minX = minX,
+            maxX = maxX,
+            currentX = curX,
+            currentY = coreCulmAlt,
+            xTicks = ticks,
+            unit = "°",
+        )
+
+        return PeriodSpaceElevationData(
+            planetSeries = planetMap,
+            milkyWayPeakSeries = mwSeries,
+            milkyWayDarkSkyFraction = darkWeight,
+        )
+    }
+
+    /**
+     * Computes Monthly or Yearly Trajectory bundles for all 5 visible planets, matching
+     * [computePeriodSunTrajectory] and [computePeriodMoonTrajectory].
+     */
+    fun computePeriodSpaceTrajectories(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        timeframe: ChartTimeframe,
+    ): PeriodSpaceTrajectoryData {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val isMonthly = timeframe == ChartTimeframe.MONTHLY
+        val searchDays = if (isMonthly) date.lengthOfMonth() else date.lengthOfYear()
+        val startDate = if (isMonthly) date.withDayOfMonth(1) else LocalDate.of(date.year, 1, 1)
+        val scanStep = if (isMonthly) 2 else 5
+
+        val trajectories = LinkedHashMap<PlanetaryEphemeris.Planet, PeriodTrajectoryData>(PlanetaryEphemeris.Planet.entries.size)
+        var globalMinDec = 90.0
+        var globalMaxDec = -90.0
+        val horizonAlt = (PlanetaryEphemeris.ALT_RISE_SET - coordinates.horizonDipDeg).toFloat()
+
+        for (planet in PlanetaryEphemeris.Planet.entries) {
+            val todayCurve = samplePlanetTrajectory(planet, date, zone, coordinates, "Today")
+            var minDec = 90.0
+            var maxDec = -90.0
+            var minDecDate = date
+            var maxDecDate = date
+
+            var dIdx = 0
+            while (dIdx < searchDays) {
+                val d = startDate.plusDays(dIdx.toLong())
+                val dec = PlanetaryEphemeris.calculateDeclinationDeg(planet, d, zone)
+                if (dec < minDec) {
+                    minDec = dec
+                    minDecDate = d
+                }
+                if (dec > maxDec) {
+                    maxDec = dec
+                    maxDecDate = d
+                }
+                dIdx += scanStep
+            }
+            val lastDay = startDate.plusDays((searchDays - 1).toLong())
+            val lastDec = PlanetaryEphemeris.calculateDeclinationDeg(planet, lastDay, zone)
+            if (lastDec < minDec) {
+                minDec = lastDec
+                minDecDate = lastDay
+            }
+            if (lastDec > maxDec) {
+                maxDec = lastDec
+                maxDecDate = lastDay
+            }
+
+            if (minDec < globalMinDec) globalMinDec = minDec
+            if (maxDec > globalMaxDec) globalMaxDec = maxDec
+
+            val cMax = samplePlanetTrajectory(planet, maxDecDate, zone, coordinates, "${planet.displayName} High")
+            val cMin = samplePlanetTrajectory(planet, minDecDate, zone, coordinates, "${planet.displayName} Low")
+            val peakMax = cMax.altitudes.maxOrNull() ?: 0f
+            val peakMin = cMin.altitudes.maxOrNull() ?: 0f
+            val (high, low) = if (peakMax >= peakMin) cMax to cMin else cMin to cMax
+
+            trajectories[planet] = PeriodTrajectoryData(
+                highExtreme = high,
+                lowExtreme = low,
+                middleCurve = null,
+                todayCurve = todayCurve,
+                shiftToNorthCenter = coordinates.latitude < 0.0,
+                horizonAltDeg = horizonAlt,
+                latitudeDeg = coordinates.latitude.toFloat(),
+                minDeclinationDeg = minDec.toFloat(),
+                maxDeclinationDeg = maxDec.toFloat(),
+            )
+        }
+
+        return PeriodSpaceTrajectoryData(
+            planetTrajectories = trajectories,
+            eclipticMinDecDeg = if (globalMinDec <= globalMaxDec) globalMinDec.toFloat() else -23.44f,
+            eclipticMaxDecDeg = if (globalMinDec <= globalMaxDec) globalMaxDec.toFloat() else 23.44f,
+            shiftToNorthCenter = coordinates.latitude < 0.0,
+        )
+    }
+
+    private fun samplePlanetTrajectory(
+        planet: PlanetaryEphemeris.Planet,
+        date: LocalDate,
+        zone: ZoneId,
+        coordinates: Coordinates,
+        label: String,
+    ): TrajectoryCurve {
+        val curve = PlanetaryEphemeris.calculateDailyCurve(
+            planet = planet,
+            date = date,
+            zoneId = zone,
+            coordinates = coordinates,
+            stepMinutes = 20.0,
+        )
+        return TrajectoryCurve(
+            label = label,
+            azimuths = curve.azimuths,
+            altitudes = curve.altitudes,
+        )
+    }
+
     // =========================================================================
     // 2. YEARLY RISE & SET (SUN & MOON)
     // =========================================================================

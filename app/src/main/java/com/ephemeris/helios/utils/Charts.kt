@@ -40,6 +40,10 @@ sealed class Charts(val label: Int, val icon: Int, val filledIcon: Int) : Serial
         is SunMoonCombo.Daily.Elevation -> SunMoonCombo.Daily.Elevation
         is SunMoonCombo.Daily.Trajectory -> SunMoonCombo.Daily.Trajectory
 
+        // Space (Planets + Milky Way) Charts
+        is Space.Daily.Elevation -> Space.Daily.Elevation
+        is Space.Daily.Trajectory -> Space.Daily.Trajectory
+
         // Planet Charts
         is Venus.Daily.Elevation -> Venus.Daily.Elevation
         is Mars.Daily.Elevation -> Mars.Daily.Elevation
@@ -82,6 +86,17 @@ sealed class Charts(val label: Int, val icon: Int, val filledIcon: Int) : Serial
 
     sealed class SunMoonCombo(label: Int, icon: Int, filledIcon: Int) : Charts(label, icon, filledIcon) {
         sealed class Daily(label: Int, icon: Int, filledIcon: Int) : SunMoonCombo(label, icon, filledIcon) {
+            object Elevation : Daily(R.string.elevation, R.drawable.ic_area_chart, R.drawable.ic_area_chart_filled) // Altitude
+            object Trajectory : Daily(R.string.trajectory, R.drawable.ic_explore, R.drawable.ic_explore_filled) // Azimuth
+
+            companion object {
+                val entries get() = listOf(Elevation, Trajectory)
+            }
+        }
+    }
+
+    sealed class Space(label: Int, icon: Int, filledIcon: Int) : Charts(label, icon, filledIcon) {
+        sealed class Daily(label: Int, icon: Int, filledIcon: Int) : Space(label, icon, filledIcon) {
             object Elevation : Daily(R.string.elevation, R.drawable.ic_area_chart, R.drawable.ic_area_chart_filled) // Altitude
             object Trajectory : Daily(R.string.trajectory, R.drawable.ic_explore, R.drawable.ic_explore_filled) // Azimuth
 

@@ -10,9 +10,13 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -660,6 +664,292 @@ fun DailyChart(
                     drawChartIcon = drawChartIconState.value,
                     iconScale = iconScale,
                 )
+            }
+        }
+    }
+
+    Spacer(modifier = modifier.then(drawModifier))
+}
+
+/**
+ * Series descriptor for the unified multi-body [DailyChart] (used by Space's 5 Planets + Milky Way
+ * chart and extensible to any multi-body celestial overlay).
+ */
+data class DailyBodySeries(
+    val id: String,
+    val xValues: FloatArray,
+    val yValues: FloatArray,
+    val currentAzimuth: Float,
+    val currentAltitude: Float,
+    val horizonAltDeg: Float,
+    val strokeColor: Color,
+    val iconScale: Float = 0.88f,
+    val drawIcon: DrawScope.(iconSize: Float, isBelow: Boolean) -> Unit,
+)
+
+/**
+ * Coordinate-mapping context passed to optional background underlay renderers (such as the
+ * rotating Milky Way band) inside the unified [DailyChart].
+ */
+class DailyChartUnderlayScope(
+    val zeroYPixel: Float,
+    val isTrajectory: Boolean,
+    val currentHour: Float,
+    val shiftAz: (Float) -> Float,
+    val mapX: (Float) -> Float,
+    val mapYDeg: (Float) -> Float,
+)
+
+/**
+ * Unified multi-body daily chart sharing the exact geometry, apparent-elevation (`sin`/`lin`)
+ * transform, South/North trajectory centering, horizon line, and cached axis labels of [DailyChart].
+ */
+@Composable
+fun DailyChart(
+    series: List<DailyBodySeries>,
+    chartType: Charts,
+    currentHour: Float,
+    coordinates: Coordinates?,
+    modifier: Modifier = Modifier,
+    isApparentElevation: Boolean = IS_APPARENT_ELEVATION_DEFAULT,
+    liveHour: Float = currentHour,
+    backgroundUnderlay: (DrawScope.(DailyChartUnderlayScope) -> Unit)? = null,
+) {
+    val colors = LocalCustomColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val textMeasurer = rememberTextMeasurer(cacheSize = 32)
+    val baseLabelStyle = MaterialTheme.typography.labelSmall
+    val labelStyle = remember(colors.chartLabel, baseLabelStyle) {
+        baseLabelStyle.copy(
+            fontFamily = GoogleSansFlexRounded,
+            color = colors.chartLabel,
+            fontSize = (9.5).sp,
+            fontFeatureSettings = "tnum",
+        )
+    }
+
+    val trajectoryCenterMode = LocalTrajectoryCenterMode.current
+    val is24Hour = LocalIs24HourFormat.current
+
+    val isTrajectory = chartType.javaClass.simpleName.contains("Trajectory")
+    val shouldTransform = isApparentElevation
+    val shiftTrajectory = remember(isTrajectory, coordinates?.latitude, trajectoryCenterMode) {
+        if (isTrajectory) {
+            val autoShiftNorth = (coordinates?.latitude ?: 0.0) < 0.0
+            trajectoryCenterMode.shouldShiftToNorth(autoShiftNorth)
+        } else {
+            false
+        }
+    }
+
+    val preparedSeries = remember(series, isTrajectory, shouldTransform, shiftTrajectory) {
+        series.map { item ->
+            val drawY = if (shouldTransform) transformApparentElevation(item.yValues) else item.yValues
+            val drawX = if (isTrajectory) {
+                FloatArray(item.xValues.size) { i ->
+                    if (shiftTrajectory) (item.xValues[i] + 180f) % 360f else ((item.xValues[i] % 360f) + 360f) % 360f
+                }
+            } else {
+                item.xValues
+            }
+            Triple(item, drawX, drawY)
+        }
+    }
+
+    val currentHourState = rememberUpdatedState(currentHour)
+    val liveHourState = rememberUpdatedState(liveHour)
+    val seriesState = rememberUpdatedState(series)
+    val backgroundUnderlayState = rememberUpdatedState(backgroundUnderlay)
+
+    val drawModifier = remember(
+        preparedSeries,
+        chartType,
+        isTrajectory,
+        shouldTransform,
+        shiftTrajectory,
+        coordinates,
+        colors,
+        colorScheme,
+        labelStyle,
+        textMeasurer,
+        context,
+        is24Hour,
+    ) {
+        Modifier.drawWithCache {
+            val topPaddingPx = 16.dp.toPx()
+            val bottomPaddingPx = 16.dp.toPx()
+            val refX = preparedSeries.firstOrNull()?.second ?: floatArrayOf(0f, if (isTrajectory) 360f else 24f)
+            val refY = preparedSeries.firstOrNull()?.third ?: floatArrayOf(0f, 0f)
+
+            val params = ChartData(
+                xValues = refX,
+                yValues = refY,
+                minX = if (isTrajectory) 0f else 0f,
+                maxX = if (isTrajectory) 360f else 24f,
+                minY = -90f,
+                maxY = 90f,
+                width = size.width,
+                height = size.height,
+                verticalPaddingPx = topPaddingPx,
+                topPaddingPx = topPaddingPx,
+                bottomPaddingPx = bottomPaddingPx,
+            )
+
+            fun mapX(x: Float) = getMapX(x, params)
+            fun mapY(y: Float) = getMapY(y, params, chartType)
+            fun mapYDeg(deg: Float): Float {
+                val projected = if (shouldTransform && !deg.isNaN()) transformApparentElevation(deg) else deg
+                return mapY(projected)
+            }
+            fun shiftAz(az: Float): Float =
+                if (shiftTrajectory) ((az + 180f) % 360f + 360f) % 360f else ((az % 360f) + 360f) % 360f
+
+            val zeroYPixel = getZeroYPixel(chartType, ::mapY, coordinates, shouldTransform)
+
+            val curvePaths = preparedSeries.map { (_, drawX, drawY) ->
+                if (drawX.isEmpty() || drawY.isEmpty()) {
+                    Path()
+                } else if (isTrajectory) {
+                    buildDynamicPath(0, drawX.lastIndex, false, drawX, drawY, zeroYPixel, ::mapX, ::mapY)
+                } else {
+                    buildNaNAwarePaths(drawX, drawY, zeroYPixel, ::mapX, ::mapY).first
+                }
+            }
+
+            val preparedYLabels = prepareYLabels(
+                chartType = chartType,
+                materialTheme = colorScheme,
+                params = params,
+                mapY = ::mapY,
+                textMeasurer = textMeasurer,
+                labelStyle = labelStyle,
+                isApparentElevation = shouldTransform,
+            )
+            val preparedXLabels = prepareXLabels(
+                chartType = chartType,
+                materialTheme = colorScheme,
+                params = params,
+                mapX = ::mapX,
+                textMeasurer = textMeasurer,
+                labelStyle = labelStyle,
+                context = context,
+                isShiftTrajectory = isTrajectory && shiftTrajectory,
+                is24HourOverride = is24Hour,
+            )
+
+            val underlayScopeFactory: (Float) -> DailyChartUnderlayScope = { hr ->
+                DailyChartUnderlayScope(
+                    zeroYPixel = zeroYPixel,
+                    isTrajectory = isTrajectory,
+                    currentHour = hr,
+                    shiftAz = ::shiftAz,
+                    mapX = ::mapX,
+                    mapYDeg = ::mapYDeg,
+                )
+            }
+
+            onDrawBehind {
+                val hour = currentHourState.value
+                val liveHr = liveHourState.value
+                val liveSeries = seriesState.value
+
+                // 1. Standard day / night background split
+                drawDayNightBackground(
+                    colorScheme = colorScheme,
+                    params = params,
+                    zeroYPixel = zeroYPixel,
+                )
+
+                // 2. Optional realistic background underlay (e.g. rotating Milky Way band)
+                backgroundUnderlayState.value?.invoke(this, underlayScopeFactory(hour))
+
+                // 3. Curves for all bodies (muted full path + colored elapsed highlight)
+                val curveStrokeBase = 1.4.dp.toPx()
+                val curveStrokeElapsed = 1.9.dp.toPx()
+                val currentTimePx = mapX(hour)
+
+                for (idx in preparedSeries.indices) {
+                    val (item, drawX, drawY) = preparedSeries[idx]
+                    val path = curvePaths[idx]
+                    drawPath(
+                        path = path,
+                        color = item.strokeColor.copy(alpha = 0.40f),
+                        style = Stroke(width = curveStrokeBase),
+                    )
+                    if (isTrajectory) {
+                        if (drawX.size >= 2) {
+                            val bestIdx = ((liveHr / 24f) * drawX.lastIndex).toInt().coerceIn(0, drawX.lastIndex)
+                            val elapsedPath = buildDynamicPath(0, bestIdx, false, drawX, drawY, zeroYPixel, ::mapX, ::mapY)
+                            drawPath(
+                                path = elapsedPath,
+                                color = item.strokeColor.copy(alpha = 0.90f),
+                                style = Stroke(width = curveStrokeElapsed),
+                            )
+                        }
+                    } else {
+                        clipRect(right = currentTimePx) {
+                            drawPath(
+                                path = path,
+                                color = item.strokeColor.copy(alpha = 0.90f),
+                                style = Stroke(width = curveStrokeElapsed),
+                            )
+                        }
+                    }
+                }
+
+                // 4. Horizon line & pre-measured axis labels
+                drawHorizonLine(colorScheme, params, zeroYPixel)
+                drawPreparedYLabels(preparedYLabels, params.width, alpha = 1f)
+                drawPreparedXLabels(preparedXLabels, params.height, alpha = 1f)
+
+                // 5. Vertical time marker in Elevation mode
+                if (!isTrajectory) {
+                    drawLine(
+                        color = colors.dropLine.copy(alpha = 0.45f),
+                        start = Offset(currentTimePx, 0f),
+                        end = Offset(currentTimePx, params.height),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                }
+
+                // 6. Planet icons sorted so above-horizon bodies render cleanly on top
+                val drawOrder = liveSeries.indices.sortedBy { i ->
+                    val s = liveSeries[i]
+                    if (s.currentAltitude >= s.horizonAltDeg) 1 else 0
+                }
+                for (idx in drawOrder) {
+                    val s = liveSeries[idx]
+                    val px = if (isTrajectory) mapX(shiftAz(s.currentAzimuth)) else currentTimePx
+                    val py = mapYDeg(s.currentAltitude)
+                    val isUp = s.currentAltitude >= s.horizonAltDeg
+                    if (isTrajectory && isUp) {
+                        drawLine(
+                            color = s.strokeColor.copy(alpha = 0.35f),
+                            start = Offset(px, py),
+                            end = Offset(px, zeroYPixel),
+                            strokeWidth = 0.9.dp.toPx(),
+                        )
+                    }
+                    val iconSizePx = ((if (isUp) 22f else 12.5f) * s.iconScale).dp.toPx()
+                    if (isUp) {
+                        clipRect(bottom = zeroYPixel - 1.5f) {
+                            translate(
+                                left = px - iconSizePx / 2f,
+                                top = py - iconSizePx / 2f,
+                            ) {
+                                s.drawIcon(this, iconSizePx, false)
+                            }
+                        }
+                    } else {
+                        translate(
+                            left = px - iconSizePx / 2f,
+                            top = py - iconSizePx / 2f,
+                        ) {
+                            s.drawIcon(this, iconSizePx, true)
+                        }
+                    }
+                }
             }
         }
     }

@@ -40,26 +40,23 @@ class ShadeMapShadowEnginesTest {
     }
 
     @Test
-    fun lighting_handsOffBuildingShadowsSeamlesslyBetween18And14Degrees() {
-        val highSun = ShadeMapLighting.evaluate(25.0)
-        val handoffMid = ShadeMapLighting.evaluate(16.0)
+    fun lighting_usesUnifiedCustomBuildingShadowsAcrossAllDaytimeAltitudesWithoutNativeCsm() {
+        val midday = ShadeMapLighting.evaluate(50.0)
+        val midMorning = ShadeMapLighting.evaluate(19.0)
         val lowSun = ShadeMapLighting.evaluate(10.0)
         val veryLowSun = ShadeMapLighting.evaluate(1.5)
         val sunset = ShadeMapLighting.evaluate(0.0)
         val belowCutoff = ShadeMapLighting.evaluate(-2.0)
 
-        // Above 18°: native Mapbox shadows active, custom overlay fully transparent
-        assertTrue(highSun.castNativeShadows)
-        assertEquals(0.85, highSun.nativeBuildingShadowIntensity, 1e-6)
-        assertEquals(0.0, highSun.customBuildingShadowOpacity, 1e-6)
+        // Native Mapbox CSM shadows stay permanently disabled (preventing 15° clip, 19° patchwork, and roof acne)
+        for (state in listOf(midday, midMorning, lowSun, veryLowSun, sunset, belowCutoff)) {
+            assertFalse(state.castNativeShadows)
+            assertEquals(0.0, state.nativeBuildingShadowIntensity, 1e-6)
+        }
 
-        // Mid handoff (16°): both active at half strength for seamless blend
-        assertTrue(handoffMid.nativeBuildingShadowIntensity in 0.35..0.50)
-        assertTrue(handoffMid.customBuildingShadowOpacity in 0.20..0.35)
-
-        // Below 14° down to 1.5°: native shadows disabled (avoiding CSM clip), custom shadows full strength
-        assertFalse(lowSun.castNativeShadows)
-        assertEquals(0.0, lowSun.nativeBuildingShadowIntensity, 1e-6)
+        // Unified custom building shadows run smoothly across the entire day (0.54 low-sun -> 0.46 midday)
+        assertEquals(0.46, midday.customBuildingShadowOpacity, 1e-4)
+        assertTrue(midMorning.customBuildingShadowOpacity in 0.50..0.55)
         assertEquals(0.54, lowSun.customBuildingShadowOpacity, 1e-4)
         assertEquals(0.54, veryLowSun.customBuildingShadowOpacity, 1e-4)
 
@@ -220,6 +217,30 @@ class ShadeMapShadowEnginesTest {
             sunAltitudeDeg = -2.0,
         )
         assertTrue(mask.all { it == 0f })
+    }
+
+    @Test
+    fun terrainShadow_suppressesSrtmMicroNoisePatchworkAtThreeDegrees() {
+        val tileSize = 64
+        val padding = 16
+        val gridSize = tileSize + 2 * padding
+        // Simulate flat urban ground with ±2.5m SRTM 30m DEM vertical jitter (5m peak-to-peak)
+        val noisyFlat = FloatArray(gridSize * gridSize) { i ->
+            val r = i / gridSize
+            val c = i % gridSize
+            if ((r + c) % 2 == 0) 25.0f else 20.0f
+        }
+
+        val mask = TerrainShadowMath.computeShadowMask(
+            paddedElevations = noisyFlat,
+            tileSize = tileSize,
+            padding = padding,
+            metersPerPixel = 54.0,
+            sunAzimuthDeg = 95.0,
+            sunAltitudeDeg = 3.0,
+            applyEarthCurvature = false,
+        )
+        assertTrue("Expected zero patchwork shadows on ±2.5m noisy flat ground at 3°", mask.all { it == 0f })
     }
 
     // --- BuildingShadowMath tests ---

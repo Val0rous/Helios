@@ -135,6 +135,13 @@ internal object TerrainShadowMath {
         val outStart = padding
         val outEnd = padding + tileSize - 1
 
+        // SRTM/Terrarium 30m DEMs carry ~3-5m vertical micro-noise (canopy, buildings, quantization)
+        // that causes blocky false self-shadowing on flat/urban ground around ~2°-4° sun altitude.
+        // Subtracting a small height bias eliminates patchwork while preserving real hill/mountain shadows.
+        val noiseBias = (6.0 - (metersPerPixel - 50.0).coerceAtLeast(0.0) * 0.015)
+            .coerceIn(2.0, 6.0)
+            .toFloat()
+
         if (abs(rayDirX) >= abs(rayDirY)) {
             // Primary sweep along columns
             val stepX = if (rayDirX >= 0.0) 1 else -1
@@ -166,7 +173,7 @@ internal object TerrainShadowMath {
                     }
 
                     if (inOutputCol && row in outStart..outEnd) {
-                        val depth = rayHeight - terrainH
+                        val depth = rayHeight - terrainH - noiseBias
                         if (depth > 0f) {
                             val t = (depth / softBand).coerceIn(0f, 1f)
                             out[(row - outStart) * tileSize + outCol] = t * t * (3f - 2f * t)
@@ -215,7 +222,7 @@ internal object TerrainShadowMath {
                     }
 
                     if (inOutputRow && col in outStart..outEnd) {
-                        val depth = rayHeight - terrainH
+                        val depth = rayHeight - terrainH - noiseBias
                         if (depth > 0f) {
                             val t = (depth / softBand).coerceIn(0f, 1f)
                             out[outRowOffset + (col - outStart)] = t * t * (3f - 2f * t)

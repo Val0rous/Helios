@@ -218,4 +218,44 @@ class PlanetaryEphemerisTest {
             evDip.visibleDurationHours > evFlat.visibleDurationHours,
         )
     }
+
+    @Test
+    fun calculateDailyCurve_matchesExactCalculatePositionAcrossDay() {
+        val rome = Coordinates(latitude = 41.9028, longitude = 12.4964, altitude = 21.0)
+        val romeZone = ZoneId.of("Europe/Rome")
+        val date = LocalDate.of(2026, 5, 15)
+        val timeline = LocalDayTimeline(date, romeZone)
+
+        for (planet in Planet.entries) {
+            val curve = PlanetaryEphemeris.calculateDailyCurve(planet, date, romeZone, rome, stepMinutes = 10.0)
+            assertEquals(145, curve.timeHours.size)
+            assertEquals(145, curve.altitudes.size)
+            assertEquals(145, curve.azimuths.size)
+
+            // Spot-check every 3 hours against full VSOP87D calculatePosition
+            for (idx in listOf(0, 18, 36, 54, 72, 90, 108, 126, 144)) {
+                val wallHour = curve.timeHours[idx].toDouble()
+                val elapsed = timeline.wallClockHourToElapsedHour(wallHour)
+                val exact = PlanetaryEphemeris.calculatePosition(
+                    planet = planet,
+                    date = date,
+                    decimalHour = elapsed,
+                    tzOffsetHours = timeline.startUtcAnchorOffsetHours,
+                    coordinates = rome,
+                )
+                assertEquals(
+                    "Altitude mismatch for $planet at idx=$idx",
+                    exact.altitude,
+                    curve.altitudes[idx].toDouble(),
+                    0.05,
+                )
+                val dAzRaw = abs(exact.azimuth - curve.azimuths[idx].toDouble())
+                val dAz = minOf(dAzRaw, 360.0 - dAzRaw)
+                assertTrue(
+                    "Azimuth mismatch for $planet at idx=$idx: exact=${exact.azimuth} curve=${curve.azimuths[idx]}",
+                    dAz < 0.08,
+                )
+            }
+        }
+    }
 }

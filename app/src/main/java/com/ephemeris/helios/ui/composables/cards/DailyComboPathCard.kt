@@ -3,14 +3,10 @@ package com.ephemeris.helios.ui.composables.cards
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,9 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import com.ephemeris.helios.ui.composables.ChartControlBar
 import com.ephemeris.helios.ui.composables.charts.DailyComboChart
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.charts.PeriodElevationChart
@@ -112,113 +106,88 @@ fun DailyComboPathCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
     ) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(
-                topStart = 12.dp,
-                topEnd = 12.dp,
-                bottomStart = 5.dp,
-                bottomEnd = 5.dp,
+        CelestialChartCard(
+            charts = listOf(
+                Charts.SunMoonCombo.Daily.Elevation,
+                Charts.SunMoonCombo.Daily.Trajectory,
             ),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column {
-                val charts = listOf(
-                    Charts.SunMoonCombo.Daily.Elevation,
-                    Charts.SunMoonCombo.Daily.Trajectory,
-                )
-                ChartControlBar(
-                    charts = charts,
-                    selectedChart = selectedChartType,
-                    onSelectedChartChange = { selectedChartType = it },
-                    isApparentElevation = isApparentElevation,
-                    onApparentElevationChange = { isApparentElevation = it },
-                    selectedTimeframe = selectedTimeframe,
-                    onTimeframeChange = { selectedTimeframe = it },
-                )
-
-                val bottomCornerRadius = 5.dp
-                val clippedModifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(2f)
-                    .clip(
-                        RoundedCornerShape(
-                            bottomStart = bottomCornerRadius,
-                            bottomEnd = bottomCornerRadius,
-                        ),
-                    )
-
-                if (selectedTimeframe != ChartTimeframe.DAILY) {
-                    if (isTrajectory) {
-                        PeriodTrajectoryChart(
-                            sunData = periodTrajectoryPair?.first,
-                            moonData = periodTrajectoryPair?.second,
-                            currentSunAzimuth = currentSunAzimuth.toFloat(),
-                            currentSunAltitude = currentSunAltitude.toFloat(),
-                            currentMoonAzimuth = currentMoonAzimuth.toFloat(),
-                            currentMoonAltitude = currentMoonAltitude.toFloat(),
-                            isApparentElevation = isApparentElevation,
-                            modifier = clippedModifier,
-                        )
-                    } else {
-                        PeriodElevationChart(
-                            primarySeries = periodElevationPair?.first,
-                            secondarySeries = periodElevationPair?.second,
-                            isPrimaryMoon = false,
-                            horizonAltDeg = coordinates.sunApparentHorizonAlt.toFloat(),
-                            isApparentElevation = isApparentElevation,
-                            modifier = clippedModifier,
-                        )
-                    }
-                } else if (sunChartArrays == null || moonChartArrays == null) {
-                    Box(modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(2f), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                } else {
-                    val primaryXValues = if (isTrajectory) {
-                        sunChartArrays.xDataSets[Charts.Sun.Daily.Trajectory] ?: FloatArray(X_SIZE)
-                    } else {
-                        sunChartArrays.timeXValues
-                    }
-
-                    val secondaryXValues = if (isTrajectory) {
-                        moonChartArrays.xDataSets[Charts.Moon.Daily.Trajectory] ?: FloatArray(X_SIZE)
-                    } else {
-                        moonChartArrays.timeXValues
-                    }
-
-                    val primaryYValues = when (selectedChartType) {
-                        is Charts.SunMoonCombo.Daily.Elevation -> sunChartArrays.yDataSets[Charts.Sun.Daily.Elevation]
-                        is Charts.SunMoonCombo.Daily.Trajectory -> sunChartArrays.yDataSets[Charts.Sun.Daily.Trajectory]
-                        else -> sunChartArrays.yDataSets[selectedChartType]
-                    } ?: FloatArray(X_SIZE)
-
-                    val secondaryYValues = when (selectedChartType) {
-                        is Charts.SunMoonCombo.Daily.Elevation -> moonChartArrays.yDataSets[Charts.Moon.Daily.Elevation]
-                        is Charts.SunMoonCombo.Daily.Trajectory -> moonChartArrays.yDataSets[Charts.Moon.Daily.Trajectory]
-                        else -> floatArrayOf()
-                    } ?: FloatArray(X_SIZE)
-
-                    DailyComboChart(
-                        sunXValues = primaryXValues,
-                        sunYValues = primaryYValues,
-                        moonXValues = secondaryXValues,
-                        moonYValues = secondaryYValues,
-                        currentHour = currentHour,
-                        liveHour = liveHour,
-                        chartType = selectedChartType,
+            selectedChart = selectedChartType,
+            onSelectedChartChange = { selectedChartType = it },
+            isApparentElevation = isApparentElevation,
+            onApparentElevationChange = { isApparentElevation = it },
+            selectedTimeframe = selectedTimeframe,
+            onTimeframeChange = { selectedTimeframe = it },
+            topCornerRadius = 12.dp,
+            bottomCornerRadius = 5.dp,
+        ) { clippedModifier ->
+            if (selectedTimeframe != ChartTimeframe.DAILY) {
+                if (isTrajectory) {
+                    PeriodTrajectoryChart(
+                        sunData = periodTrajectoryPair?.first,
+                        moonData = periodTrajectoryPair?.second,
                         currentSunAzimuth = currentSunAzimuth.toFloat(),
                         currentSunAltitude = currentSunAltitude.toFloat(),
                         currentMoonAzimuth = currentMoonAzimuth.toFloat(),
                         currentMoonAltitude = currentMoonAltitude.toFloat(),
-                        coordinates = coordinates,
                         isApparentElevation = isApparentElevation,
-                        moonPhase = moonPhaseAppearance,
-                        modifier = clippedModifier.padding(vertical = 0.dp)
+                        modifier = clippedModifier,
+                    )
+                } else {
+                    PeriodElevationChart(
+                        primarySeries = periodElevationPair?.first,
+                        secondarySeries = periodElevationPair?.second,
+                        isPrimaryMoon = false,
+                        horizonAltDeg = coordinates.sunApparentHorizonAlt.toFloat(),
+                        isApparentElevation = isApparentElevation,
+                        modifier = clippedModifier,
                     )
                 }
+            } else if (sunChartArrays == null || moonChartArrays == null) {
+                Box(modifier = clippedModifier, contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                val primaryXValues = if (isTrajectory) {
+                    sunChartArrays.xDataSets[Charts.Sun.Daily.Trajectory] ?: FloatArray(X_SIZE)
+                } else {
+                    sunChartArrays.timeXValues
+                }
+
+                val secondaryXValues = if (isTrajectory) {
+                    moonChartArrays.xDataSets[Charts.Moon.Daily.Trajectory] ?: FloatArray(X_SIZE)
+                } else {
+                    moonChartArrays.timeXValues
+                }
+
+                val primaryYValues = when (selectedChartType) {
+                    is Charts.SunMoonCombo.Daily.Elevation -> sunChartArrays.yDataSets[Charts.Sun.Daily.Elevation]
+                    is Charts.SunMoonCombo.Daily.Trajectory -> sunChartArrays.yDataSets[Charts.Sun.Daily.Trajectory]
+                    else -> sunChartArrays.yDataSets[selectedChartType]
+                } ?: FloatArray(X_SIZE)
+
+                val secondaryYValues = when (selectedChartType) {
+                    is Charts.SunMoonCombo.Daily.Elevation -> moonChartArrays.yDataSets[Charts.Moon.Daily.Elevation]
+                    is Charts.SunMoonCombo.Daily.Trajectory -> moonChartArrays.yDataSets[Charts.Moon.Daily.Trajectory]
+                    else -> floatArrayOf()
+                } ?: FloatArray(X_SIZE)
+
+                DailyComboChart(
+                    sunXValues = primaryXValues,
+                    sunYValues = primaryYValues,
+                    moonXValues = secondaryXValues,
+                    moonYValues = secondaryYValues,
+                    currentHour = currentHour,
+                    liveHour = liveHour,
+                    chartType = selectedChartType,
+                    currentSunAzimuth = currentSunAzimuth.toFloat(),
+                    currentSunAltitude = currentSunAltitude.toFloat(),
+                    currentMoonAzimuth = currentMoonAzimuth.toFloat(),
+                    currentMoonAltitude = currentMoonAltitude.toFloat(),
+                    coordinates = coordinates,
+                    isApparentElevation = isApparentElevation,
+                    moonPhase = moonPhaseAppearance,
+                    modifier = clippedModifier.padding(vertical = 0.dp)
+                )
             }
         }
         ChartTelemetryRow(

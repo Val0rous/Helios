@@ -62,6 +62,13 @@ fun LunarIllumination(
         customColors.moonUnlit.copy(alpha = 0.28f)
     }
     val discBorderColor = customColors.moonBorder.copy(alpha = if (isDarkSurface) 0.85f else 0.9f)
+    // Subtle theme-adaptive scrim strictly inside the illumination tile disc so existing labels
+    // and percentages stay effortlessly legible over both bright highlands and dark maria.
+    val discOverlayScrim = if (isDarkSurface) {
+        Color(0xFF0A0D16).copy(alpha = 0.54f)
+    } else {
+        Color(0xFFF6F8FC).copy(alpha = 0.40f)
+    }
 
     val formattedPercent = String.format(locale, "%.2f", illuminationPercent.coerceIn(0.0, 100.0))
     val formattedAge = String.format(locale, "Day %.2f", ageDays.coerceAtLeast(0.0))
@@ -84,6 +91,7 @@ fun LunarIllumination(
                 reusablePath = moonPath,
                 outerRadiusRatio = 0.5f,
                 strokeWidthPx = 4.dp.toPx(),
+                overlayScrimColor = discOverlayScrim,
             )
         }
 

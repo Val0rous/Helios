@@ -76,6 +76,7 @@ import com.mapbox.maps.extension.style.sources.getSourceAs
 import com.mapbox.maps.extension.style.sources.updateImage
 import com.mapbox.maps.extension.style.terrain.generated.setTerrain
 import com.mapbox.maps.extension.style.terrain.generated.terrain
+import com.mapbox.maps.extension.style.types.transitionOptions
 import com.mapbox.maps.plugin.gestures.gestures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -98,6 +99,8 @@ private const val TERRAIN_SHADOW_LAYER_ID = "helios-terrain-shadow-layer"
 private const val BUILDING_SHADOW_SOURCE_ID = "helios-building-shadow-source"
 private const val BUILDING_SHADOW_LAYER_ID = "helios-building-shadow-layer"
 private const val BUILDINGS_LAYER_ID = "3d-buildings"
+private const val AMBIENT_LIGHT_ID = "helios-ambient"
+private const val DIRECTIONAL_LIGHT_ID = "helios-sun"
 
 @OptIn(MapboxExperimental::class)
 @Suppress("MapboxMapComposable")
@@ -304,22 +307,33 @@ fun FullscreenShadeMap(
         // 1. Apply continuous sky + sun lighting (smooth grazing illumination all the way to horizon)
         applyLightingToStyle(style, solar, lighting, cameraZoom)
 
-        // 2. Render low-sun building cast shadows (0°–18°) onto ImageSource beneath 3d-buildings
+        // 2. Render unified building cast shadows across all daytime altitudes onto ImageSource beneath 3d-buildings
         val showCustomBuildingShadows =
             lighting.customBuildingShadowOpacity > 0.005 &&
                 cameraZoom >= BuildingShadowMath.MIN_ZOOM_FOR_BUILDING_SHADOWS
         val bounds = cachedBuildingBounds
-        if (showCustomBuildingShadows && bounds != null && cachedBuildings.isNotEmpty()) {
-            val renderedBitmap = buildingShadowRenderer.render(
-                buildings = cachedBuildings,
-                bounds = bounds,
-                sunAzimuthDeg = solar.azimuth,
-                sunAltitudeDeg = solar.altitude,
-                shadowColorArgb = lighting.buildingShadowColor.toArgb(),
-            )
-            style.getSourceAs<ImageSource>(BUILDING_SHADOW_SOURCE_ID)?.let { source ->
-                source.coordinates(bounds.toImageSourceCoordinates())
-                source.updateImage(renderedBitmap)
+        if (bounds != null) {
+            if (showCustomBuildingShadows && cachedBuildings.isNotEmpty()) {
+                val renderedBitmap = buildingShadowRenderer.render(
+                    buildings = cachedBuildings,
+                    bounds = bounds,
+                    sunAzimuthDeg = solar.azimuth,
+                    sunAltitudeDeg = solar.altitude,
+                    shadowColorArgb = lighting.buildingShadowColor.toArgb(),
+                )
+                style.getSourceAs<ImageSource>(BUILDING_SHADOW_SOURCE_ID)?.let { source ->
+                    source.coordinates(bounds.toImageSourceCoordinates())
+                    source.updateImage(renderedBitmap)
+                }
+            } else if (!showCustomBuildingShadows) {
+                val emptyBitmap = buildingShadowRenderer.render(
+                    buildings = emptyList(),
+                    bounds = bounds,
+                    sunAzimuthDeg = solar.azimuth,
+                    sunAltitudeDeg = solar.altitude,
+                    shadowColorArgb = lighting.buildingShadowColor.toArgb(),
+                )
+                style.getSourceAs<ImageSource>(BUILDING_SHADOW_SOURCE_ID)?.updateImage(emptyBitmap)
             }
         }
 
@@ -393,12 +407,16 @@ fun FullscreenShadeMap(
                 mapView.mapboxMap.loadStyle(Style.OUTDOORS) { style ->
                     val initialSolar = latestSolarPosition
                     val initialLighting = ShadeMapLighting.evaluate(initialSolar.altitude)
+                    val instantTransition = transitionOptions {
+                        duration(0L)
+                        delay(0L)
+                    }
 
-                    // 1. 3D terrain mesh
+                    // 1. 3D terrain mesh (tileSize = 514 matches mapbox-terrain-dem-v1 1px tile padding)
                     style.addSource(
                         rasterDemSource(DEM_SOURCE_ID) {
                             url("mapbox://mapbox.mapbox-terrain-dem-v1")
-                            tileSize(512)
+                            tileSize(514)
                             maxzoom(14)
                         },
                     )
@@ -408,15 +426,18 @@ fun FullscreenShadeMap(
                         },
                     )
 
-                    // 2. Slope hillshading (subtle relief underneath cast shadows)
+                    // 2. Slope hillshading (subtle relief underneath cast shadows, 0ms transitions)
                     if (style.styleLayerExists(HILLSHADE_LAYER_ID)) {
                         style.removeStyleLayer(HILLSHADE_LAYER_ID)
                     }
                     style.addLayer(
                         hillshadeLayer(HILLSHADE_LAYER_ID, DEM_SOURCE_ID) {
                             hillshadeExaggeration(initialLighting.hillshadeExaggeration)
+                            hillshadeExaggerationTransition(instantTransition)
                             hillshadeShadowColor(initialLighting.hillshadeShadowColorHex)
+                            hillshadeShadowColorTransition(instantTransition)
                             hillshadeHighlightColor(initialLighting.hillshadeHighlightColorHex)
+                            hillshadeHighlightColorTransition(instantTransition)
                             hillshadeIlluminationDirection(initialSolar.azimuth)
                         },
                     )
@@ -468,12 +489,13 @@ fun FullscreenShadeMap(
                     style.addLayer(
                         rasterLayer(TERRAIN_SHADOW_LAYER_ID, TERRAIN_SHADOW_SOURCE_ID) {
                             rasterOpacity(initialLighting.terrainShadowOpacity)
+                            rasterOpacityTransition(instantTransition)
                             rasterFadeDuration(0.0)
                             rasterResampling(RasterResampling.LINEAR)
                         },
                     )
 
-                    // 4. Low-sun building cast shadows (0°–18°) placed directly beneath 3D buildings
+                    // 4. Unified building cast shadows (0°–90°) placed directly beneath 3D buildings
                     val initialCam = mapView.mapboxMap.cameraState
                     val initialBounds = BuildingShadowMath.computeShadowOverlayBounds(
                         centerLng = initialCam.center.longitude(),
@@ -496,12 +518,13 @@ fun FullscreenShadeMap(
                     style.addLayer(
                         rasterLayer(BUILDING_SHADOW_LAYER_ID, BUILDING_SHADOW_SOURCE_ID) {
                             rasterOpacity(initialLighting.customBuildingShadowOpacity)
+                            rasterOpacityTransition(instantTransition)
                             rasterFadeDuration(0.0)
                             rasterResampling(RasterResampling.LINEAR)
                         },
                     )
 
-                    // 5. 3D Extruded Buildings (sits above both terrain & building cast shadow layers)
+                    // 5. Opaque 3D Extruded Buildings (opacity = 1.0 avoids two-pass depth Z-fighting on roofs)
                     if (style.styleLayerExists(BUILDINGS_LAYER_ID)) {
                         style.removeStyleLayer(BUILDINGS_LAYER_ID)
                     }
@@ -512,7 +535,30 @@ fun FullscreenShadeMap(
                             fillExtrusionHeight(get("height"))
                             fillExtrusionBase(get("min_height"))
                             fillExtrusionColor(initialLighting.buildingColorHex)
-                            fillExtrusionOpacity(0.92)
+                            fillExtrusionColorTransition(instantTransition)
+                            fillExtrusionOpacity(1.0)
+                        },
+                    )
+
+                    // 6. Initialize named PBR lights ONCE (castShadows = false eliminates Mapbox CSM
+                    //    19° terrain patchwork and roof shadow acne; updated in-place via setStyleLightProperty)
+                    val initialPolar = (90.0 - initialSolar.altitude.coerceAtLeast(1.0)).coerceIn(0.0, 89.0)
+                    style.setLight(
+                        ambientLight(AMBIENT_LIGHT_ID) {
+                            color(initialLighting.ambientColorArgb)
+                            colorTransition(instantTransition)
+                            intensity(initialLighting.ambientIntensity)
+                            intensityTransition(instantTransition)
+                        },
+                        directionalLight(DIRECTIONAL_LIGHT_ID) {
+                            color(initialLighting.sunColorArgb)
+                            colorTransition(instantTransition)
+                            direction(listOf(initialSolar.azimuth, initialPolar))
+                            directionTransition(instantTransition)
+                            intensity(initialLighting.directIntensity)
+                            intensityTransition(instantTransition)
+                            castShadows(false)
+                            shadowIntensity(0.0)
                         },
                     )
 
@@ -533,22 +579,17 @@ private fun applyLightingToStyle(
     lighting: ShadeMapLightingState,
     cameraZoom: Double,
 ) {
-    // Allow grazing horizontal illumination all the way to the horizon since Mapbox's native CSM
-    // shadows are smoothly handed off to our custom shadow renderer below 14° altitude.
     val polarAngle = (90.0 - solar.altitude.coerceAtLeast(1.0)).coerceIn(0.0, 89.0)
 
-    style.setLight(
-        ambientLight {
-            color(lighting.ambientColorArgb)
-            intensity(lighting.ambientIntensity)
-        },
-        directionalLight {
-            color(lighting.sunColorArgb)
-            direction(listOf(solar.azimuth, polarAngle))
-            intensity(lighting.directIntensity)
-            castShadows(lighting.castNativeShadows)
-            shadowIntensity(lighting.nativeBuildingShadowIntensity)
-        },
+    // Update named PBR light properties in place (zero shader/light teardown during scrubbing)
+    style.setStyleLightProperty(AMBIENT_LIGHT_ID, "color", Value.valueOf(lighting.ambientColorHex))
+    style.setStyleLightProperty(AMBIENT_LIGHT_ID, "intensity", Value.valueOf(lighting.ambientIntensity))
+    style.setStyleLightProperty(DIRECTIONAL_LIGHT_ID, "color", Value.valueOf(lighting.sunColorHex))
+    style.setStyleLightProperty(DIRECTIONAL_LIGHT_ID, "intensity", Value.valueOf(lighting.directIntensity))
+    style.setStyleLightProperty(
+        DIRECTIONAL_LIGHT_ID,
+        "direction",
+        Value.valueOf(listOf(Value.valueOf(solar.azimuth), Value.valueOf(polarAngle))),
     )
 
     if (style.styleLayerExists(BUILDINGS_LAYER_ID)) {

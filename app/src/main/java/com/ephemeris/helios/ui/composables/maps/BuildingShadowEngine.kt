@@ -75,7 +75,7 @@ internal object BuildingShadowMath {
         if (heightMeters <= 0.0 || sunAltitudeDeg <= ShadeMapLighting.SHADOW_CUTOFF_ALTITUDE_DEG) {
             return ShadowGeoOffset(0.0, 0.0, 0.0)
         }
-        val effectiveAltRad = Math.toRadians(sunAltitudeDeg.coerceAtLeast(MIN_PROJECTION_ALTITUDE_DEG))
+        val effectiveAltRad = Math.toRadians(sunAltitudeDeg.coerceIn(MIN_PROJECTION_ALTITUDE_DEG, 89.5))
         val shadowLength = (heightMeters / tan(effectiveAltRad)).coerceAtMost(maxShadowMeters)
 
         // Shadow points opposite to sun azimuth (0°=N, 90°=E, 180°=S, 270°=W)
@@ -124,7 +124,7 @@ internal object BuildingShadowMath {
  * `ImageSource` placed directly beneath `"3d-buildings"`.
  */
 internal class BuildingShadowRenderer(
-    private val bitmapSize: Int = 768,
+    private val bitmapSize: Int = 1024,
 ) {
     private val bitmap: Bitmap = Bitmap.createBitmap(bitmapSize, bitmapSize, Bitmap.Config.ARGB_8888)
     private val canvas: Canvas = Canvas(bitmap)
