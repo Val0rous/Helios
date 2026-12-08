@@ -43,3 +43,29 @@ git submodule update --remote app/src/main/java/geoidheight4j
 git add app/src/main/java/geoidheight4j
 git commit -m "Update geoidheight4j submodule"
 ```
+
+## Cloudflare Worker (`worker/`)
+
+Helios uses a Cloudflare Worker (`worker/`) to proxy WeatherAPI requests (with edge caching) and mint short-lived Mapbox temporary tokens.
+
+After making any changes inside `worker/`, deploy manually from the `worker/` directory:
+
+```bash
+cd worker
+npm run typecheck
+npm run deploy
+```
+
+See [`worker/README.md`](worker/README.md) for first-time setup, uploading Cloudflare secrets, and enabling Google Play Integrity for production.
+
+## Local Secret Scanning (`gitleaks`)
+
+This repository includes a `pre-commit` hook in `.githooks/pre-commit` powered by `gitleaks` (configured via `.gitleaks.toml`) to prevent secrets from being committed.
+
+On a fresh clone, install `gitleaks` and activate the hook once:
+
+```bash
+brew install gitleaks
+git config core.hooksPath .githooks
+```
+
