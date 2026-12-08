@@ -25,9 +25,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -44,12 +47,53 @@ import com.ephemeris.helios.utils.MapType
 import com.ephemeris.helios.utils.Routes
 import com.ephemeris.helios.utils.location.Coordinates
 import java.time.ZonedDateTime
+import kotlin.math.abs
 
 /**
  * Total measured height of the floating [HeliosBottomDock] (including navigation bar insets and
  * vertical margin) so scrollable screens, detail panels, and map overlays can clear it cleanly.
  */
 val LocalBottomDockHeight = compositionLocalOf { 0.dp }
+
+/**
+ * [NestedScrollConnection] that hides a bottom FAB when the user scrolls down through content
+ * and brings it back when scrolling up, ignoring horizontal gestures and small jitter.
+ */
+@Composable
+fun rememberFabScrollConnection(
+    threshold: Dp = 12.dp,
+    onVisibilityChange: (Boolean) -> Unit,
+): NestedScrollConnection {
+    val thresholdPx = with(LocalDensity.current) { threshold.toPx() }
+    return remember(thresholdPx) {
+        object : NestedScrollConnection {
+            private var accumulatedDy = 0f
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                val dy = consumed.y
+                if (dy == 0f || abs(consumed.x) > abs(dy)) return Offset.Zero
+
+                if ((dy < 0f && accumulatedDy > 0f) || (dy > 0f && accumulatedDy < 0f)) {
+                    accumulatedDy = 0f
+                }
+                accumulatedDy += dy
+
+                if (accumulatedDy <= -thresholdPx) {
+                    onVisibilityChange(false)
+                    accumulatedDy = 0f
+                } else if (accumulatedDy >= thresholdPx) {
+                    onVisibilityChange(true)
+                    accumulatedDy = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
+}
 
 data class NavbarItem(
     val label: Int,
@@ -173,67 +217,92 @@ fun HeliosBottomDock(
     badgeIndices: Set<Int> = emptySet(),
     lightPhasePreferences: LightPhasePreferences = LightPhasePreferences(),
     showScrim: Boolean = true,
+    aboveTimeMachine: (@Composable () -> Unit)? = null,
+    floatingActionButton: (@Composable () -> Unit)? = null,
     onDockHeightChange: (Dp) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val scrimColor = MaterialTheme.colorScheme.surfaceContainer
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .onSizeChanged { size ->
-                onDockHeightChange(with(density) { size.height.toDp() })
-            },
-        contentAlignment = Alignment.BottomCenter,
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (showScrim) {
+        if (floatingActionButton != null) {
             Box(
                 modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.55f to scrimColor.copy(alpha = 0.72f),
-                            1f to scrimColor.copy(alpha = 0.96f),
-                        )
-                    ),
-            )
+                    .fillMaxWidth()
+                    .padding(end = 16.dp, bottom = 10.dp),
+                contentAlignment = Alignment.BottomEnd,
+            ) {
+                floatingActionButton()
+            }
         }
 
-        Surface(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            shape = CardShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-            ),
-            tonalElevation = 0.dp,
-            shadowElevation = 6.dp,
+                .onSizeChanged { size ->
+                    onDockHeightChange(with(density) { size.height.toDp() })
+                },
+            contentAlignment = Alignment.BottomCenter,
         ) {
+            if (showScrim) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.55f to scrimColor.copy(alpha = 0.72f),
+                                1f to scrimColor.copy(alpha = 0.96f),
+                            )
+                        ),
+                )
+            }
+
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                TimeMachine(
-                    time = time,
-                    coordinates = coordinates,
-                    isAutoUpdate = isAutoUpdate,
-                    onTimeChange = onTimeChange,
-                    onAutoUpdateChange = onAutoUpdateChange,
-                    onResetToNow = onResetToNow,
-                    lightPhasePreferences = lightPhasePreferences,
-                )
+                aboveTimeMachine?.invoke()
 
-                Navbar(
-                    selectedIndex = selectedIndex,
-                    onSelectTab = onSelectTab,
-                    items = items,
-                    badgeIndices = badgeIndices,
-                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CardShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    ),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 6.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        TimeMachine(
+                            time = time,
+                            coordinates = coordinates,
+                            isAutoUpdate = isAutoUpdate,
+                            onTimeChange = onTimeChange,
+                            onAutoUpdateChange = onAutoUpdateChange,
+                            onResetToNow = onResetToNow,
+                            lightPhasePreferences = lightPhasePreferences,
+                        )
+
+                        Navbar(
+                            selectedIndex = selectedIndex,
+                            onSelectTab = onSelectTab,
+                            items = items,
+                            badgeIndices = badgeIndices,
+                        )
+                    }
+                }
             }
         }
     }

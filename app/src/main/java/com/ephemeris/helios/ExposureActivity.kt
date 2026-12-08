@@ -1,13 +1,21 @@
 package com.ephemeris.helios
 
-import android.content.Intent
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -24,7 +32,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -38,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.unit.dp
@@ -48,16 +62,19 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.ephemeris.helios.ui.composables.ExposureNavbarItems
+import com.ephemeris.helios.ui.composables.ExposureTimerBar
 import com.ephemeris.helios.ui.composables.HeliosBottomDock
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.SettingsBottomSheet
 import com.ephemeris.helios.ui.composables.TopBar
+import com.ephemeris.helios.ui.composables.rememberFabScrollConnection
 import com.ephemeris.helios.ui.composables.cards.CelestialBodyTelemetry
 import com.ephemeris.helios.ui.composables.cards.MetricDetailPanel
 import com.ephemeris.helios.ui.composables.cards.PinnedCompactTelemetryHeader
 import com.ephemeris.helios.ui.composables.charts.MetricDetailType
 import com.ephemeris.helios.ui.screens.ExposureTab
 import com.ephemeris.helios.ui.screens.ExposureTabPage
+import com.ephemeris.helios.service.ExposureTimerNotification
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.viewmodels.ExposureViewModel
 import com.ephemeris.helios.ui.viewmodels.MainViewModel
@@ -98,6 +115,15 @@ class ExposureActivity : ComponentActivity() {
             val exposureUiState by exposureVm.uiState.collectAsStateWithLifecycle()
             val timerRuntime by exposureVm.timerRuntime.collectAsStateWithLifecycle()
             val vitaminDSession by exposureVm.vitaminDSession.collectAsStateWithLifecycle()
+            val exposureBarState by exposureVm.barState.collectAsStateWithLifecycle()
+
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission(),
+            ) { granted ->
+                if (granted) {
+                    exposureVm.refreshNotification()
+                }
+            }
 
             LaunchedEffect(Unit) {
                 exposureVm.ensureWeatherLoaded(force = false)
@@ -115,6 +141,24 @@ class ExposureActivity : ComponentActivity() {
 
             var activeDetail by remember { mutableStateOf<MetricDetailType?>(null) }
             var showSettingsSheet by remember { mutableStateOf(false) }
+            var isFabVisible by remember { mutableStateOf(true) }
+            val fabScrollConnection = rememberFabScrollConnection { isFabVisible = it }
+
+            LaunchedEffect(pagerState.currentPage) {
+                isFabVisible = true
+            }
+
+            val isExposureRunning = exposureBarState.isRunning
+            val hasActiveExposureSession = exposureBarState.isActive
+            val onToggleExposureWithPermission: () -> Unit = {
+                if (!isExposureRunning &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !ExposureTimerNotification.canPostNotifications(context)
+                ) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                exposureVm.toggleExposure()
+            }
 
             val snackbarHostState = remember { SnackbarHostState() }
 
@@ -195,9 +239,6 @@ class ExposureActivity : ComponentActivity() {
                                             resolvedUnits = resolvedUnits,
                                             onSettingsClick = { showSettingsSheet = true },
                                             onBackClick = { finish() },
-                                            onMapClick = {
-                                                startActivity(Intent(this@ExposureActivity, MapsActivity::class.java))
-                                            },
                                         )
                                     },
                                     contentWindowInsets = WindowInsets.safeDrawing.only(
@@ -274,7 +315,8 @@ class ExposureActivity : ComponentActivity() {
                                             state = pagerState,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .weight(1f),
+                                                .weight(1f)
+                                                .nestedScroll(fabScrollConnection),
                                         ) { page ->
                                             val childOwner = rememberNavigationEventDispatcherOwner(
                                                 enabled = pagerState.currentPage == page && activeDetail == null,
@@ -303,7 +345,7 @@ class ExposureActivity : ComponentActivity() {
                                     }
                                 }
 
-                                androidx.compose.animation.AnimatedVisibility(
+                                AnimatedVisibility(
                                     visible = activeDetail != null && coordinates != null,
                                     enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 14 },
                                     exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 14 },
@@ -356,6 +398,57 @@ class ExposureActivity : ComponentActivity() {
                                 items = ExposureNavbarItems.items,
                                 badgeIndices = activeTimerBadges,
                                 lightPhasePreferences = appSettings.lightPhasePreferences,
+                                aboveTimeMachine = {
+                                    AnimatedVisibility(
+                                        visible = hasActiveExposureSession,
+                                        enter = fadeIn(tween(180)) + expandVertically(
+                                            animationSpec = tween(200),
+                                            expandFrom = Alignment.Bottom,
+                                        ),
+                                        exit = fadeOut(tween(150)) + shrinkVertically(
+                                            animationSpec = tween(180),
+                                            shrinkTowards = Alignment.Bottom,
+                                        ),
+                                    ) {
+                                        ExposureTimerBar(
+                                            state = exposureBarState,
+                                            onTogglePlayPause = onToggleExposureWithPermission,
+                                            onSkipNext = exposureVm::skipToNextSegment,
+                                            onReset = exposureVm::resetExposure,
+                                            modifier = Modifier.padding(bottom = 8.dp),
+                                        )
+                                    }
+                                },
+                                floatingActionButton = {
+                                    AnimatedVisibility(
+                                        visible = isFabVisible &&
+                                            activeDetail == null &&
+                                            isDataStoreLoaded &&
+                                            coordinates != null &&
+                                            isEphemerisReady &&
+                                            exposureUiState != null,
+                                        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.8f),
+                                        exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.8f),
+                                    ) {
+                                        FloatingActionButton(
+                                            onClick = onToggleExposureWithPermission,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isExposureRunning) {
+                                                    Icons.Rounded.Pause
+                                                } else {
+                                                    Icons.Rounded.PlayArrow
+                                                },
+                                                contentDescription = when {
+                                                    isExposureRunning -> "Pause exposure"
+                                                    timerRuntime.isCompleted -> "Restart exposure"
+                                                    hasActiveExposureSession -> "Resume exposure"
+                                                    else -> "Start exposure"
+                                                },
+                                            )
+                                        }
+                                    }
+                                },
                                 onDockHeightChange = { bottomDockHeight = it },
                                 modifier = Modifier.align(Alignment.BottomCenter),
                             )

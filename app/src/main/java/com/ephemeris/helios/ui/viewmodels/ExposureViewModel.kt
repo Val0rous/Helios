@@ -3,9 +3,13 @@ package com.ephemeris.helios.ui.viewmodels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ephemeris.helios.data.EphemerisRepository
+import com.ephemeris.helios.data.ExposureSessionRepository
+import com.ephemeris.helios.data.ExposureTimerBarState
 import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.SunUiData
+import com.ephemeris.helios.data.SunbathingTimerRuntime
 import com.ephemeris.helios.data.TimeRepository
+import com.ephemeris.helios.data.VitaminDSessionRuntime
 import com.ephemeris.helios.data.WeatherRepository
 import com.ephemeris.helios.data.WeatherState
 import com.ephemeris.helios.utils.calc.ActivityAdvice
@@ -31,19 +35,13 @@ import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.getSunPhase
 import com.ephemeris.helios.utils.location.Coordinates
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
-import kotlin.time.Duration.Companion.seconds
 
 data class SunbathingTimerConfig(
     val mode: RotationTimerMode = RotationTimerMode.FIXED,
@@ -53,21 +51,6 @@ data class SunbathingTimerConfig(
     val targetTanningFraction: Double? = null,
     val breakEnabled: Boolean = false,
     val breakMinutes: Int = 4,
-)
-
-data class SunbathingTimerRuntime(
-    val isRunning: Boolean = false,
-    val isCompleted: Boolean = false,
-    val activeSegmentIndex: Int = 0,
-    val remainingSeconds: Int = 0,
-    val activeSchedule: SunbathingSchedule? = null,
-)
-
-data class VitaminDSessionRuntime(
-    val isRunning: Boolean = false,
-    val hasStarted: Boolean = false,
-    val elapsedSeconds: Int = 0,
-    val synthesizedIu: Double = 0.0,
 )
 
 data class ExposureUiState(
@@ -170,16 +153,12 @@ class ExposureViewModel(
     ephemerisRepository: EphemerisRepository,
     private val weatherRepository: WeatherRepository,
     private val settingsDataStore: SettingsDataStore,
+    private val exposureSessionRepository: ExposureSessionRepository,
 ) : ViewModel() {
 
-    private val _timerRuntime = MutableStateFlow(SunbathingTimerRuntime())
-    val timerRuntime: StateFlow<SunbathingTimerRuntime> = _timerRuntime.asStateFlow()
-
-    private val _vitaminDSession = MutableStateFlow(VitaminDSessionRuntime())
-    val vitaminDSession: StateFlow<VitaminDSessionRuntime> = _vitaminDSession.asStateFlow()
-
-    private var timerJob: Job? = null
-    private var vitaminDJob: Job? = null
+    val timerRuntime: StateFlow<SunbathingTimerRuntime> = exposureSessionRepository.timerRuntime
+    val vitaminDSession: StateFlow<VitaminDSessionRuntime> = exposureSessionRepository.vitaminDSession
+    val barState: StateFlow<ExposureTimerBarState> = exposureSessionRepository.barState
 
     @Volatile private var cachedBurnKey: BurnCacheKey? = null
     @Volatile private var cachedBurnValue: BurnTimeEstimate? = null
@@ -274,6 +253,7 @@ class ExposureViewModel(
     }
 
     fun setActivity(activity: OutdoorActivity) {
+        exposureSessionRepository.onActivityChanged(activity, uiState.value?.previewSchedule)
         viewModelScope.launch {
             settingsDataStore.setExposureActivity(activity)
         }
@@ -289,93 +269,35 @@ class ExposureViewModel(
         }
     }
 
-    // --- Live in-app Vitamin D exposure session tracker (no alarms or notifications) ---
+    // --- Unified synced Exposure (Vitamin D + Sunbathing) session controls ---
 
-    private fun isSunbathingSessionOngoing(): Boolean {
-        val rt = _timerRuntime.value
-        return rt.activeSchedule != null && !rt.isCompleted
+    fun toggleExposure() {
+        exposureSessionRepository.toggleExposure(uiState.value?.previewSchedule)
     }
 
-    fun startOrResumeVitaminDSession() {
-        startOrResumeVitaminDSessionInternal()
-        if (isSunbathingSessionOngoing() && !_timerRuntime.value.isRunning) {
-            startOrResumeTimerInternal()
-        }
+    fun resetExposure() {
+        exposureSessionRepository.resetExposure()
     }
 
-    fun pauseVitaminDSession() {
-        pauseVitaminDSessionInternal()
-        if (isSunbathingSessionOngoing()) {
-            pauseTimerInternal()
-        }
+    fun skipToNextSegment() {
+        exposureSessionRepository.skipToNextSegment(uiState.value?.previewSchedule)
     }
 
-    fun resetVitaminDSession() {
-        resetVitaminDSessionInternal()
-        if (isSunbathingSessionOngoing()) {
-            stopAndResetTimerInternal()
-        }
-    }
-
-    private fun startOrResumeVitaminDSessionInternal() {
-        val current = _vitaminDSession.value
-        if (current.isRunning) return
-        _vitaminDSession.value = current.copy(isRunning = true, hasStarted = true)
-        launchVitaminDTicker()
-    }
-
-    private fun pauseVitaminDSessionInternal() {
-        vitaminDJob?.cancel()
-        vitaminDJob = null
-        _vitaminDSession.update { it.copy(isRunning = false) }
-    }
-
-    private fun resetVitaminDSessionInternal() {
-        vitaminDJob?.cancel()
-        vitaminDJob = null
-        _vitaminDSession.value = VitaminDSessionRuntime()
-    }
-
-    private fun launchVitaminDTicker() {
-        vitaminDJob?.cancel()
-        vitaminDJob = viewModelScope.launch {
-            while (true) {
-                delay(1.seconds)
-                val rt = _vitaminDSession.value
-                if (!rt.isRunning) break
-                val timerRt = _timerRuntime.value
-                val inShadeBreak = timerRt.isRunning &&
-                    timerRt.activeSchedule?.segments
-                        ?.getOrNull(timerRt.activeSegmentIndex)
-                        ?.isBreak == true
-                if (inShadeBreak) continue
-                val ratePerMin = uiState.value?.vitaminDEstimate?.currentRateIuPerMin ?: 0.0
-                val deltaIu = (ratePerMin / 60.0).coerceAtLeast(0.0)
-                _vitaminDSession.value = rt.copy(
-                    elapsedSeconds = rt.elapsedSeconds + 1,
-                    synthesizedIu = (rt.synthesizedIu + deltaIu)
-                        .coerceAtMost(ExposureEngine.VITAMIN_D_DAILY_SYNTHESIS_CAP_IU),
-                )
-            }
-        }
+    fun refreshNotification() {
+        exposureSessionRepository.refreshNotification()
     }
 
     // --- Sunbathing rotation timer configuration (persisted to DataStore) ---
 
     fun setTimerMode(mode: RotationTimerMode) {
-        resetTimerForConfigChange()
+        exposureSessionRepository.resetForTimerConfigChange()
         viewModelScope.launch {
             settingsDataStore.setExposureTimerMode(mode)
         }
     }
 
     fun setHorizontalAlignment(alignment: HorizontalSunAlignment) {
-        // Keep active timer running if user just switches visual alignment label, update schedule metadata
-        _timerRuntime.update { rt ->
-            rt.activeSchedule?.let { sched ->
-                rt.copy(activeSchedule = sched.copy(alignment = alignment))
-            } ?: rt
-        }
+        exposureSessionRepository.onHorizontalAlignmentChanged(alignment)
         viewModelScope.launch {
             settingsDataStore.setExposureSunAlignment(alignment)
         }
@@ -383,7 +305,7 @@ class ExposureViewModel(
 
     fun setFixedMinutes(minutes: Int) {
         val clamped = minutes.coerceIn(5, 60)
-        resetTimerForConfigChange()
+        exposureSessionRepository.resetForTimerConfigChange()
         viewModelScope.launch {
             settingsDataStore.setExposureTimerIntervalMinutes(clamped)
         }
@@ -398,7 +320,7 @@ class ExposureViewModel(
     }
 
     fun setBreakEnabled(enabled: Boolean) {
-        resetTimerForConfigChange()
+        exposureSessionRepository.resetForTimerConfigChange()
         viewModelScope.launch {
             settingsDataStore.setExposureBreakEnabled(enabled)
         }
@@ -406,14 +328,14 @@ class ExposureViewModel(
 
     fun setBreakMinutes(minutes: Int) {
         val clamped = minutes.coerceIn(1, 180)
-        resetTimerForConfigChange()
+        exposureSessionRepository.resetForTimerConfigChange()
         viewModelScope.launch {
             settingsDataStore.setExposureBreakMinutes(clamped)
         }
     }
 
     fun togglePosition(position: SunbathingPosition) {
-        resetTimerForConfigChange()
+        exposureSessionRepository.resetForTimerConfigChange()
         val current = uiState.value?.timerConfig?.orderedEnabledPositions
             ?: SunbathingPosition.entries.toList()
         val next = if (position in current) current - position else current + position
@@ -423,7 +345,7 @@ class ExposureViewModel(
     }
 
     fun movePositionUp(position: SunbathingPosition) {
-        resetTimerForConfigChange()
+        exposureSessionRepository.resetForTimerConfigChange()
         val list = (uiState.value?.timerConfig?.orderedEnabledPositions
             ?: SunbathingPosition.entries.toList()).toMutableList()
         val idx = list.indexOf(position)
@@ -437,7 +359,7 @@ class ExposureViewModel(
     }
 
     fun movePositionDown(position: SunbathingPosition) {
-        resetTimerForConfigChange()
+        exposureSessionRepository.resetForTimerConfigChange()
         val list = (uiState.value?.timerConfig?.orderedEnabledPositions
             ?: SunbathingPosition.entries.toList()).toMutableList()
         val idx = list.indexOf(position)
@@ -446,136 +368,6 @@ class ExposureViewModel(
             list.add(idx + 1, item)
             viewModelScope.launch {
                 settingsDataStore.setExposureTimerPositions(list)
-            }
-        }
-    }
-
-    // --- In-app countdown timer controls (no alarms or notifications) ---
-
-    fun startOrResumeTimer() {
-        if (startOrResumeTimerInternal()) {
-            startOrResumeVitaminDSessionInternal()
-        }
-    }
-
-    private fun startOrResumeTimerInternal(): Boolean {
-        val runtime = _timerRuntime.value
-        if (runtime.isRunning) return false
-
-        val schedule = runtime.activeSchedule?.takeIf { !runtime.isCompleted && it.segments.isNotEmpty() }
-            ?: uiState.value?.previewSchedule
-            ?: return false
-        if (schedule.segments.isEmpty()) return false
-
-        val startIndex = if (runtime.activeSchedule == null || runtime.isCompleted) {
-            0
-        } else {
-            runtime.activeSegmentIndex.coerceIn(0, schedule.segments.lastIndex)
-        }
-        val startRemaining = if (runtime.activeSchedule == null || runtime.isCompleted || runtime.remainingSeconds <= 0) {
-            schedule.segments[startIndex].durationSeconds
-        } else {
-            runtime.remainingSeconds
-        }
-
-        _timerRuntime.value = SunbathingTimerRuntime(
-            isRunning = true,
-            isCompleted = false,
-            activeSegmentIndex = startIndex,
-            remainingSeconds = startRemaining,
-            activeSchedule = schedule,
-        )
-
-        launchTicker()
-        return true
-    }
-
-    fun pauseTimer() {
-        pauseTimerInternal()
-        pauseVitaminDSessionInternal()
-    }
-
-    private fun pauseTimerInternal() {
-        timerJob?.cancel()
-        timerJob = null
-        _timerRuntime.update { it.copy(isRunning = false) }
-    }
-
-    fun skipToNextSegment() {
-        val runtime = _timerRuntime.value
-        val schedule = runtime.activeSchedule ?: uiState.value?.previewSchedule ?: return
-        if (schedule.segments.isEmpty()) return
-
-        val nextIdx = runtime.activeSegmentIndex + 1
-        if (nextIdx >= schedule.segments.size) {
-            timerJob?.cancel()
-            timerJob = null
-            _timerRuntime.value = runtime.copy(
-                isRunning = false,
-                isCompleted = true,
-                activeSegmentIndex = schedule.segments.lastIndex,
-                remainingSeconds = 0,
-                activeSchedule = schedule,
-            )
-            pauseVitaminDSessionInternal()
-        } else {
-            _timerRuntime.value = runtime.copy(
-                isCompleted = false,
-                activeSegmentIndex = nextIdx,
-                remainingSeconds = schedule.segments[nextIdx].durationSeconds,
-                activeSchedule = schedule,
-            )
-        }
-    }
-
-    fun stopAndResetTimer() {
-        stopAndResetTimerInternal()
-        resetVitaminDSessionInternal()
-    }
-
-    private fun resetTimerForConfigChange() {
-        val hadActiveSession = _timerRuntime.value.activeSchedule != null
-        stopAndResetTimerInternal()
-        if (hadActiveSession) {
-            resetVitaminDSessionInternal()
-        }
-    }
-
-    private fun stopAndResetTimerInternal() {
-        timerJob?.cancel()
-        timerJob = null
-        _timerRuntime.value = SunbathingTimerRuntime()
-    }
-
-    private fun launchTicker() {
-        timerJob?.cancel()
-        timerJob = viewModelScope.launch {
-            while (true) {
-                delay(1.seconds)
-                val rt = _timerRuntime.value
-                val schedule = rt.activeSchedule
-                if (!rt.isRunning || schedule == null || schedule.segments.isEmpty()) {
-                    break
-                }
-                if (rt.remainingSeconds > 1) {
-                    _timerRuntime.value = rt.copy(remainingSeconds = rt.remainingSeconds - 1)
-                } else {
-                    val nextIdx = rt.activeSegmentIndex + 1
-                    if (nextIdx >= schedule.segments.size) {
-                        _timerRuntime.value = rt.copy(
-                            isRunning = false,
-                            isCompleted = true,
-                            remainingSeconds = 0,
-                        )
-                        pauseVitaminDSessionInternal()
-                        break
-                    } else {
-                        _timerRuntime.value = rt.copy(
-                            activeSegmentIndex = nextIdx,
-                            remainingSeconds = schedule.segments[nextIdx].durationSeconds,
-                        )
-                    }
-                }
             }
         }
     }
@@ -784,10 +576,5 @@ class ExposureViewModel(
             timerConfig = timerCfg,
             previewSchedule = previewSchedule,
         )
-    }
-
-    override fun onCleared() {
-        timerJob?.cancel()
-        vitaminDJob?.cancel()
     }
 }

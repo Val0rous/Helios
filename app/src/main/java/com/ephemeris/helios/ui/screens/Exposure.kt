@@ -44,16 +44,11 @@ import androidx.compose.material.icons.rounded.FreeBreakfast
 import androidx.compose.material.icons.rounded.Hiking
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pool
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
@@ -122,11 +117,11 @@ import com.ephemeris.helios.ui.composables.charts.DecalobeShape
 import com.ephemeris.helios.ui.composables.entries.HeaderEntry
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.LocalCustomColors
+import com.ephemeris.helios.data.SunbathingTimerRuntime
+import com.ephemeris.helios.data.VitaminDSessionRuntime
 import com.ephemeris.helios.ui.viewmodels.ExposureUiState
 import com.ephemeris.helios.ui.viewmodels.ExposureViewModel
 import com.ephemeris.helios.ui.viewmodels.SunbathingTimerConfig
-import com.ephemeris.helios.ui.viewmodels.SunbathingTimerRuntime
-import com.ephemeris.helios.ui.viewmodels.VitaminDSessionRuntime
 import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.calc.ActivityAdvice
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
@@ -314,9 +309,6 @@ private fun ExposureVitaminDTab(
                 expanded = vitaminDExpanded,
                 onToggleExpand = { vitaminDExpanded = !vitaminDExpanded },
                 onGoalChange = viewModel::setVitaminDGoalIu,
-                onStartOrResume = viewModel::startOrResumeVitaminDSession,
-                onPause = viewModel::pauseVitaminDSession,
-                onReset = viewModel::resetVitaminDSession,
             )
         }
 
@@ -398,10 +390,6 @@ private fun ExposureActivityTab(
                     onTogglePosition = viewModel::togglePosition,
                     onMoveUp = viewModel::movePositionUp,
                     onMoveDown = viewModel::movePositionDown,
-                    onStartOrResume = viewModel::startOrResumeTimer,
-                    onPause = viewModel::pauseTimer,
-                    onSkipNext = viewModel::skipToNextSegment,
-                    onReset = viewModel::stopAndResetTimer,
                 )
             }
         }
@@ -499,9 +487,6 @@ private fun VitaminDCard(
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onGoalChange: (Int) -> Unit,
-    onStartOrResume: () -> Unit,
-    onPause: () -> Unit,
-    onReset: () -> Unit,
 ) {
     val synthesizedRounded = session.synthesizedIu.roundToInt()
     val goalReached = session.hasStarted && synthesizedRounded >= estimate.goalIu
@@ -751,52 +736,6 @@ private fun VitaminDCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-
-                // Live exposure tracking buttons
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        onClick = {
-                            if (session.isRunning) onPause() else onStartOrResume()
-                        },
-                        shape = CircleShape,
-                        colors = if (session.isRunning) {
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.outlineVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            )
-                        } else {
-                            ButtonDefaults.buttonColors()
-                        },
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (session.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = when {
-                                session.isRunning -> "Pause Exposure"
-                                session.hasStarted -> "Resume Exposure"
-                                else -> "Start Exposure"
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-
-                    if (session.hasStarted) {
-                        FilledTonalIconButton(onClick = onReset) {
-                            Icon(
-                                imageVector = Icons.Rounded.RestartAlt,
-                                contentDescription = "Reset Vitamin D session",
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -2633,10 +2572,6 @@ private fun SunbathingTimerCard(
     onTogglePosition: (SunbathingPosition) -> Unit,
     onMoveUp: (SunbathingPosition) -> Unit,
     onMoveDown: (SunbathingPosition) -> Unit,
-    onStartOrResume: () -> Unit,
-    onPause: () -> Unit,
-    onSkipNext: () -> Unit,
-    onReset: () -> Unit,
 ) {
     val activeSchedule = runtime.activeSchedule ?: previewSchedule
     val segmentsByPosition = remember(activeSchedule) {
@@ -3344,63 +3279,8 @@ private fun SunbathingTimerCard(
                             )
                         }
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Button(
-                                onClick = {
-                                    if (runtime.isRunning) onPause() else onStartOrResume()
-                                },
-                                shape = CircleShape,
-                                colors = if (runtime.isRunning) {
-                                    ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.outlineVariant,
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                } else {
-                                    ButtonDefaults.buttonColors()
-                                },
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (runtime.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = when {
-                                        runtime.isRunning -> "Pause"
-                                        runtime.isCompleted -> "Restart"
-                                        runtime.activeSchedule != null -> "Resume"
-                                        else -> "Start Timer"
-                                    },
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-
-                            if (!runtime.isCompleted && activeSchedule.segments.size > 1) {
-                                FilledTonalIconButton(onClick = onSkipNext) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SkipNext,
-                                        contentDescription = "Next position",
-                                    )
-                                }
-                            }
-
-                            if (runtime.activeSchedule != null) {
-                                FilledTonalIconButton(onClick = onReset) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.RestartAlt,
-                                        contentDescription = "Reset timer",
-                                    )
-                                }
-                            }
-                        }
-
                         Text(
-                            text = "In-app countdown only · no alarms or notifications",
+                            text = "Runs in background with live notification · no alarms",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

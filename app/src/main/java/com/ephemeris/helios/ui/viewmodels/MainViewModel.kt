@@ -3,6 +3,8 @@ package com.ephemeris.helios.ui.viewmodels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ephemeris.helios.data.EphemerisRepository
+import com.ephemeris.helios.data.ExposureSessionRepository
+import com.ephemeris.helios.data.ExposureTimerBarState
 import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.TimeRepository
 import com.ephemeris.helios.data.WeatherRepository
@@ -33,7 +35,10 @@ class MainViewModel(
     ephemerisRepository: EphemerisRepository,
     private val weatherRepository: WeatherRepository,
     private val settingsDataStore: SettingsDataStore,
+    private val exposureSessionRepository: ExposureSessionRepository,
 ) : ViewModel() {
+
+    val exposureBarState: StateFlow<ExposureTimerBarState> = exposureSessionRepository.barState
 
     val coordinates: StateFlow<Coordinates?> = locationRepository.coordinates
     val isDataStoreLoaded: StateFlow<Boolean> = locationRepository.isLoaded
@@ -155,4 +160,10 @@ class MainViewModel(
     fun setAutoUpdateEnabled(enabled: Boolean) = timeRepository.setAutoUpdateEnabled(enabled)
 
     fun resetToNow() = timeRepository.resetToNow()
+
+    fun toggleExposure() = exposureSessionRepository.toggleExposure()
+
+    fun skipExposureSegment() = exposureSessionRepository.skipToNextSegment()
+
+    fun resetExposure() = exposureSessionRepository.resetExposure()
 }

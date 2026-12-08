@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".HeliosApplication"
@@ -36,6 +39,19 @@
             android:name=".ExposureActivity"
             android:exported="false"
             android:theme="@style/Theme.Helios" />
+
+        <service
+            android:name=".service.ExposureTimerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-initiated sun exposure Vitamin D tracker and sunbathing rotation countdown timer" />
+        </service>
+
+        <receiver
+            android:name=".service.ExposureTimerActionReceiver"
+            android:exported="false" />
 
         <meta-data
             android:name="com.google.android.geo.API_KEY"

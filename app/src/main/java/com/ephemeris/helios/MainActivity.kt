@@ -5,9 +5,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -24,6 +29,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -37,8 +44,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
@@ -46,11 +56,13 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventState
+import com.ephemeris.helios.ui.composables.ExposureTimerBar
 import com.ephemeris.helios.ui.composables.HeliosBottomDock
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.NavbarItems
 import com.ephemeris.helios.ui.composables.SettingsBottomSheet
 import com.ephemeris.helios.ui.composables.TopBar
+import com.ephemeris.helios.ui.composables.rememberFabScrollConnection
 import com.ephemeris.helios.ui.composables.cards.MetricDetailPanel
 import com.ephemeris.helios.ui.composables.charts.MetricDetailType
 import com.ephemeris.helios.ui.screens.Home
@@ -102,6 +114,7 @@ class MainActivity : ComponentActivity() {
             val weatherState by vm.weatherState.collectAsStateWithLifecycle()
             val isLiveWeatherApplied by vm.isLiveWeatherApplied.collectAsStateWithLifecycle()
             val isLiveWeatherPausedByTimeMachine by vm.isLiveWeatherPausedByTimeMachine.collectAsStateWithLifecycle()
+            val exposureBarState by vm.exposureBarState.collectAsStateWithLifecycle()
             val coordinateFormat = appSettings.coordinateFormat
             val customTimezoneId = appSettings.customTimezoneId
             val atmosphericConditions = appSettings.atmosphericConditions
@@ -114,6 +127,12 @@ class MainActivity : ComponentActivity() {
 
             var activeDetail by remember { mutableStateOf<MetricDetailType?>(null) }
             var showSettingsSheet by remember { mutableStateOf(false) }
+            var isFabVisible by remember { mutableStateOf(true) }
+            val fabScrollConnection = rememberFabScrollConnection { isFabVisible = it }
+
+            LaunchedEffect(pagerState.currentPage) {
+                isFabVisible = true
+            }
 
             val snackbarHostState = remember { SnackbarHostState() }
 
@@ -191,9 +210,6 @@ class MainActivity : ComponentActivity() {
                                         onRefreshWeather = vm::refreshWeather,
                                         resolvedUnits = resolvedUnits,
                                         onSettingsClick = { showSettingsSheet = true },
-                                        onMapClick = {
-                                            startActivity(Intent(this@MainActivity, MapsActivity::class.java))
-                                        },
                                     )
                                 },
                                 contentWindowInsets = WindowInsets.safeDrawing.only(
@@ -260,7 +276,8 @@ class MainActivity : ComponentActivity() {
                                     state = pagerState,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(paddingValues = paddingValues),
+                                        .padding(paddingValues = paddingValues)
+                                        .nestedScroll(fabScrollConnection),
                                 ) { page ->
                                     val childOwner = rememberNavigationEventDispatcherOwner(
                                         enabled = pagerState.currentPage == page && activeDetail == null,
@@ -285,7 +302,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            androidx.compose.animation.AnimatedVisibility(
+                            AnimatedVisibility(
                                 visible = activeDetail != null && coordinates != null,
                                 enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 14 },
                                 exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 14 },
@@ -336,6 +353,52 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             lightPhasePreferences = appSettings.lightPhasePreferences,
+                            aboveTimeMachine = {
+                                AnimatedVisibility(
+                                    visible = exposureBarState.isActive,
+                                    enter = fadeIn(tween(180)) + expandVertically(
+                                        animationSpec = tween(200),
+                                        expandFrom = Alignment.Bottom,
+                                    ),
+                                    exit = fadeOut(tween(150)) + shrinkVertically(
+                                        animationSpec = tween(180),
+                                        shrinkTowards = Alignment.Bottom,
+                                    ),
+                                ) {
+                                    ExposureTimerBar(
+                                        state = exposureBarState,
+                                        onTogglePlayPause = vm::toggleExposure,
+                                        onSkipNext = vm::skipExposureSegment,
+                                        onReset = vm::resetExposure,
+                                        onClick = {
+                                            startActivity(Intent(this@MainActivity, ExposureActivity::class.java))
+                                        },
+                                        modifier = Modifier.padding(bottom = 8.dp),
+                                    )
+                                }
+                            },
+                            floatingActionButton = {
+                                AnimatedVisibility(
+                                    visible = isFabVisible &&
+                                        activeDetail == null &&
+                                        isDataStoreLoaded &&
+                                        coordinates != null &&
+                                        isEphemerisReady,
+                                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.8f),
+                                    exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.8f),
+                                ) {
+                                    FloatingActionButton(
+                                        onClick = {
+                                            startActivity(Intent(this@MainActivity, MapsActivity::class.java))
+                                        },
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_map),
+                                            contentDescription = stringResource(R.string.maps),
+                                        )
+                                    }
+                                }
+                            },
                             onDockHeightChange = { bottomDockHeight = it },
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )

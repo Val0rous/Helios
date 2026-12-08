@@ -1,9 +1,16 @@
 package com.ephemeris.helios
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.ephemeris.helios.data.MapboxTokenRepository
+import com.ephemeris.helios.ui.composables.ExposureTimerBar
 import com.ephemeris.helios.ui.composables.HeliosBottomDock
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.MapsNavbarItems
@@ -89,6 +97,7 @@ class MapsActivity : ComponentActivity() {
             val weatherState by vm.weatherState.collectAsStateWithLifecycle()
             val isLiveWeatherApplied by vm.isLiveWeatherApplied.collectAsStateWithLifecycle()
             val isLiveWeatherPausedByTimeMachine by vm.isLiveWeatherPausedByTimeMachine.collectAsStateWithLifecycle()
+            val exposureBarState by vm.exposureBarState.collectAsStateWithLifecycle()
             val coordinateFormat = appSettings.coordinateFormat
             val customTimezoneId = appSettings.customTimezoneId
             val atmosphericConditions = appSettings.atmosphericConditions
@@ -246,6 +255,30 @@ class MapsActivity : ComponentActivity() {
                             items = MapsNavbarItems.items,
                             lightPhasePreferences = appSettings.lightPhasePreferences,
                             showScrim = false,
+                            aboveTimeMachine = {
+                                AnimatedVisibility(
+                                    visible = exposureBarState.isActive,
+                                    enter = fadeIn(tween(180)) + expandVertically(
+                                        animationSpec = tween(200),
+                                        expandFrom = Alignment.Bottom,
+                                    ),
+                                    exit = fadeOut(tween(150)) + shrinkVertically(
+                                        animationSpec = tween(180),
+                                        shrinkTowards = Alignment.Bottom,
+                                    ),
+                                ) {
+                                    ExposureTimerBar(
+                                        state = exposureBarState,
+                                        onTogglePlayPause = vm::toggleExposure,
+                                        onSkipNext = vm::skipExposureSegment,
+                                        onReset = vm::resetExposure,
+                                        onClick = {
+                                            startActivity(Intent(this@MapsActivity, ExposureActivity::class.java))
+                                        },
+                                        modifier = Modifier.padding(bottom = 8.dp),
+                                    )
+                                }
+                            },
                             onDockHeightChange = { bottomDockHeight = it },
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )

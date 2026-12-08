@@ -99,7 +99,6 @@ fun TopBar(
     resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
     onSettingsClick: () -> Unit = {},
     onBackClick: (() -> Unit)? = null,
-    onMapClick: (() -> Unit)? = null,
     showLocationButton: Boolean = true,
 ) {
     var showBottomSheet by remember { mutableStateOf(false) }
@@ -118,7 +117,12 @@ fun TopBar(
         label = "alpha",
     )
 
+    val barContainerColor = MaterialTheme.colorScheme.surfaceContainer
+
     TopAppBar(
+        modifier = Modifier
+            .background(barContainerColor)
+            .padding(bottom = 2.dp),
         navigationIcon = {
             if (onBackClick != null) {
                 IconButton(onClick = onBackClick) {
@@ -159,8 +163,6 @@ fun TopBar(
                             .padding(
                                 start = if (showLocationButton) 0.dp else 4.dp,
                                 end = 4.dp,
-                                top = 2.dp,
-                                bottom = 2.dp,
                             ),
                     ) {
                         if (showLocationButton) {
@@ -211,15 +213,6 @@ fun TopBar(
             }
         },
         actions = {
-            if (onMapClick != null) {
-                IconButton(onClick = onMapClick) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_map),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        contentDescription = stringResource(R.string.maps),
-                    )
-                }
-            }
             WeatherConditionIconButton(
                 conditions = effectiveAtmosphericConditions,
                 isLiveWeatherApplied = isLiveWeatherApplied,
@@ -243,8 +236,9 @@ fun TopBar(
                 )
             }
         },
+        expandedHeight = 48.dp,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = barContainerColor,
         ),
     )
 

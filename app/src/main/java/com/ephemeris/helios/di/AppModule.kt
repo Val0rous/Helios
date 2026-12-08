@@ -1,6 +1,7 @@
 package com.ephemeris.helios.di
 
 import com.ephemeris.helios.data.EphemerisRepository
+import com.ephemeris.helios.data.ExposureSessionRepository
 import com.ephemeris.helios.data.HeliosBackendClient
 import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.MapboxTokenRepository
@@ -42,6 +43,7 @@ val appModule = module {
     singleOf(::TimeRepository)
     singleOf(::WeatherRepository)
     singleOf(::EphemerisRepository)
+    singleOf(::ExposureSessionRepository)
 
     // Focused ViewModels (shared shell + per-screen)
     viewModelOf(::MainViewModel)
