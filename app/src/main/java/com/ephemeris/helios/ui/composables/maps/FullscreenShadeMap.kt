@@ -212,6 +212,7 @@ fun FullscreenShadeMap(
 
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
     var moveListenerRef by remember { mutableStateOf<OnMoveListener?>(null) }
+    var appliedProjection by remember { mutableStateOf<ProjectionName?>(null) }
     var styleReadyVersion by remember { mutableIntStateOf(0) }
     var cachedBuildings by remember { mutableStateOf<List<BuildingFootprint>>(emptyList()) }
     var cachedBuildingBounds by remember { mutableStateOf<GeoBounds?>(null) }
@@ -220,6 +221,15 @@ fun FullscreenShadeMap(
     var lastTerrainSunAlt by remember { mutableDoubleStateOf(Double.NaN) }
     var mapIdleCancelable by remember { mutableStateOf<Cancelable?>(null) }
     var queryBuildingsCancelable by remember { mutableStateOf<Cancelable?>(null) }
+
+    fun syncProjectionIfNeeded(style: Style?, wantGlobe: Boolean) {
+        if (style == null || !style.isValid()) return
+        val desired = if (wantGlobe) ProjectionName.GLOBE else ProjectionName.MERCATOR
+        if (appliedProjection != desired) {
+            style.setProjection(projection(desired))
+            appliedProjection = desired
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -264,16 +274,31 @@ fun FullscreenShadeMap(
     // --- TWO-WAY BINDING: VIEWMODEL TO MAP ---
     LaunchedEffect(location.latitude, location.longitude) {
         val nowPolar = PolarProjectionMath.isPolarLatitude(location.latitude)
+        val wantGlobe = PolarProjectionMath.isNearPolarLatitude(location.latitude)
         val center = mapViewportState.cameraState?.center
         val currentZoom = mapViewportState.cameraState?.zoom ?: 16.0
         val currentTarget = if (center != null) LatLng(center.latitude(), center.longitude()) else null
         val newTarget = LatLng(location.latitude, location.longitude)
         val polarTransition = nowPolar != wasPolar
+        val jumpDistance = if (currentTarget != null) {
+            SphericalUtil.computeDistanceBetween(currentTarget, newTarget)
+        } else {
+            Double.MAX_VALUE
+        }
 
-        if (currentTarget == null || polarTransition || SphericalUtil.computeDistanceBetween(currentTarget, newTarget) > 10.0) {
+        if (currentTarget == null || polarTransition || jumpDistance > 10.0) {
             isProgrammaticMove = true
             hasUserPanGesture = false
             try {
+                // Cancel stale DEM/building work immediately on polar entry or long jumps
+                if (polarTransition || jumpDistance > 100_000.0) {
+                    queryBuildingsCancelable?.cancel()
+                    pendingTileJobs.values.forEach { it.cancel() }
+                    pendingTileJobs.clear()
+                }
+                // Apply projection change atomically with the camera jump so Mapbox doesn't
+                // render an intermediate frame or rebuild shaders twice.
+                syncProjectionIfNeeded(mapViewRef?.mapboxMap?.style, wantGlobe)
                 mapViewportState.setCameraOptions {
                     center(Point.fromLngLat(location.longitude, location.latitude))
                     if (nowPolar && (polarTransition || currentZoom > 5.0)) {
@@ -291,14 +316,9 @@ fun FullscreenShadeMap(
         }
     }
 
-    // Switch seamlessly to 3D Globe projection at high latitudes (> 80°) so the polar caps render
-    // cleanly without affecting mid-latitude Mercator terrain & building shadow accuracy.
+    // Catch projection switches triggered by user panning across ±80° once style is ready
     LaunchedEffect(useGlobeProjection, styleReadyVersion) {
-        val style = mapViewRef?.mapboxMap?.style ?: return@LaunchedEffect
-        if (!style.isValid()) return@LaunchedEffect
-        style.setProjection(
-            projection(if (useGlobeProjection) ProjectionName.GLOBE else ProjectionName.MERCATOR),
-        )
+        syncProjectionIfNeeded(mapViewRef?.mapboxMap?.style, useGlobeProjection)
     }
 
     fun refreshBuildingFootprints(mapView: MapView) {
@@ -382,15 +402,20 @@ fun FullscreenShadeMap(
             }
         }
 
-        // 3. Recompute active REQUIRED terrain cast-shadow tiles only (skip off-screen OPTIONAL tiles)
+        // 3. Recompute active REQUIRED terrain cast-shadow tiles only (skip off-screen OPTIONAL
+        //    tiles and skip completely when zoomed out into Globe/polar overview).
         val sunMovedEnough = lastTerrainSunAz.isNaN() ||
             abs(solar.azimuth - lastTerrainSunAz) >= 0.08 ||
             abs(solar.altitude - lastTerrainSunAlt) >= 0.05
-        val requiredTiles = activeTerrainTiles.entries
-            .asSequence()
-            .filter { it.value == CustomRasterSourceTileStatus.REQUIRED }
-            .map { it.key }
-            .toList()
+        val requiredTiles = if (cameraZoom < 6.0 || PolarProjectionMath.isPolarLatitude(latestLocation.latitude)) {
+            emptyList()
+        } else {
+            activeTerrainTiles.entries
+                .asSequence()
+                .filter { it.value == CustomRasterSourceTileStatus.REQUIRED }
+                .map { it.key }
+                .toList()
+        }
         if (sunMovedEnough && requiredTiles.isNotEmpty()) {
             val shadowColorArgb = lighting.terrainShadowColor.toArgb()
             val allWarmInRam = requiredTiles.all { tileId ->
@@ -495,14 +520,10 @@ fun FullscreenShadeMap(
                 }
 
                 mapView.mapboxMap.loadStyle(Style.OUTDOORS) { style ->
-                    style.setProjection(
-                        projection(
-                            if (PolarProjectionMath.isNearPolarLatitude(latestLocation.latitude)) {
-                                ProjectionName.GLOBE
-                            } else {
-                                ProjectionName.MERCATOR
-                            },
-                        ),
+                    appliedProjection = null
+                    syncProjectionIfNeeded(
+                        style,
+                        PolarProjectionMath.isNearPolarLatitude(latestLocation.latitude),
                     )
                     val initialSolar = latestSolarPosition
                     val initialLighting = ShadeMapLighting.evaluate(initialSolar.altitude)

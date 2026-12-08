@@ -1,5 +1,7 @@
 package com.ephemeris.helios.ui.composables.maps
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -238,15 +241,32 @@ fun FullscreenAzimuthMap(
 
     val isPolar = PolarProjectionMath.isPolarLatitude(location.latitude)
     var polarBearingDeg by remember { mutableFloatStateOf(0f) }
+    var wasPolar by remember { mutableStateOf(isPolar) }
+    // Keep GoogleMap warm in composition so switching Regular <-> Polar never tears down or
+    // cold-boots the native MapView / GL surface. If the screen opens directly at a Pole, defer
+    // mounting GoogleMap briefly so the first polar frame renders immediately with zero stutter.
+    var isGoogleMapMounted by remember { mutableStateOf(!isPolar) }
+    LaunchedEffect(Unit) {
+        if (!isGoogleMapMounted) {
+            delay(180)
+            isGoogleMapMounted = true
+        }
+    }
+
+    val polarOverlayAlpha by animateFloatAsState(
+        targetValue = if (isPolar) 1f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "polarOverlayAlpha",
+    )
 
     val initialCenter = remember {
         LatLng(
-            location.latitude.coerceIn(-85.0, 85.0),
+            location.latitude.coerceIn(-84.9, 84.9),
             location.longitude,
         )
     }
     val cameraPositionState = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(initialCenter, 10f)
+        position = CameraPosition.fromLatLngZoom(initialCenter, if (isPolar) 6f else 10f)
     }
 
     val bottomDockHeight = LocalBottomDockHeight.current
@@ -290,19 +310,53 @@ fun FullscreenAzimuthMap(
     }
 
     // --- TWO-WAY BINDING: VIEWMODEL TO MAP ---
-    // If global location updates externally (e.g. GPS button), animate to the new location.
-    LaunchedEffect(location.latitude, location.longitude) {
-        if (PolarProjectionMath.isPolarLatitude(location.latitude)) {
+    // Keep GoogleMap smoothly synchronized and pre-positioned for instant polar <-> regular handoff.
+    LaunchedEffect(location.latitude, location.longitude, isGoogleMapMounted) {
+        val nowPolar = PolarProjectionMath.isPolarLatitude(location.latitude)
+        val exitedPolar = wasPolar && !nowPolar
+        val enteredPolar = !wasPolar && nowPolar
+        if (enteredPolar) {
+            polarBearingDeg = cameraPositionState.position.bearing
+        }
+        wasPolar = nowPolar
+
+        if (!isGoogleMapMounted) {
             hasUserPanGesture = false
             return@LaunchedEffect
         }
+
+        if (nowPolar) {
+            // Silently keep the warm GoogleMap parked at the matching meridian near ±84.9°
+            // so exiting polar mode reveals loaded tiles immediately without a cross-world glide.
+            hasUserPanGesture = false
+            val edgeTarget = LatLng(location.latitude.coerceIn(-84.9, 84.9), location.longitude)
+            val currentTarget = cameraPositionState.position.target
+            if (SphericalUtil.computeDistanceBetween(currentTarget, edgeTarget) > 5_000.0) {
+                isProgrammaticMove = true
+                try {
+                    cameraPositionState.position = CameraPosition.fromLatLngZoom(edgeTarget, 6f)
+                } finally {
+                    isProgrammaticMove = false
+                }
+            }
+            return@LaunchedEffect
+        }
+
         val currentTarget = cameraPositionState.position.target
         val newTarget = LatLng(location.latitude, location.longitude)
-        if (SphericalUtil.computeDistanceBetween(currentTarget, newTarget) > 10.0) {
+        val distanceMeters = SphericalUtil.computeDistanceBetween(currentTarget, newTarget)
+        if (exitedPolar || distanceMeters > 10.0) {
             isProgrammaticMove = true
             hasUserPanGesture = false
             try {
-                cameraPositionState.animate(CameraUpdateFactory.newLatLng(newTarget))
+                if (exitedPolar || distanceMeters > 500_000.0) {
+                    // Instant camera snap avoids multi-second tile thrash when leaving the poles
+                    // or teleporting to a distant continent (also safe before MapsInitializer runs).
+                    val targetZoom = if (abs(location.latitude) > 80.0) 6f else 10f
+                    cameraPositionState.position = CameraPosition.fromLatLngZoom(newTarget, targetZoom)
+                } else {
+                    cameraPositionState.animate(CameraUpdateFactory.newLatLng(newTarget))
+                }
             } finally {
                 isProgrammaticMove = false
             }
@@ -525,13 +579,39 @@ fun FullscreenAzimuthMap(
             }
         }),
     ) {
-        if (isPolar) {
+        if (isGoogleMapMounted) {
+            GoogleMap(
+                modifier = Modifier.fillMaxSize(),
+                cameraPositionState = cameraPositionState,
+                contentPadding = PaddingValues(
+                    top = topContentPadding,
+                    bottom = bottomDockHeight,
+                ),
+                uiSettings = MapUiSettings(
+                    compassEnabled = !isPolar,
+                    mapToolbarEnabled = false,
+                    myLocationButtonEnabled = false,
+                    scrollGesturesEnabled = !isPolar,
+                    tiltGesturesEnabled = !isPolar,
+                    rotationGesturesEnabled = !isPolar,
+                    zoomControlsEnabled = false,
+                    zoomGesturesEnabled = !isPolar,
+                ),
+                googleMapOptionsFactory = {
+                    GoogleMapOptions().mapColorScheme(
+                        if (effectiveIsDarkTheme) MapColorScheme.DARK else MapColorScheme.LIGHT,
+                    )
+                },
+            )
+        }
+
+        if (isPolar || polarOverlayAlpha > 0.001f) {
             PolarAzimuthalMap(
                 latitude = location.latitude,
                 longitude = location.longitude,
                 topContentPadding = topContentPadding,
                 bottomContentPadding = bottomDockHeight,
-                interactive = true,
+                interactive = isPolar,
                 bearingDeg = polarBearingDeg,
                 onBearingChange = { polarBearingDeg = it },
                 onCenterSettled = { newLat, newLon ->
@@ -545,31 +625,9 @@ fun FullscreenAzimuthMap(
                         ),
                     )
                 },
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            GoogleMap(
-                modifier = Modifier.fillMaxSize(),
-                cameraPositionState = cameraPositionState,
-                contentPadding = PaddingValues(
-                    top = topContentPadding,
-                    bottom = bottomDockHeight,
-                ),
-                uiSettings = MapUiSettings(
-                    compassEnabled = true,
-                    mapToolbarEnabled = false,
-                    myLocationButtonEnabled = false,
-                    scrollGesturesEnabled = true,
-                    tiltGesturesEnabled = true,
-                    rotationGesturesEnabled = true,
-                    zoomControlsEnabled = false,
-                    zoomGesturesEnabled = true,
-                ),
-                googleMapOptionsFactory = {
-                    GoogleMapOptions().mapColorScheme(
-                        if (effectiveIsDarkTheme) MapColorScheme.DARK else MapColorScheme.LIGHT,
-                    )
-                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = polarOverlayAlpha },
             )
         }
 

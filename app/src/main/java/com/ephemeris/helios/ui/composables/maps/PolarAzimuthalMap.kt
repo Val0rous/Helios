@@ -264,10 +264,12 @@ internal fun PolarAzimuthalMap(
         }
     }
 
-    // Debounce user pan gestures before persisting coordinates back to ViewModel
+    // Debounce user pan gestures before persisting coordinates back to ViewModel.
+    // When the user pans past the ±85° polar boundary, hand off quickly to Google Maps.
     LaunchedEffect(gestureVersion) {
         if (!interactive || gestureVersion == 0) return@LaunchedEffect
-        delay(400)
+        val debounceMs = if (PolarProjectionMath.isPolarLatitude(displayLat)) 260L else 90L
+        delay(debounceMs)
         latestOnCenterSettled(displayLat, displayLon)
     }
 
@@ -298,6 +300,32 @@ internal fun PolarAzimuthalMap(
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
         )
+    }
+
+    // Pre-measure all static graticule & pole labels ONCE (zero per-frame text layout allocations)
+    val southParallelLayouts = remember(textMeasurer, labelStyle) {
+        PARALLEL_RINGS_DEG
+            .filter { abs(it - 66.56) >= 0.1 }
+            .associateWith { absLat -> textMeasurer.measure("${absLat.toInt()}°S", labelStyle) }
+    }
+    val northParallelLayouts = remember(textMeasurer, labelStyle) {
+        PARALLEL_RINGS_DEG
+            .filter { abs(it - 66.56) >= 0.1 }
+            .associateWith { absLat -> textMeasurer.measure("${absLat.toInt()}°N", labelStyle) }
+    }
+    val cardinalMeridianLayouts = remember(textMeasurer, labelStyle) {
+        listOf(
+            0.0 to textMeasurer.measure("0°", labelStyle),
+            90.0 to textMeasurer.measure("90°E", labelStyle),
+            180.0 to textMeasurer.measure("180°", labelStyle),
+            -90.0 to textMeasurer.measure("90°W", labelStyle),
+        )
+    }
+    val southPoleBadgeLayout = remember(textMeasurer, poleBadgeStyle) {
+        textMeasurer.measure("90°S", poleBadgeStyle)
+    }
+    val northPoleBadgeLayout = remember(textMeasurer, poleBadgeStyle) {
+        textMeasurer.measure("90°N", poleBadgeStyle)
     }
 
     val interactionModifier = if (interactive) {
@@ -407,30 +435,33 @@ internal fun PolarAzimuthalMap(
             // 3. Radial longitude meridians every 30°
             val maxMeridianColat = 30.0
             val edgeLat = if (isSouth) -90.0 + maxMeridianColat else 90.0 - maxMeridianColat
+            val primaryGraticuleColor = graticuleColor.copy(alpha = graticuleColor.alpha * 1.6f)
+            val primaryStroke = 1.2.dp.toPx()
+            val minorStroke = 0.85.dp.toPx()
             for (deg in 0 until 360 step 30) {
                 val lon = if (deg > 180) deg - 360.0 else deg.toDouble()
                 val outerPt = toScreen(edgeLat, lon)
                 val isPrimary = deg % 90 == 0
                 drawLine(
-                    color = if (isPrimary) graticuleColor.copy(alpha = graticuleColor.alpha * 1.6f) else graticuleColor,
+                    color = if (isPrimary) primaryGraticuleColor else graticuleColor,
                     start = poleScreen,
                     end = outerPt,
-                    strokeWidth = if (isPrimary) 1.2.dp.toPx() else 0.85.dp.toPx(),
+                    strokeWidth = if (isPrimary) primaryStroke else minorStroke,
                 )
             }
 
             // 4. Concentric latitude parallels
             val parallelStroke = 1.dp.toPx()
             val mercatorStroke = 1.3.dp.toPx()
+            val minLabelRadiusPx = 28.dp.toPx()
+            val maxLabelRadiusPx = maxOf(size.width, size.height) * 0.9f
+            val parallelLayouts = if (isSouth) southParallelLayouts else northParallelLayouts
             for (absLat in PARALLEL_RINGS_DEG) {
                 val rPx = ((90.0 - absLat) * scale).toFloat()
                 val isMercatorEdge = abs(absLat - 85.0) < 0.01
                 val isPolarCircle = abs(absLat - 66.56) < 0.1
                 drawCircle(
-                    color = when {
-                        isMercatorEdge -> mercatorLimitColor
-                        else -> graticuleColor
-                    },
+                    color = if (isMercatorEdge) mercatorLimitColor else graticuleColor,
                     radius = rPx,
                     center = poleScreen,
                     style = Stroke(
@@ -439,12 +470,11 @@ internal fun PolarAzimuthalMap(
                     ),
                 )
 
-                // Latitude degree label along meridian 0° (if ring is legible on screen)
-                if (rPx in 28.dp.toPx()..(maxOf(size.width, size.height) * 0.9f) && !isPolarCircle) {
-                    val latLabelText = "${absLat.toInt()}°${if (isSouth) "S" else "N"}"
+                // Latitude degree label along meridian 0° (pre-measured)
+                if (rPx in minLabelRadiusPx..maxLabelRadiusPx) {
+                    val layout = parallelLayouts[absLat] ?: continue
                     val labelPos = toScreen(if (isSouth) -absLat else absLat, 0.0)
                     if (labelPos.x in 12f..(size.width - 12f) && labelPos.y in (topPx + 12f)..(size.height - bottomPx - 12f)) {
-                        val layout = textMeasurer.measure(latLabelText, labelStyle)
                         drawText(
                             textLayoutResult = layout,
                             topLeft = Offset(
@@ -457,17 +487,10 @@ internal fun PolarAzimuthalMap(
             }
 
             // 5. Cardinal meridian labels (0°, 90°E, 180°, 90°W) around the 85° ring
-            val cardinalMeridians = listOf(
-                0.0 to "0°",
-                90.0 to "90°E",
-                180.0 to "180°",
-                -90.0 to "90°W",
-            )
             val labelLat = if (isSouth) -85.0 else 85.0
-            for ((lon, label) in cardinalMeridians) {
+            for ((lon, layout) in cardinalMeridianLayouts) {
                 val pt = toScreen(labelLat, lon)
                 if (pt.x in 20f..(size.width - 20f) && pt.y in (topPx + 20f)..(size.height - bottomPx - 20f)) {
-                    val layout = textMeasurer.measure(label, labelStyle)
                     drawText(
                         textLayoutResult = layout,
                         topLeft = Offset(
@@ -499,7 +522,7 @@ internal fun PolarAzimuthalMap(
                 radius = 3.2.dp.toPx(),
                 center = poleScreen,
             )
-            val poleLayout = textMeasurer.measure(if (isSouth) "90°S" else "90°N", poleBadgeStyle)
+            val poleLayout = if (isSouth) southPoleBadgeLayout else northPoleBadgeLayout
             drawText(
                 textLayoutResult = poleLayout,
                 topLeft = Offset(
