@@ -1,0 +1,302 @@
+package com.ephemeris.helios.ui.composables.maps
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import com.mapbox.geojson.MultiPolygon
+import com.mapbox.geojson.Point
+import com.mapbox.geojson.Polygon
+import com.mapbox.maps.QueriedSourceFeature
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.tan
+
+internal data class GeoPoint(val lng: Double, val lat: Double)
+
+internal data class GeoBounds(
+    val west: Double,
+    val south: Double,
+    val east: Double,
+    val north: Double,
+) {
+    /** Mapbox ImageSource corner order: top-left, top-right, bottom-right, bottom-left. */
+    fun toImageSourceCoordinates(): List<List<Double>> = listOf(
+        listOf(west, north),
+        listOf(east, north),
+        listOf(east, south),
+        listOf(west, south),
+    )
+}
+
+internal data class BuildingFootprint(
+    val rings: List<List<GeoPoint>>,
+    val heightMeters: Double,
+    val minHeightMeters: Double,
+    val minLng: Double,
+    val maxLng: Double,
+    val minLat: Double,
+    val maxLat: Double,
+)
+
+internal data class ShadowGeoOffset(
+    val dLng: Double,
+    val dLat: Double,
+    val lengthMeters: Double,
+)
+
+/**
+ * Pure-Kotlin geometry math for projecting 3D building cast shadows onto the ground plane at low
+ * solar altitudes (0°–18°), where Mapbox's native CSM shadow map clips.
+ */
+internal object BuildingShadowMath {
+    const val MIN_ZOOM_FOR_BUILDING_SHADOWS = 13.5
+    const val METERS_PER_DEGREE_LAT = 111_320.0
+    const val MIN_PROJECTION_ALTITUDE_DEG = 0.75
+    const val MAX_SHADOW_LENGTH_METERS = 550.0
+
+    /**
+     * Computes the geographic offset `(dLng, dLat)` of the shadow cast by a point at
+     * [heightMeters] above the ground for a sun at ([sunAzimuthDeg], [sunAltitudeDeg]).
+     */
+    fun projectShadowOffset(
+        heightMeters: Double,
+        latitudeDeg: Double,
+        sunAzimuthDeg: Double,
+        sunAltitudeDeg: Double,
+        maxShadowMeters: Double = MAX_SHADOW_LENGTH_METERS,
+    ): ShadowGeoOffset {
+        if (heightMeters <= 0.0 || sunAltitudeDeg <= ShadeMapLighting.SHADOW_CUTOFF_ALTITUDE_DEG) {
+            return ShadowGeoOffset(0.0, 0.0, 0.0)
+        }
+        val effectiveAltRad = Math.toRadians(sunAltitudeDeg.coerceAtLeast(MIN_PROJECTION_ALTITUDE_DEG))
+        val shadowLength = (heightMeters / tan(effectiveAltRad)).coerceAtMost(maxShadowMeters)
+
+        // Shadow points opposite to sun azimuth (0°=N, 90°=E, 180°=S, 270°=W)
+        val azRad = Math.toRadians(sunAzimuthDeg)
+        val eastMeters = -sin(azRad) * shadowLength
+        val northMeters = -cos(azRad) * shadowLength
+
+        val cosLat = cos(Math.toRadians(latitudeDeg)).coerceAtLeast(0.01)
+        val dLat = northMeters / METERS_PER_DEGREE_LAT
+        val dLng = eastMeters / (METERS_PER_DEGREE_LAT * cosLat)
+        return ShadowGeoOffset(dLng = dLng, dLat = dLat, lengthMeters = shadowLength)
+    }
+
+    /**
+     * Computes a tight square ground-plane bounding box centered on ([centerLng], [centerLat])
+     * sized proportionally to [zoom] so the shadow raster stays crisp (~0.6–4.5 m/px).
+     */
+    fun computeShadowOverlayBounds(
+        centerLng: Double,
+        centerLat: Double,
+        zoom: Double,
+    ): GeoBounds {
+        val halfSpanMeters = (460.0 * 2.0.pow(16.0 - zoom)).coerceIn(180.0, 2_200.0)
+        val cosLat = cos(Math.toRadians(centerLat)).coerceAtLeast(0.01)
+        val dLat = halfSpanMeters / METERS_PER_DEGREE_LAT
+        val dLng = halfSpanMeters / (METERS_PER_DEGREE_LAT * cosLat)
+        return GeoBounds(
+            west = centerLng - dLng,
+            south = (centerLat - dLat).coerceAtLeast(-85.0),
+            east = centerLng + dLng,
+            north = (centerLat + dLat).coerceAtMost(85.0),
+        )
+    }
+
+    /** Exact Web Mercator Y projection so ImageSource alignment is pixel-accurate at all latitudes. */
+    fun latToMercatorY(latDeg: Double): Double {
+        val clamped = latDeg.coerceIn(-85.05112878, 85.05112878)
+        val rad = Math.toRadians(clamped)
+        return ln(tan(PI / 4.0 + rad / 2.0))
+    }
+}
+
+/**
+ * Extracts building footprints from Mapbox's loaded `"composite"` vector source and rasterizes
+ * exact, non-overlapping cast-shadow silhouettes onto a reusable offscreen [Bitmap] for an
+ * `ImageSource` placed directly beneath `"3d-buildings"`.
+ */
+internal class BuildingShadowRenderer(
+    private val bitmapSize: Int = 768,
+) {
+    private val bitmap: Bitmap = Bitmap.createBitmap(bitmapSize, bitmapSize, Bitmap.Config.ARGB_8888)
+    private val canvas: Canvas = Canvas(bitmap)
+    private val path: Path = Path()
+    private val shadowPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        // PorterDuff.Mode.SRC guarantees overlapping wall quads & adjacent buildings NEVER double-darken
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+    }
+
+    fun parseFeatures(features: List<QueriedSourceFeature>): List<BuildingFootprint> {
+        val result = ArrayList<BuildingFootprint>(features.size)
+        for (queried in features) {
+            val feature = queried.queriedFeature.feature
+            val height = feature.getNumberProperty("height")?.toDouble() ?: continue
+            if (height <= 0.5) continue
+            val minHeight = (feature.getNumberProperty("min_height")?.toDouble() ?: 0.0)
+                .coerceIn(0.0, height - 0.1)
+
+            val rings = extractOuterRings(feature.geometry())
+            if (rings.isEmpty()) continue
+
+            var minLng = Double.POSITIVE_INFINITY
+            var maxLng = Double.NEGATIVE_INFINITY
+            var minLat = Double.POSITIVE_INFINITY
+            var maxLat = Double.NEGATIVE_INFINITY
+            for (ring in rings) {
+                for (pt in ring) {
+                    if (pt.lng < minLng) minLng = pt.lng
+                    if (pt.lng > maxLng) maxLng = pt.lng
+                    if (pt.lat < minLat) minLat = pt.lat
+                    if (pt.lat > maxLat) maxLat = pt.lat
+                }
+            }
+
+            result.add(
+                BuildingFootprint(
+                    rings = rings,
+                    heightMeters = height,
+                    minHeightMeters = minHeight,
+                    minLng = minLng,
+                    maxLng = maxLng,
+                    minLat = minLat,
+                    maxLat = maxLat,
+                ),
+            )
+        }
+        return result
+    }
+
+    /**
+     * Renders the unified cast shadow silhouette of all [buildings] within [bounds] into the
+     * internal reusable [Bitmap] and returns it.
+     */
+    fun render(
+        buildings: List<BuildingFootprint>,
+        bounds: GeoBounds,
+        sunAzimuthDeg: Double,
+        sunAltitudeDeg: Double,
+        shadowColorArgb: Int,
+    ): Bitmap {
+        bitmap.eraseColor(Color.TRANSPARENT)
+        if (buildings.isEmpty() || sunAltitudeDeg <= ShadeMapLighting.SHADOW_CUTOFF_ALTITUDE_DEG) {
+            return bitmap
+        }
+
+        // Force full alpha on the paint; overall shadow opacity is controlled smoothly by RasterLayer
+        shadowPaint.color = shadowColorArgb or (0xFF shl 24)
+
+        val centerLat = (bounds.north + bounds.south) * 0.5
+        val northMerc = BuildingShadowMath.latToMercatorY(bounds.north)
+        val southMerc = BuildingShadowMath.latToMercatorY(bounds.south)
+        val lngSpan = (bounds.east - bounds.west).coerceAtLeast(1e-9)
+        val mercSpan = (northMerc - southMerc).coerceAtLeast(1e-9)
+        val scaleX = bitmapSize / lngSpan
+        val scaleY = bitmapSize / mercSpan
+
+        // Pre-compute unit 1-meter shadow offset at viewport center latitude for fast inner loop
+        val unitOffset = BuildingShadowMath.projectShadowOffset(
+            heightMeters = 1.0,
+            latitudeDeg = centerLat,
+            sunAzimuthDeg = sunAzimuthDeg,
+            sunAltitudeDeg = sunAltitudeDeg,
+            maxShadowMeters = Double.MAX_VALUE,
+        )
+        val unitLen = unitOffset.lengthMeters.coerceAtLeast(1e-9)
+        val maxScale = BuildingShadowMath.MAX_SHADOW_LENGTH_METERS / unitLen
+
+        fun toX(lng: Double): Float = ((lng - bounds.west) * scaleX).toFloat()
+        fun toY(lat: Double): Float = ((northMerc - BuildingShadowMath.latToMercatorY(lat)) * scaleY).toFloat()
+
+        for (b in buildings) {
+            val topScale = b.heightMeters.coerceAtMost(maxScale)
+            val topDLng = unitOffset.dLng * topScale
+            val topDLat = unitOffset.dLat * topScale
+
+            val baseScale = b.minHeightMeters.coerceAtMost(maxScale)
+            val baseDLng = unitOffset.dLng * baseScale
+            val baseDLat = unitOffset.dLat * baseScale
+
+            // Fast bounding-box cull (footprint + projected shadow union vs overlay bounds)
+            val shadowMinLng = minOf(b.minLng + baseDLng, b.minLng + topDLng)
+            val shadowMaxLng = maxOf(b.maxLng + baseDLng, b.maxLng + topDLng)
+            val shadowMinLat = minOf(b.minLat + baseDLat, b.minLat + topDLat)
+            val shadowMaxLat = maxOf(b.maxLat + baseDLat, b.maxLat + topDLat)
+            if (shadowMaxLng < bounds.west || shadowMinLng > bounds.east ||
+                shadowMaxLat < bounds.south || shadowMinLat > bounds.north
+            ) {
+                continue
+            }
+
+            for (ring in b.rings) {
+                val n = ring.size
+                if (n < 3) continue
+
+                // 1. Shifted roof polygon
+                path.rewind()
+                for (i in 0 until n) {
+                    val p = ring[i]
+                    val x = toX(p.lng + topDLng)
+                    val y = toY(p.lat + topDLat)
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
+                canvas.drawPath(path, shadowPaint)
+
+                // 2. Vertical wall cast-shadow quads connecting base ring to shifted roof ring
+                for (i in 0 until n) {
+                    val p0 = ring[i]
+                    val p1 = ring[(i + 1) % n]
+                    path.rewind()
+                    path.moveTo(toX(p0.lng + baseDLng), toY(p0.lat + baseDLat))
+                    path.lineTo(toX(p1.lng + baseDLng), toY(p1.lat + baseDLat))
+                    path.lineTo(toX(p1.lng + topDLng), toY(p1.lat + topDLat))
+                    path.lineTo(toX(p0.lng + topDLng), toY(p0.lat + topDLat))
+                    path.close()
+                    canvas.drawPath(path, shadowPaint)
+                }
+            }
+        }
+
+        return bitmap
+    }
+
+    fun dispose() {
+        if (!bitmap.isRecycled) {
+            bitmap.recycle()
+        }
+    }
+
+    private fun extractOuterRings(geometry: com.mapbox.geojson.Geometry?): List<List<GeoPoint>> {
+        return when (geometry) {
+            is Polygon -> {
+                val outer = geometry.coordinates().firstOrNull()?.toGeoPoints()
+                if (outer != null && outer.size >= 3) listOf(outer) else emptyList()
+            }
+            is MultiPolygon -> {
+                geometry.coordinates().mapNotNull { polyRings ->
+                    polyRings.firstOrNull()?.toGeoPoints()?.takeIf { it.size >= 3 }
+                }
+            }
+            else -> emptyList()
+        }
+    }
+
+    private fun List<Point>.toGeoPoints(): List<GeoPoint> {
+        val count = if (size > 1 && first() == last()) size - 1 else size
+        val pts = ArrayList<GeoPoint>(count)
+        for (i in 0 until count) {
+            val p = this[i]
+            pts.add(GeoPoint(lng = p.longitude(), lat = p.latitude()))
+        }
+        return pts
+    }
+}

@@ -83,6 +83,7 @@ fun Maps(
                 FullscreenShadeMap(
                     location = ui.coordinates,
                     currentSolarPosition = sun.position,
+                    topContentPadding = topOverlayHeight,
                     onMapCenterSettled = viewModel::onMapCenterSettled,
                 )
             }

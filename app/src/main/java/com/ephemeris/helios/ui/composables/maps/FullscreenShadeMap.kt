@@ -1,6 +1,5 @@
 package com.ephemeris.helios.ui.composables.maps
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,8 +10,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -20,22 +22,36 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.data.MapboxTokenRepository
 import com.ephemeris.helios.data.MapboxTokenState
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.location.Coordinates
 import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.SphericalUtil
 import com.mapbox.bindgen.Value
+import com.mapbox.common.Cancelable
 import com.mapbox.common.MapboxOptions
 import com.mapbox.geojson.Point
+import com.mapbox.maps.CameraOptions
+import com.mapbox.maps.CanonicalTileID
+import com.mapbox.maps.CustomRasterSourceClient
+import com.mapbox.maps.CustomRasterSourceTileData
+import com.mapbox.maps.CustomRasterSourceTileStatus
+import com.mapbox.maps.CustomRasterSourceTileStatusChangedCallback
+import com.mapbox.maps.EdgeInsets
+import com.mapbox.maps.MapView
 import com.mapbox.maps.MapboxExperimental
+import com.mapbox.maps.ScreenCoordinate
+import com.mapbox.maps.SourceQueryOptions
 import com.mapbox.maps.Style
 import com.mapbox.maps.extension.compose.MapEffect
 import com.mapbox.maps.extension.compose.MapboxMap
@@ -46,17 +62,42 @@ import com.mapbox.maps.extension.style.expressions.generated.Expression.Companio
 import com.mapbox.maps.extension.style.layers.addLayer
 import com.mapbox.maps.extension.style.layers.generated.fillExtrusionLayer
 import com.mapbox.maps.extension.style.layers.generated.hillshadeLayer
+import com.mapbox.maps.extension.style.layers.generated.rasterLayer
+import com.mapbox.maps.extension.style.layers.properties.generated.RasterResampling
 import com.mapbox.maps.extension.style.light.generated.ambientLight
 import com.mapbox.maps.extension.style.light.generated.directionalLight
 import com.mapbox.maps.extension.style.light.setLight
 import com.mapbox.maps.extension.style.sources.addSource
+import com.mapbox.maps.extension.style.sources.customRasterSource
+import com.mapbox.maps.extension.style.sources.generated.ImageSource
+import com.mapbox.maps.extension.style.sources.generated.imageSource
 import com.mapbox.maps.extension.style.sources.generated.rasterDemSource
+import com.mapbox.maps.extension.style.sources.getSourceAs
+import com.mapbox.maps.extension.style.sources.updateImage
 import com.mapbox.maps.extension.style.terrain.generated.setTerrain
 import com.mapbox.maps.extension.style.terrain.generated.terrain
+import com.mapbox.maps.plugin.gestures.gestures
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
-import kotlin.math.sqrt
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+
+private const val DEM_SOURCE_ID = "mapbox-dem"
+private const val HILLSHADE_LAYER_ID = "mountain-shading"
+private const val TERRAIN_SHADOW_SOURCE_ID = "helios-terrain-shadow-source"
+private const val TERRAIN_SHADOW_LAYER_ID = "helios-terrain-shadow-layer"
+private const val BUILDING_SHADOW_SOURCE_ID = "helios-building-shadow-source"
+private const val BUILDING_SHADOW_LAYER_ID = "helios-building-shadow-layer"
+private const val BUILDINGS_LAYER_ID = "3d-buildings"
 
 @OptIn(MapboxExperimental::class)
 @Suppress("MapboxMapComposable")
@@ -64,13 +105,15 @@ import kotlin.math.sqrt
 fun FullscreenShadeMap(
     location: Coordinates,
     currentSolarPosition: SolarEphemeris.SolarPosition,
+    topContentPadding: Dp = 0.dp,
     onMapCenterSettled: (Coordinates) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
-    val isDarkTheme = isSystemInDarkTheme()
     val mapboxTokenRepository: MapboxTokenRepository = koinInject()
     val tokenState by mapboxTokenRepository.tokenState.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val bottomDockHeight = LocalBottomDockHeight.current
 
     // Mint/refresh a 1-hour temporary Mapbox tk.* token via Helios Cloudflare Worker
     LaunchedEffect(Unit) {
@@ -125,22 +168,55 @@ fun FullscreenShadeMap(
 
     MapboxOptions.accessToken = readyToken.token
 
+    val topPadPx = with(density) { topContentPadding.toPx().toDouble() }
+    val bottomPadPx = with(density) { bottomDockHeight.toPx().toDouble() }
+    var mapSizePx by remember { mutableStateOf(IntSize.Zero) }
+
     // Initial Camera Setup
     val mapViewportState = rememberMapViewportState {
         setCameraOptions {
             center(Point.fromLngLat(location.longitude, location.latitude))
-            zoom(16.0) // 16 is perfect for seeing physical building footprints
-            pitch(60.0) // Tilt down to 60 degrees for the 3D effect
+            zoom(16.0)
+            pitch(60.0)
             bearing(0.0)
+            padding(EdgeInsets(topPadPx, 0.0, bottomPadPx, 0.0))
         }
     }
 
     val latestLocation by rememberUpdatedState(location)
+    val latestSolarPosition by rememberUpdatedState(currentSolarPosition)
     var isProgrammaticMove by remember { mutableStateOf(false) }
 
+    // Shadow engines & active state
+    val engineScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    val terrainShadowProvider = remember { TerrainShadowTileProvider() }
+    val buildingShadowRenderer = remember { BuildingShadowRenderer() }
+    val activeTerrainTiles = remember { ConcurrentHashMap<CanonicalTileID, CustomRasterSourceTileStatus>() }
+    val pendingTileJobs = remember { ConcurrentHashMap<CanonicalTileID, Job>() }
+
+    var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+    var styleReadyVersion by remember { mutableIntStateOf(0) }
+    var cachedBuildings by remember { mutableStateOf<List<BuildingFootprint>>(emptyList()) }
+    var cachedBuildingBounds by remember { mutableStateOf<GeoBounds?>(null) }
+    var buildingsVersion by remember { mutableIntStateOf(0) }
+    var lastTerrainSunAz by remember { mutableDoubleStateOf(Double.NaN) }
+    var lastTerrainSunAlt by remember { mutableDoubleStateOf(Double.NaN) }
+    var mapIdleCancelable by remember { mutableStateOf<Cancelable?>(null) }
+    var queryBuildingsCancelable by remember { mutableStateOf<Cancelable?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            mapIdleCancelable?.cancel()
+            queryBuildingsCancelable?.cancel()
+            engineScope.cancel()
+            activeTerrainTiles.clear()
+            pendingTileJobs.clear()
+            terrainShadowProvider.clear()
+            buildingShadowRenderer.dispose()
+        }
+    }
+
     // --- TWO-WAY BINDING: MAP TO VIEWMODEL ---
-    // Because this watches the center state, delay(500) will constantly reset
-    // while the user drags. It only fires when they truly stop moving!
     LaunchedEffect(mapViewportState.cameraState?.center) {
         if (isProgrammaticMove) return@LaunchedEffect
         delay(500)
@@ -155,15 +231,14 @@ fun FullscreenShadeMap(
                 currentLoc.copy(
                     latitude = newTarget.latitude,
                     longitude = newTarget.longitude,
-                    locationName = null, // Forces Geocoding lookup
-                    timezoneId = null    // Forces Timezone lookup
-                )
+                    locationName = null,
+                    timezoneId = null,
+                ),
             )
         }
     }
 
     // --- TWO-WAY BINDING: VIEWMODEL TO MAP ---
-    // Instantly snap the camera if the user hits the TopBar GPS button
     LaunchedEffect(location.latitude, location.longitude) {
         val center = mapViewportState.cameraState?.center
         val currentTarget = if (center != null) LatLng(center.latitude(), center.longitude()) else null
@@ -181,179 +256,351 @@ fun FullscreenShadeMap(
         }
     }
 
+    fun refreshBuildingFootprints(mapView: MapView) {
+        val cam = mapView.mapboxMap.cameraState
+        if (cam.zoom < BuildingShadowMath.MIN_ZOOM_FOR_BUILDING_SHADOWS) {
+            if (cachedBuildings.isNotEmpty()) {
+                cachedBuildings = emptyList()
+                cachedBuildingBounds = null
+                buildingsVersion++
+            }
+            return
+        }
+        val bounds = BuildingShadowMath.computeShadowOverlayBounds(
+            centerLng = cam.center.longitude(),
+            centerLat = cam.center.latitude(),
+            zoom = cam.zoom,
+        )
+        queryBuildingsCancelable?.cancel()
+        queryBuildingsCancelable = mapView.mapboxMap.querySourceFeatures(
+            "composite",
+            SourceQueryOptions(
+                listOf("building"),
+                eq(get("extrude"), literal("true")),
+            ),
+        ) { expected ->
+            val features = expected.value ?: return@querySourceFeatures
+            engineScope.launch(Dispatchers.Default) {
+                val parsed = buildingShadowRenderer.parseFeatures(features)
+                withContext(Dispatchers.Main.immediate) {
+                    cachedBuildings = parsed
+                    cachedBuildingBounds = bounds
+                    buildingsVersion++
+                }
+            }
+        }
+    }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // Real-time ephemeris & shadow update pipeline (unified across light & dark modes)
+    LaunchedEffect(currentSolarPosition, styleReadyVersion, buildingsVersion) {
+        val mapView = mapViewRef ?: return@LaunchedEffect
+        val style = mapView.mapboxMap.style ?: return@LaunchedEffect
+        if (!style.isValid()) return@LaunchedEffect
+
+        val solar = currentSolarPosition
+        val lighting = ShadeMapLighting.evaluate(solar.altitude)
+        val cameraZoom = mapView.mapboxMap.cameraState.zoom
+
+        // 1. Apply continuous sky + sun lighting (smooth grazing illumination all the way to horizon)
+        applyLightingToStyle(style, solar, lighting, cameraZoom)
+
+        // 2. Render low-sun building cast shadows (0°–18°) onto ImageSource beneath 3d-buildings
+        val showCustomBuildingShadows =
+            lighting.customBuildingShadowOpacity > 0.005 &&
+                cameraZoom >= BuildingShadowMath.MIN_ZOOM_FOR_BUILDING_SHADOWS
+        val bounds = cachedBuildingBounds
+        if (showCustomBuildingShadows && bounds != null && cachedBuildings.isNotEmpty()) {
+            val renderedBitmap = buildingShadowRenderer.render(
+                buildings = cachedBuildings,
+                bounds = bounds,
+                sunAzimuthDeg = solar.azimuth,
+                sunAltitudeDeg = solar.altitude,
+                shadowColorArgb = lighting.buildingShadowColor.toArgb(),
+            )
+            style.getSourceAs<ImageSource>(BUILDING_SHADOW_SOURCE_ID)?.let { source ->
+                source.coordinates(bounds.toImageSourceCoordinates())
+                source.updateImage(renderedBitmap)
+            }
+        }
+
+        // 3. Recompute active terrain cast-shadow tiles on CPU (hits RAM DEM cache during scrubbing!)
+        val sunMovedEnough = lastTerrainSunAz.isNaN() ||
+            abs(solar.azimuth - lastTerrainSunAz) >= 0.08 ||
+            abs(solar.altitude - lastTerrainSunAlt) >= 0.05
+        if (sunMovedEnough && activeTerrainTiles.isNotEmpty()) {
+            val tilesSnapshot = activeTerrainTiles.keys.toList()
+            val shadowColorArgb = lighting.terrainShadowColor.toArgb()
+            val tileData = withContext(Dispatchers.Default) {
+                tilesSnapshot.map { tileId ->
+                    async {
+                        val image = terrainShadowProvider.renderShadowTile(
+                            tileId = tileId,
+                            sunAzimuthDeg = solar.azimuth,
+                            sunAltitudeDeg = solar.altitude,
+                            shadowColorArgb = shadowColorArgb,
+                        )
+                        CustomRasterSourceTileData(tileId, image)
+                    }
+                }.awaitAll()
+            }
+            if (style.isValid() && tileData.isNotEmpty()) {
+                style.setStyleCustomRasterSourceTileData(TERRAIN_SHADOW_SOURCE_ID, tileData)
+                lastTerrainSunAz = solar.azimuth
+                lastTerrainSunAlt = solar.altitude
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { mapSizePx = it },
+    ) {
         MapboxMap(
-            modifier = modifier.fillMaxSize(),
-            mapViewportState = mapViewportState
+            modifier = Modifier.fillMaxSize(),
+            mapViewportState = mapViewportState,
         ) {
-            // 1. Load the Map Style and Build the 3D Extrusions
-            MapEffect(isDarkTheme) { mapView ->
-                // Upgraded to OUTDOORS for rich terrain, parks, and water colors!
-                val styleUri = if (isDarkTheme) Style.OUTDOORS else Style.OUTDOORS
-
-                mapView.mapboxMap.loadStyle(styleUri) { style ->
-                    // --- ENABLE 3D MOUNTAINS ---
-                    // 1. Download the Digital Elevation Model (DEM)
-                    style.addSource(
-                        rasterDemSource("mapbox-dem") {
-                            url("mapbox://mapbox.mapbox-terrain-dem-v1")
-                            tileSize(512)
-                            maxzoom(14)
-                        }
-                    )
-
-                    // 2. Apply the elevation data to the map's ground plane
-                    style.setTerrain(
-                        terrain("mapbox-dem") {
-                            // Optional: You can increase this to e.g., 1.5 to make mountains look taller!
-                            exaggeration(1.2) // Slight boost to make mountains look more realistic
-                        }
-                    )
-
-                    // --- ADD MOUNTAIN HILLSHADING ---
-                    if (style.styleLayerExists("mountain-shading")) {
-                        style.removeStyleLayer("mountain-shading")
+            // Keep camera padding and gesture focalPoint locked to the exact optical center
+            // so double-tap, double-tap-drag (quickZoom), double-touch zoom out, pinch, and
+            // rotation never drift vertically away from center.
+            MapEffect(topPadPx, bottomPadPx, mapSizePx) { mapView ->
+                mapViewRef = mapView
+                val insets = EdgeInsets(topPadPx, 0.0, bottomPadPx, 0.0)
+                mapView.mapboxMap.setCamera(
+                    CameraOptions.Builder()
+                        .padding(insets)
+                        .build(),
+                )
+                if (mapSizePx.width > 0 && mapSizePx.height > 0) {
+                    val centerX = mapSizePx.width / 2.0
+                    val centerY =
+                        topPadPx + ((mapSizePx.height - topPadPx - bottomPadPx).coerceAtLeast(0.0) / 2.0)
+                    mapView.gestures.updateSettings {
+                        focalPoint = ScreenCoordinate(centerX, centerY)
                     }
-
-                    val hillshade = hillshadeLayer("mountain-shading", "mapbox-dem") {
-                        hillshadeExaggeration(0.8) // High contrast for beautiful sunrise/sunset
-                        if (isDarkTheme) {
-                            hillshadeShadowColor("#0D0D0D")
-                            hillshadeHighlightColor("#333333")
-                        } else {
-                            hillshadeShadowColor("#333333")
-                            hillshadeHighlightColor("#FFFFFF")
-                        }
-                    }
-                    // Add the shading immediately so it sits under the buildings
-                    style.addLayer(hillshade)
-
-                    // Safety check: Don't stack layers if MapEffect recomposes
-                    if (style.styleLayerExists("3d-buildings")) {
-                        style.removeStyleLayer("3d-buildings")
-                    }
-
-                    // Extrude the buildings natively on the GPU
-                    val buildingLayer = fillExtrusionLayer("3d-buildings", "composite") {
-                        sourceLayer("building")
-                        // Only extrude features marked as buildings
-                        filter(eq(get("extrude"), literal("true")))
-                        // Set heights
-                        fillExtrusionHeight(get("height"))
-                        fillExtrusionBase(get("min_height"))
-                        // Shade the buildings nicely based on theme
-                        fillExtrusionColor(if (isDarkTheme) "#2A2A2A" else "#E8E8E8")
-                        fillExtrusionOpacity(0.9)
-                    }
-
-                    style.addLayer(buildingLayer)
                 }
             }
 
-            // 2. The Real-Time Ephemeris Engine Link!
-            // This watches your Time Machine slider. Every time currentSolarPosition changes,
-            // it instantly recalculates the shadows without reloading the map.
-            MapEffect(currentSolarPosition) { mapView ->
-                mapView.mapboxMap.getStyle { style ->
-                    val altitude = currentSolarPosition.altitude
+            // Unified style setup (identical in light & dark mode): 3D terrain + mountain shadows +
+            // low-sun building shadows + 3D extruded buildings.
+            MapEffect(Unit) { mapView ->
+                mapViewRef = mapView
+                mapIdleCancelable?.cancel()
+                mapIdleCancelable = mapView.mapboxMap.subscribeMapIdle {
+                    refreshBuildingFootprints(mapView)
+                }
 
-                    // --- THE SHADOW CLIPPING CEILING ---
-                    // 84.5 degrees is the absolute bleeding edge of the CSM bounding box.
-                    // Tangent(84.5) = 10.4x shadow multiplier. Any higher and it shatters.
-                    val polarAngle = (90.0 - altitude).coerceIn(0.0, 84.5)
+                mapView.mapboxMap.loadStyle(Style.OUTDOORS) { style ->
+                    val initialSolar = latestSolarPosition
+                    val initialLighting = ShadeMapLighting.evaluate(initialSolar.altitude)
 
-                    // --- LAMBERT'S COSINE LAW & LOGARITHMIC PERCEPTION FIX ---
-                    // We map altitude to a 0.0-1.0 ratio, then apply a fractional power curve (0.35).
-                    // Example: At just 5 degrees (0.055 ratio), 0.055^0.35 = 0.36!
-                    // This keeps the mathematical light energy drastically higher than linear fading.
-
-                    // 1. Direct Sun Intensity:
-                    // Uncapped at noon (1.5 max brightness!), and stays at a powerful 0.65
-                    // all the way down at the absolute horizon line before snapping to 0.
-                    val directIntensity = if (altitude > 0.0) {
-                        val normalizedAlt = (altitude / 90.0).coerceIn(0.0, 1.0)
-
-                        // At noon (1.0), boost is 0. Base is perfectly exposed at 0.65.
-                        // At sunrise (0.0), boost approaches 1.85. Total is 2.5 to cut through glancing angles!
-                        val boost = 1.85 * (1.0 - sqrt(normalizedAlt))
-                        (0.65 + boost)
-                    } else 0.0
-
-                    // 2. Ambient Sky Intensity (The Ground):
-                    // Ambient stays completely flat and comfortable during the day to keep shadows visible
-                    val ambientIntensity = when {
-                        altitude >= 0.0 -> 0.35
-                        else -> 0.02 + ((altitude + 18.0) / 18.0 * 0.33).coerceIn(0.0, 0.33)
-                    }
-
-                    style.setLight(
-                        ambientLight {
-                            intensity(ambientIntensity)
+                    // 1. 3D terrain mesh
+                    style.addSource(
+                        rasterDemSource(DEM_SOURCE_ID) {
+                            url("mapbox://mapbox.mapbox-terrain-dem-v1")
+                            tileSize(512)
+                            maxzoom(14)
                         },
-                        directionalLight {
-                            // Direction takes an array of exactly two values: [Azimuth, Polar Angle]
-                            direction(listOf(currentSolarPosition.azimuth, polarAngle))
-                            intensity(directIntensity)
-                            castShadows(true) // Turn on the GPU ray-tracing!
-                        }
+                    )
+                    style.setTerrain(
+                        terrain(DEM_SOURCE_ID) {
+                            exaggeration(1.2)
+                        },
                     )
 
-                    // --- ELEGANT SUBTLE TINTING (LERP) ---
-                    if (style.styleLayerExists("3d-buildings")) {
-                        val buildingColor = getSubtleBuildingTint(altitude, isDarkTheme)
-                        val hexColor = String.format("#%06X", 0xFFFFFF and buildingColor.toArgb())
+                    // 2. Slope hillshading (subtle relief underneath cast shadows)
+                    if (style.styleLayerExists(HILLSHADE_LAYER_ID)) {
+                        style.removeStyleLayer(HILLSHADE_LAYER_ID)
+                    }
+                    style.addLayer(
+                        hillshadeLayer(HILLSHADE_LAYER_ID, DEM_SOURCE_ID) {
+                            hillshadeExaggeration(initialLighting.hillshadeExaggeration)
+                            hillshadeShadowColor(initialLighting.hillshadeShadowColorHex)
+                            hillshadeHighlightColor(initialLighting.hillshadeHighlightColorHex)
+                            hillshadeIlluminationDirection(initialSolar.azimuth)
+                        },
+                    )
 
-                        style.setStyleLayerProperty(
-                            "3d-buildings",
-                            "fill-extrusion-color",
-                            Value.valueOf(hexColor)
-                        )
+                    // 3. Curved-Earth mountain & valley cast shadows via CustomRasterSource
+                    activeTerrainTiles.clear()
+                    pendingTileJobs.values.forEach { it.cancel() }
+                    pendingTileJobs.clear()
+
+                    val tileStatusCallback = CustomRasterSourceTileStatusChangedCallback { tileId, status ->
+                        when (status) {
+                            CustomRasterSourceTileStatus.NOT_NEEDED -> {
+                                activeTerrainTiles.remove(tileId)
+                                pendingTileJobs.remove(tileId)?.cancel()
+                            }
+                            CustomRasterSourceTileStatus.REQUIRED,
+                            CustomRasterSourceTileStatus.OPTIONAL -> {
+                                activeTerrainTiles[tileId] = status
+                                pendingTileJobs.remove(tileId)?.cancel()
+                                val job = engineScope.launch {
+                                    val solar = latestSolarPosition
+                                    val lighting = ShadeMapLighting.evaluate(solar.altitude)
+                                    val image = terrainShadowProvider.renderShadowTile(
+                                        tileId = tileId,
+                                        sunAzimuthDeg = solar.azimuth,
+                                        sunAltitudeDeg = solar.altitude,
+                                        shadowColorArgb = lighting.terrainShadowColor.toArgb(),
+                                    )
+                                    if (style.isValid() && activeTerrainTiles.containsKey(tileId)) {
+                                        style.setStyleCustomRasterSourceTileData(
+                                            TERRAIN_SHADOW_SOURCE_ID,
+                                            listOf(CustomRasterSourceTileData(tileId, image)),
+                                        )
+                                    }
+                                }
+                                pendingTileJobs[tileId] = job
+                            }
+                        }
                     }
 
-                    // --- DYNAMIC MOUNTAIN SHADOWS ---
-                    if (style.styleLayerExists("mountain-shading")) {
-                        // Lock the illumination angle to the sun's azimuth so shadows rotate with the Time Machine!
-                        style.setStyleLayerProperty(
-                            "mountain-shading",
-                            "hillshade-illumination-direction",
-                            Value.valueOf(currentSolarPosition.azimuth)
-                        )
+                    style.addSource(
+                        customRasterSource(TERRAIN_SHADOW_SOURCE_ID) {
+                            clientCallback(CustomRasterSourceClient(tileStatusCallback))
+                            minZoom(6)
+                            maxZoom(12)
+                            tileSize(TerrainShadowMath.TILE_SIZE.toShort())
+                        },
+                    )
+                    style.addLayer(
+                        rasterLayer(TERRAIN_SHADOW_LAYER_ID, TERRAIN_SHADOW_SOURCE_ID) {
+                            rasterOpacity(initialLighting.terrainShadowOpacity)
+                            rasterFadeDuration(0.0)
+                            rasterResampling(RasterResampling.LINEAR)
+                        },
+                    )
 
-                        // Optional polish: Fade out the intense mountain shading after sunset so it doesn't look weirdly lit
-                        val shadingIntensity = if (altitude > -2.0) 0.8 else 0.1
-                        style.setStyleLayerProperty(
-                            "mountain-shading",
-                            "hillshade-exaggeration",
-                            Value.valueOf(shadingIntensity)
-                        )
+                    // 4. Low-sun building cast shadows (0°–18°) placed directly beneath 3D buildings
+                    val initialCam = mapView.mapboxMap.cameraState
+                    val initialBounds = BuildingShadowMath.computeShadowOverlayBounds(
+                        centerLng = initialCam.center.longitude(),
+                        centerLat = initialCam.center.latitude(),
+                        zoom = initialCam.zoom,
+                    )
+                    val buildingShadowSource = imageSource(BUILDING_SHADOW_SOURCE_ID) {
+                        coordinates(initialBounds.toImageSourceCoordinates())
                     }
+                    style.addSource(buildingShadowSource)
+                    buildingShadowSource.updateImage(
+                        buildingShadowRenderer.render(
+                            buildings = emptyList(),
+                            bounds = initialBounds,
+                            sunAzimuthDeg = initialSolar.azimuth,
+                            sunAltitudeDeg = initialSolar.altitude,
+                            shadowColorArgb = initialLighting.buildingShadowColor.toArgb(),
+                        ),
+                    )
+                    style.addLayer(
+                        rasterLayer(BUILDING_SHADOW_LAYER_ID, BUILDING_SHADOW_SOURCE_ID) {
+                            rasterOpacity(initialLighting.customBuildingShadowOpacity)
+                            rasterFadeDuration(0.0)
+                            rasterResampling(RasterResampling.LINEAR)
+                        },
+                    )
+
+                    // 5. 3D Extruded Buildings (sits above both terrain & building cast shadow layers)
+                    if (style.styleLayerExists(BUILDINGS_LAYER_ID)) {
+                        style.removeStyleLayer(BUILDINGS_LAYER_ID)
+                    }
+                    style.addLayer(
+                        fillExtrusionLayer(BUILDINGS_LAYER_ID, "composite") {
+                            sourceLayer("building")
+                            filter(eq(get("extrude"), literal("true")))
+                            fillExtrusionHeight(get("height"))
+                            fillExtrusionBase(get("min_height"))
+                            fillExtrusionColor(initialLighting.buildingColorHex)
+                            fillExtrusionOpacity(0.92)
+                        },
+                    )
+
+                    applyLightingToStyle(style, initialSolar, initialLighting, initialCam.zoom)
+                    lastTerrainSunAz = Double.NaN
+                    lastTerrainSunAlt = Double.NaN
+                    styleReadyVersion++
+                    refreshBuildingFootprints(mapView)
                 }
             }
         }
     }
 }
 
-// --- HELPER FUNCTION ---
-// Beautifully mixes 15-25% of vibrant sunset colors into the base building gray,
-// then smoothly interpolates between phases so the colors never snap.
-fun getSubtleBuildingTint(altitude: Double, isDarkTheme: Boolean): Color {
-    val base = /*if (isDarkTheme) Color(0xFF2A2A2A) else*/ Color(0xFFE8E8E8)
+private fun applyLightingToStyle(
+    style: Style,
+    solar: SolarEphemeris.SolarPosition,
+    lighting: ShadeMapLightingState,
+    cameraZoom: Double,
+) {
+    // Allow grazing horizontal illumination all the way to the horizon since Mapbox's native CSM
+    // shadows are smoothly handed off to our custom shadow renderer below 14° altitude.
+    val polarAngle = (90.0 - solar.altitude.coerceAtLeast(1.0)).coerceIn(0.0, 89.0)
 
-    // Mix subtle hints of color into the base
-    val warmBase = lerp(base, Color(0xFFFFE0B2), if (isDarkTheme) 0.10f else 0.15f)
-    val goldenBase = lerp(base, Color(0xFFFFB300), if (isDarkTheme) 0.15f else 0.25f)
-    val reddishBase = lerp(base, Color(0xFFFF5252), if (isDarkTheme) 0.15f else 0.20f)
-    val twilightBase = Color(0xFF283559) // Dark navy/blue
-    val nightBase = Color(0xFF12121A) // Almost pitch black
+    style.setLight(
+        ambientLight {
+            color(lighting.ambientColorArgb)
+            intensity(lighting.ambientIntensity)
+        },
+        directionalLight {
+            color(lighting.sunColorArgb)
+            direction(listOf(solar.azimuth, polarAngle))
+            intensity(lighting.directIntensity)
+            castShadows(lighting.castNativeShadows)
+            shadowIntensity(lighting.nativeBuildingShadowIntensity)
+        },
+    )
 
-    return when {
-        altitude >= 15.0 -> base
-        altitude in 10.0..15.0 -> lerp(warmBase, base, ((altitude - 10.0) / 5.0).toFloat())
-        altitude in 5.0..10.0 -> lerp(goldenBase, warmBase, ((altitude - 5.0) / 5.0).toFloat())
-        altitude in 0.0..5.0 -> lerp(reddishBase, goldenBase, (altitude / 5.0).toFloat())
-        altitude in -6.0..0.0 -> lerp(twilightBase, reddishBase, ((altitude + 6.0) / 6.0).toFloat())
-        altitude in -12.0..-6.0 -> lerp(nightBase, twilightBase, ((altitude + 12.0) / 6.0).toFloat())
-        else -> nightBase
+    if (style.styleLayerExists(BUILDINGS_LAYER_ID)) {
+        style.setStyleLayerProperty(
+            BUILDINGS_LAYER_ID,
+            "fill-extrusion-color",
+            Value.valueOf(lighting.buildingColorHex),
+        )
+    }
+
+    if (style.styleLayerExists(HILLSHADE_LAYER_ID)) {
+        style.setStyleLayerProperty(
+            HILLSHADE_LAYER_ID,
+            "hillshade-illumination-direction",
+            Value.valueOf(solar.azimuth),
+        )
+        style.setStyleLayerProperty(
+            HILLSHADE_LAYER_ID,
+            "hillshade-shadow-color",
+            Value.valueOf(lighting.hillshadeShadowColorHex),
+        )
+        style.setStyleLayerProperty(
+            HILLSHADE_LAYER_ID,
+            "hillshade-highlight-color",
+            Value.valueOf(lighting.hillshadeHighlightColorHex),
+        )
+        style.setStyleLayerProperty(
+            HILLSHADE_LAYER_ID,
+            "hillshade-exaggeration",
+            Value.valueOf(lighting.hillshadeExaggeration),
+        )
+    }
+
+    if (style.styleLayerExists(TERRAIN_SHADOW_LAYER_ID)) {
+        style.setStyleLayerProperty(
+            TERRAIN_SHADOW_LAYER_ID,
+            "raster-opacity",
+            Value.valueOf(lighting.terrainShadowOpacity),
+        )
+    }
+
+    if (style.styleLayerExists(BUILDING_SHADOW_LAYER_ID)) {
+        val effectiveBuildingOpacity =
+            if (cameraZoom >= BuildingShadowMath.MIN_ZOOM_FOR_BUILDING_SHADOWS) {
+                lighting.customBuildingShadowOpacity
+            } else {
+                0.0
+            }
+        style.setStyleLayerProperty(
+            BUILDING_SHADOW_LAYER_ID,
+            "raster-opacity",
+            Value.valueOf(effectiveBuildingOpacity),
+        )
     }
 }
