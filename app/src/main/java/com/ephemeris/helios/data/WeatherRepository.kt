@@ -1,6 +1,7 @@
 package com.ephemeris.helios.data
 
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.calc.LiveHourlyCalibration
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.location.Coordinates
 import kotlinx.coroutines.CoroutineScope
@@ -125,6 +126,43 @@ class WeatherRepository(
             scope = scope,
             started = SharingStarted.Eagerly,
             initialValue = AtmosphericConditions.DEFAULT,
+        )
+
+    private val currentDateZoneFlow = timeRepository.currentTime
+        .map { it.toLocalDate() to it.zone }
+        .distinctUntilChanged()
+
+    private val groundSurfaceFlow = manualConditionsFlow
+        .map { it.groundSurface }
+        .distinctUntilChanged()
+
+    /**
+     * Hourly live-weather calibration (hourly cloud cover/layer + hourly reverse-engineered ozone)
+     * for today's local date. Non-null ONLY when Live Weather is active and TimeMachine is at Now.
+     */
+    val liveHourlyCalibration: StateFlow<LiveHourlyCalibration?> = combine(
+        isLiveWeatherApplied,
+        latestSnapshot,
+        locationRepository.coordinates,
+        currentDateZoneFlow,
+        groundSurfaceFlow,
+    ) { applied, snapshot, coords, dateZone, groundSurface ->
+        if (applied && snapshot != null && coords != null) {
+            LiveHourlyCalibration.fromSnapshot(
+                snapshot = snapshot,
+                date = dateZone.first,
+                zoneId = dateZone.second,
+                coordinates = coords,
+                groundSurface = groundSurface,
+            )
+        } else {
+            null
+        }
+    }.distinctUntilChanged()
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = null,
         )
 
     init {

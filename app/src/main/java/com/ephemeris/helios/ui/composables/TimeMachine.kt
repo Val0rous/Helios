@@ -183,7 +183,7 @@ fun TimeMachine(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 4.dp),
+            .padding(top = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Date / Time / H-D-Y header row

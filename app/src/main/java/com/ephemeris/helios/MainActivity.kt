@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity() {
             val weatherState by vm.weatherState.collectAsStateWithLifecycle()
             val isLiveWeatherApplied by vm.isLiveWeatherApplied.collectAsStateWithLifecycle()
             val isLiveWeatherPausedByTimeMachine by vm.isLiveWeatherPausedByTimeMachine.collectAsStateWithLifecycle()
+            val liveHourlyCalibration by vm.liveHourlyCalibration.collectAsStateWithLifecycle()
             val exposureBarState by vm.exposureBarState.collectAsStateWithLifecycle()
             val coordinateFormat = appSettings.coordinateFormat
             val customTimezoneId = appSettings.customTimezoneId
@@ -328,6 +329,7 @@ class MainActivity : ComponentActivity() {
                                             PrefMoonDeclinationMode.GEOCENTRIC -> YearlyChartEngine.MoonDeclinationMode.GEOCENTRIC
                                             PrefMoonDeclinationMode.TOPOCENTRIC -> YearlyChartEngine.MoonDeclinationMode.TOPOCENTRIC
                                         },
+                                        liveCalibration = liveHourlyCalibration,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }

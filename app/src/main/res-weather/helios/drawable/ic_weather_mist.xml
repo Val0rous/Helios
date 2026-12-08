@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set: Mist -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Top vapor band -->
+    <path android:pathData="M11,20.5 L44,20.5 A3,3 0 0,1 44,26.5 L11,26.5 A3,3 0 0,1 11,20.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="8" android:startY="23.5" android:endX="47" android:endY="23.5">
+                <item android:offset="0" android:color="#FF9FB3CC" />
+                <item android:offset="0.5" android:color="#FFC8D6E8" />
+                <item android:offset="1" android:color="#FF8DA3BF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Middle vapor band (staggered right) -->
+    <path android:pathData="M17,31.5 L53,31.5 A3,3 0 0,1 53,37.5 L17,37.5 A3,3 0 0,1 17,31.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="14" android:startY="34.5" android:endX="56" android:endY="34.5">
+                <item android:offset="0" android:color="#FF8FA5C2" />
+                <item android:offset="0.5" android:color="#FFBACCE0" />
+                <item android:offset="1" android:color="#FF7E95B4" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Bottom vapor band -->
+    <path android:pathData="M12,42.5 L47,42.5 A3,3 0 0,1 47,48.5 L12,48.5 A3,3 0 0,1 12,42.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="9" android:startY="45.5" android:endX="50" android:endY="45.5">
+                <item android:offset="0" android:color="#FF859BB8" />
+                <item android:offset="0.5" android:color="#FFB0C2D9" />
+                <item android:offset="1" android:color="#FF768CAC" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

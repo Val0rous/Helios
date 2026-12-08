@@ -66,6 +66,7 @@ private data class LiveVitDRateCacheKey(
     val minuteEpoch: Long,
     val coords: Coordinates,
     val conditions: AtmosphericConditions,
+    val liveCalibration: com.ephemeris.helios.utils.calc.LiveHourlyCalibration?,
     val skinType: FitzpatrickSkinType,
     val spf: SpfOption,
     val exposedPercent: Int,
@@ -368,6 +369,8 @@ class ExposureSessionRepository(
         val coords = locationRepository.coordinates.value ?: return 0.0
         val now = timeRepository.currentTime.value
         val conditions = weatherRepository.effectiveAtmosphericConditions.value
+        val liveCalibration = weatherRepository.liveHourlyCalibration.value
+            ?.takeIf { it.appliesTo(now.toLocalDate(), now.zone) }
         val settings = _settings.value
         val coverage = ExposureEngine.calculateCoverage(
             clothing = settings.exposureClothing,
@@ -377,6 +380,7 @@ class ExposureSessionRepository(
             minuteEpoch = now.toEpochSecond() / 60L,
             coords = coords,
             conditions = conditions,
+            liveCalibration = liveCalibration,
             skinType = settings.exposureSkinType,
             spf = settings.exposureSpf,
             exposedPercent = coverage.exposedPercent,
@@ -393,6 +397,7 @@ class ExposureSessionRepository(
             exposedPercent = coverage.exposedPercent,
             goalIu = settings.exposureVitaminDGoalIu,
             protectedBurnMinutes = null,
+            liveCalibration = liveCalibration,
         )
         cachedRateKey = key
         cachedRateIuPerMin = estimate.currentRateIuPerMin
@@ -403,6 +408,8 @@ class ExposureSessionRepository(
         val coords = locationRepository.coordinates.value ?: return null
         val now = timeRepository.currentTime.value
         val conditions = weatherRepository.effectiveAtmosphericConditions.value
+        val liveCalibration = weatherRepository.liveHourlyCalibration.value
+            ?.takeIf { it.appliesTo(now.toLocalDate(), now.zone) }
         val settings = _settings.value
         val currentUvi = ephemerisRepository.liveUpdates.value?.sun?.metrics?.uvIntensity
 
@@ -415,6 +422,7 @@ class ExposureSessionRepository(
             currentUviOverride = currentUvi,
             selectedFraction = settings.exposureTanningTargetFraction,
             medMultiplier = settings.exposureMedMultiplier,
+            liveCalibration = liveCalibration,
         )
         val dynamicTargetFraction = tanningEstimate.selectedMedFraction
             .takeIf { tanningEstimate.isAdvisable && it > 0.0 }
@@ -433,6 +441,7 @@ class ExposureSessionRepository(
             targetMedFraction = dynamicTargetFraction,
             medMultiplier = settings.exposureMedMultiplier,
             breakAfterEachMinutes = if (settings.exposureBreakEnabled) settings.exposureBreakMinutes else 0,
+            liveCalibration = liveCalibration,
         )
     }
 }

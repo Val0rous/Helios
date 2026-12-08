@@ -272,6 +272,64 @@ fun estimateHistoricalOzone(
 )
 
 /**
+ * Inverts the clear-sky KNMI TEMIS v2.x UV model ([SunMetrics.calculateClearSkyUvi]) at a single
+ * solar elevation to infer effective total column ozone (DU) from an observed clear-sky UV index.
+ *
+ * Returns `null` when the solar elevation or UV value is too low for a well-conditioned inversion.
+ */
+fun reverseEngineerOzoneAtElevation(
+    observedClearSkyUvi: Double,
+    sunElevationDeg: Double,
+    elevationMeters: Double,
+    distanceAu: Double = 1.0,
+    aod550: Double = SunMetrics.DEFAULT_AOD_550,
+    minDu: Double = 100.0,
+    maxDu: Double = 550.0,
+): Double? {
+    if (!observedClearSkyUvi.isFinite() || observedClearSkyUvi < 0.25 || sunElevationDeg <= 0.0) {
+        return null
+    }
+
+    val maxPossibleUvi = SunMetrics.calculateClearSkyUvi(
+        sunElevationDeg = sunElevationDeg,
+        observerAltitudeMeters = elevationMeters,
+        distanceAu = distanceAu,
+        ozoneDU = minDu,
+        aod550 = aod550,
+    )
+    if (observedClearSkyUvi >= maxPossibleUvi) return minDu
+
+    val minPossibleUvi = SunMetrics.calculateClearSkyUvi(
+        sunElevationDeg = sunElevationDeg,
+        observerAltitudeMeters = elevationMeters,
+        distanceAu = distanceAu,
+        ozoneDU = maxDu,
+        aod550 = aod550,
+    )
+    if (observedClearSkyUvi <= minPossibleUvi) return maxDu
+
+    // UVI is strictly monotonically decreasing with ozoneDU -> exact binary search inversion
+    var low = minDu
+    var high = maxDu
+    repeat(32) {
+        val mid = 0.5 * (low + high)
+        val uviAtMid = SunMetrics.calculateClearSkyUvi(
+            sunElevationDeg = sunElevationDeg,
+            observerAltitudeMeters = elevationMeters,
+            distanceAu = distanceAu,
+            ozoneDU = mid,
+            aod550 = aod550,
+        )
+        if (uviAtMid > observedClearSkyUvi) {
+            low = mid
+        } else {
+            high = mid
+        }
+    }
+    return 0.5 * (low + high)
+}
+
+/**
  * Inverts the clear-sky KNMI TEMIS v2.x UV model ([SunMetrics.calculateClearSkyUvi]) to infer
  * effective total column ozone (DU) from observed/forecast peak clear-sky UV index.
  */
@@ -280,49 +338,14 @@ fun reverseEngineerOzone(
     solarNoonAltitudeDegrees: Double,
     elevationMeters: Double,
     distanceAu: Double = 1.0,
+    aod550: Double = SunMetrics.DEFAULT_AOD_550,
 ): Double {
     val peakUvi = hourlyClearSkyUv.maxOrNull() ?: 0.0
-
-    // In deep polar winter, UVI is near 0 all day; return standard baseline to avoid ill-conditioned inversion.
-    if (peakUvi < 0.25 || solarNoonAltitudeDegrees <= 0.0) {
-        return 300.0
-    }
-
-    val minDu = 100.0
-    val maxDu = 550.0
-
-    val maxPossibleUvi = SunMetrics.calculateClearSkyUvi(
+    return reverseEngineerOzoneAtElevation(
+        observedClearSkyUvi = peakUvi,
         sunElevationDeg = solarNoonAltitudeDegrees,
-        observerAltitudeMeters = elevationMeters,
+        elevationMeters = elevationMeters,
         distanceAu = distanceAu,
-        ozoneDU = minDu,
-    )
-    if (peakUvi >= maxPossibleUvi) return minDu
-
-    val minPossibleUvi = SunMetrics.calculateClearSkyUvi(
-        sunElevationDeg = solarNoonAltitudeDegrees,
-        observerAltitudeMeters = elevationMeters,
-        distanceAu = distanceAu,
-        ozoneDU = maxDu,
-    )
-    if (peakUvi <= minPossibleUvi) return maxDu
-
-    // UVI is strictly monotonically decreasing with ozoneDU -> exact binary search inversion
-    var low = minDu
-    var high = maxDu
-    repeat(32) {
-        val mid = 0.5 * (low + high)
-        val uviAtMid = SunMetrics.calculateClearSkyUvi(
-            sunElevationDeg = solarNoonAltitudeDegrees,
-            observerAltitudeMeters = elevationMeters,
-            distanceAu = distanceAu,
-            ozoneDU = mid,
-        )
-        if (uviAtMid > peakUvi) {
-            low = mid
-        } else {
-            high = mid
-        }
-    }
-    return 0.5 * (low + high)
+        aod550 = aod550,
+    ) ?: 300.0
 }

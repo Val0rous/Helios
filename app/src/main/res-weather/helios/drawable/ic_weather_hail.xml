@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set: Hail / Ice Pellets -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Cloud -->
+    <group android:translateX="8.5" android:translateY="10" android:scaleX="1.02" android:scaleY="1.02">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#3A506784"
+            android:strokeWidth="0.9">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="22" android:startY="0" android:endX="22" android:endY="28">
+                    <item android:offset="0" android:color="#FFC9D8EC" />
+                    <item android:offset="0.58" android:color="#FFA1B6D4" />
+                    <item android:offset="1" android:color="#FF7C94B8" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Three faceted hailstones -->
+    <group android:translateX="20" android:translateY="48.5">
+        <path android:pathData="M0,-4.2 L3.6,0 L0,4.2 L-3.6,0 Z" android:strokeColor="#301D5EA8" android:strokeWidth="0.6">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="-3" android:startY="-4" android:endX="3" android:endY="4">
+                    <item android:offset="0" android:color="#FFB8EBFF" />
+                    <item android:offset="1" android:color="#FF3B99E8" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <group android:translateX="32" android:translateY="53.5">
+        <path android:pathData="M0,-4.5 L3.9,0 L0,4.5 L-3.9,0 Z" android:strokeColor="#301D5EA8" android:strokeWidth="0.6">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="-3" android:startY="-4" android:endX="3" android:endY="4">
+                    <item android:offset="0" android:color="#FFB8EBFF" />
+                    <item android:offset="1" android:color="#FF3B99E8" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <group android:translateX="44" android:translateY="48.5">
+        <path android:pathData="M0,-4.2 L3.6,0 L0,4.2 L-3.6,0 Z" android:strokeColor="#301D5EA8" android:strokeWidth="0.6">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="-3" android:startY="-4" android:endX="3" android:endY="4">
+                    <item android:offset="0" android:color="#FFB8EBFF" />
+                    <item android:offset="1" android:color="#FF3B99E8" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

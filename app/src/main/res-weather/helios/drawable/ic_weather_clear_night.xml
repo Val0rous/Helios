@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Sculpted lunar crescent -->
+    <path
+        android:pathData="M30.41,14.00 A19,19 0 1,0 48.46,37.48 A14.82,14.82 0 0,1 30.41,14.00 Z"
+        android:strokeColor="#284A63B8"
+        android:strokeWidth="0.7">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="16"
+                android:startY="15"
+                android:endX="44"
+                android:endY="51">
+                <item android:offset="0" android:color="#FFD3E1FE" />
+                <item android:offset="0.55" android:color="#FF8DA7F0" />
+                <item android:offset="1" android:color="#FF5F7CD8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Starlight sparkles -->
+    <group android:translateX="47" android:translateY="17">
+        <path
+            android:pathData="M0,-4.5 Q0.8,-0.8 4.5,0 Q0.8,0.8 0,4.5 Q-0.8,0.8 -4.5,0 Q-0.8,-0.8 0,-4.5 Z"
+            android:fillColor="#FF88A4F0" />
+    </group>
+    <group android:translateX="52.5" android:translateY="27.5" android:scaleX="0.62" android:scaleY="0.62">
+        <path
+            android:pathData="M0,-4.5 Q0.8,-0.8 4.5,0 Q0.8,0.8 0,4.5 Q-0.8,0.8 -4.5,0 Q-0.8,-0.8 0,-4.5 Z"
+            android:fillColor="#FFA3BBF6" />
+    </group>
+</vector>

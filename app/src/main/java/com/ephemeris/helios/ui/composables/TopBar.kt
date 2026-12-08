@@ -58,6 +58,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ephemeris.helios.R
+import com.ephemeris.helios.data.WeatherApiClient
+import com.ephemeris.helios.data.WeatherCurrent
 import com.ephemeris.helios.data.WeatherState
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.HeliosTheme
@@ -219,6 +221,7 @@ fun TopBar(
             WeatherConditionIconButton(
                 conditions = effectiveAtmosphericConditions,
                 isLiveWeatherApplied = isLiveWeatherApplied,
+                liveWeather = if (isLiveWeatherApplied) weatherState.snapshotOrNull?.current else null,
                 onClick = { showWeatherSheet = true },
                 onLongClick = {
                     if (useLiveWeather) {
@@ -283,6 +286,7 @@ fun TopBar(
 private fun WeatherConditionIconButton(
     conditions: AtmosphericConditions,
     isLiveWeatherApplied: Boolean = false,
+    liveWeather: WeatherCurrent? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -304,6 +308,16 @@ private fun WeatherConditionIconButton(
         },
         label = "weatherButtonContent",
     )
+    val targetIconRes = if (liveWeather != null) {
+        WeatherApiClient.iconResForCondition(
+            conditionCode = liveWeather.conditionCode,
+            isDay = liveWeather.isDay,
+            cloudCoverPercent = liveWeather.cloudCoverPercent,
+        )
+    } else {
+        conditions.weatherIconRes
+    }
+    val descriptionLabel = liveWeather?.conditionText ?: conditions.skyConditionLabel
 
     Box(
         modifier = Modifier.minimumInteractiveComponentSize(),
@@ -333,7 +347,7 @@ private fun WeatherConditionIconButton(
                 contentAlignment = Alignment.Center,
             ) {
                 AnimatedContent(
-                    targetState = conditions.weatherIconRes,
+                    targetState = targetIconRes,
                     transitionSpec = {
                         fadeIn(tween(150)).togetherWith(fadeOut(tween(120)))
                     },
@@ -341,7 +355,9 @@ private fun WeatherConditionIconButton(
                 ) { iconRes ->
                     Icon(
                         painter = painterResource(id = iconRes),
-                        contentDescription = "Weather & ground: ${conditions.skyConditionLabel}",
+                        contentDescription = "Weather & ground: $descriptionLabel",
+                        tint = Color.Unspecified,
+                        modifier = Modifier.size(34.dp),
                     )
                 }
 

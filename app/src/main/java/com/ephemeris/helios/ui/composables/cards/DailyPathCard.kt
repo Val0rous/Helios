@@ -1009,6 +1009,8 @@ internal fun generateSunData(
     zoneId: ZoneId,
     dailyOzone: Double,
     conditions: com.ephemeris.helios.utils.calc.AtmosphericConditions = com.ephemeris.helios.utils.calc.AtmosphericConditions.DEFAULT,
+    aod550: Double = SunMetrics.DEFAULT_AOD_550,
+    liveCalibration: com.ephemeris.helios.utils.calc.LiveHourlyCalibration? = null,
 ): Pair<Map<Charts, FloatArray>, Map<Charts, FloatArray>> {
     val timeline = LocalDayTimeline(localDate, zoneId)
     val anchorOffset = timeline.startUtcAnchorOffsetHours
@@ -1038,6 +1040,7 @@ internal fun generateSunData(
     val colorTemp = FloatArray(X_SIZE)
     val airMass = FloatArray(X_SIZE)
 
+    val applicableCal = liveCalibration?.takeIf { it.appliesTo(localDate, zoneId) }
     SunMetrics.calculateMetrics(
         sunElevationsDeg = elevationCalc,
         observerAltitudeMeters = coordinates.altitude,
@@ -1051,6 +1054,9 @@ internal fun generateSunData(
         outColorTemp = colorTemp,
         outAirMass = airMass,
         conditions = conditions,
+        aod550 = aod550,
+        liveCalibration = applicableCal,
+        wallClockHours = if (applicableCal != null) hoursCalc else null,
     )
 
     // Map the arrays to their specific Sun enum keys

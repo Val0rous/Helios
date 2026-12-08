@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set: Thunderstorm (Night) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Peeking crescent moon -->
+    <path
+        android:pathData="M18.24,7.00 A11,11 0 1,0 28.69,20.59 A8.58,8.58 0 0,1 18.24,7.00 Z"
+        android:strokeColor="#284A63B8"
+        android:strokeWidth="0.6">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="9" android:startY="8" android:endX="26" android:endY="28">
+                <item android:offset="0" android:color="#FFD3E1FE" />
+                <item android:offset="0.55" android:color="#FF8DA7F0" />
+                <item android:offset="1" android:color="#FF5F7CD8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Storm cloud -->
+    <group android:translateX="13.5" android:translateY="14.5" android:scaleX="0.95" android:scaleY="0.95">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#3A425673"
+            android:strokeWidth="0.95">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="22" android:startY="0" android:endX="22" android:endY="28">
+                    <item android:offset="0" android:color="#FFB8C8DE" />
+                    <item android:offset="0.55" android:color="#FF8DA2BF" />
+                    <item android:offset="1" android:color="#FF687E9E" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Lightning bolt -->
+    <path
+        android:pathData="M36,34 L26,47.5 L32.5,47.5 L28.5,59.5 L42,43.5 L35,43.5 Z"
+        android:strokeColor="#48B85A00"
+        android:strokeWidth="0.6"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="34" android:startY="34" android:endX="34" android:endY="59.5">
+                <item android:offset="0" android:color="#FFFFEE75" />
+                <item android:offset="0.55" android:color="#FFFFB71B" />
+                <item android:offset="1" android:color="#FFF07B00" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

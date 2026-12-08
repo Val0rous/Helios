@@ -2,6 +2,7 @@ package com.ephemeris.helios.utils.calc
 
 import com.ephemeris.helios.utils.location.Coordinates
 import com.ephemeris.helios.utils.location.estimateHistoricalOzone
+import com.ephemeris.helios.utils.location.estimateRegionalAod550
 import java.time.ZonedDateTime
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -536,16 +537,19 @@ object ExposureEngine {
         activity: OutdoorActivity,
         currentUviOverride: Double? = null,
         medMultiplier: Double = 1.0,
+        liveCalibration: LiveHourlyCalibration? = null,
     ): BurnTimeEstimate {
         val safeMult = clampMedMultiplier(medMultiplier)
         val targetUnprotected = skinType.medJoulesPerSqM * safeMult
         val targetProtected = targetUnprotected * spf.effectiveFactor
+        val startDate = startTime.toLocalDate()
         val dailyOzone = estimateHistoricalOzone(
             latitude = coordinates.latitude,
-            date = startTime.toLocalDate(),
+            date = startDate,
             longitude = coordinates.longitude,
             altitudeMeters = coordinates.altitude,
         )
+        val dailyAod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, startDate)
 
         fun uviAtOffsetMinutes(offsetMin: Int): Double {
             if (offsetMin == 0 && currentUviOverride != null && currentUviOverride.isFinite()) {
@@ -554,6 +558,8 @@ object ExposureEngine {
             val t = startTime.plusMinutes(offsetMin.toLong())
             val pos = SolarEphemeris.calculatePosition(t, coordinates)
             if (pos.altitude <= -12.0) return 0.0
+            val cal = liveCalibration?.takeIf { it.appliesTo(t.toLocalDate(), t.zone) }
+            val wallHour = t.hour + t.minute / 60.0 + t.second / 3600.0
             val m = SunMetrics.calculateMetrics(
                 sunElevationDeg = pos.altitude,
                 observerAltitudeMeters = coordinates.altitude,
@@ -561,6 +567,9 @@ object ExposureEngine {
                 ozoneDU = dailyOzone,
                 horizonAltDeg = coordinates.sunApparentHorizonAlt(pos.distanceAu),
                 conditions = conditions,
+                aod550 = dailyAod,
+                liveCalibration = cal,
+                wallClockHour = wallHour,
             )
             return m.uvIntensity.coerceAtLeast(0.0)
         }
@@ -676,6 +685,7 @@ object ExposureEngine {
         currentUviOverride: Double? = null,
         selectedFraction: Double? = null,
         medMultiplier: Double = 1.0,
+        liveCalibration: LiveHourlyCalibration? = null,
     ): TanningEstimate {
         val (suitability, minFrac, optFrac) = when (skinType) {
             FitzpatrickSkinType.TYPE_I -> return TanningEstimate(
@@ -708,12 +718,14 @@ object ExposureEngine {
         val minPct = (minFrac * 100.0).roundToInt()
         val optPct = (optFrac * 100.0).roundToInt()
 
+        val startDate = startTime.toLocalDate()
         val dailyOzone = estimateHistoricalOzone(
             latitude = coordinates.latitude,
-            date = startTime.toLocalDate(),
+            date = startDate,
             longitude = coordinates.longitude,
             altitudeMeters = coordinates.altitude,
         )
+        val dailyAod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, startDate)
 
         fun uviAtOffsetMinutes(offsetMin: Int): Double {
             if (offsetMin == 0 && currentUviOverride != null && currentUviOverride.isFinite()) {
@@ -722,6 +734,8 @@ object ExposureEngine {
             val t = startTime.plusMinutes(offsetMin.toLong())
             val pos = SolarEphemeris.calculatePosition(t, coordinates)
             if (pos.altitude <= -12.0) return 0.0
+            val cal = liveCalibration?.takeIf { it.appliesTo(t.toLocalDate(), t.zone) }
+            val wallHour = t.hour + t.minute / 60.0 + t.second / 3600.0
             return SunMetrics.calculateMetrics(
                 sunElevationDeg = pos.altitude,
                 observerAltitudeMeters = coordinates.altitude,
@@ -729,6 +743,9 @@ object ExposureEngine {
                 ozoneDU = dailyOzone,
                 horizonAltDeg = coordinates.sunApparentHorizonAlt(pos.distanceAu),
                 conditions = conditions,
+                aod550 = dailyAod,
+                liveCalibration = cal,
+                wallClockHour = wallHour,
             ).uvIntensity.coerceAtLeast(0.0)
         }
 
@@ -1034,6 +1051,7 @@ object ExposureEngine {
         targetMedFraction: Double = 0.65,
         medMultiplier: Double = 1.0,
         breakAfterEachMinutes: Int = 0,
+        liveCalibration: LiveHourlyCalibration? = null,
     ): SunbathingSchedule {
         val startPos = SolarEphemeris.calculatePosition(startTime, coordinates)
         if (orderedPositions.isEmpty()) {
@@ -1047,18 +1065,22 @@ object ExposureEngine {
             )
         }
 
+        val startDate = startTime.toLocalDate()
         val dailyOzone = estimateHistoricalOzone(
             latitude = coordinates.latitude,
-            date = startTime.toLocalDate(),
+            date = startDate,
             longitude = coordinates.longitude,
             altitudeMeters = coordinates.altitude,
         )
+        val dailyAod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, startDate)
         val effectiveMed = skinType.medJoulesPerSqM * clampMedMultiplier(medMultiplier) * spf.effectiveFactor
         val safeBreakMinutes = breakAfterEachMinutes.coerceIn(0, 180)
 
         fun uviAt(time: ZonedDateTime): Double {
             val pos = SolarEphemeris.calculatePosition(time, coordinates)
             if (pos.altitude <= -12.0) return 0.0
+            val cal = liveCalibration?.takeIf { it.appliesTo(time.toLocalDate(), time.zone) }
+            val wallHour = time.hour + time.minute / 60.0 + time.second / 3600.0
             return SunMetrics.calculateMetrics(
                 sunElevationDeg = pos.altitude,
                 observerAltitudeMeters = coordinates.altitude,
@@ -1066,6 +1088,9 @@ object ExposureEngine {
                 ozoneDU = dailyOzone,
                 horizonAltDeg = coordinates.sunApparentHorizonAlt(pos.distanceAu),
                 conditions = conditions,
+                aod550 = dailyAod,
+                liveCalibration = cal,
+                wallClockHour = wallHour,
             ).uvIntensity.coerceAtLeast(0.0)
         }
 
@@ -1198,19 +1223,24 @@ object ExposureEngine {
         exposedPercent: Int,
         goalIu: Int,
         protectedBurnMinutes: Int? = null,
+        liveCalibration: LiveHourlyCalibration? = null,
     ): VitaminDEstimate {
         val safeGoal = goalIu.coerceIn(VITAMIN_D_MIN_GOAL_IU, VITAMIN_D_MAX_GOAL_IU)
+        val startDate = startTime.toLocalDate()
         val dailyOzone = estimateHistoricalOzone(
             latitude = coordinates.latitude,
-            date = startTime.toLocalDate(),
+            date = startDate,
             longitude = coordinates.longitude,
             altitudeMeters = coordinates.altitude,
         )
+        val dailyAod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, startDate)
 
         fun rateAtOffsetMinutes(offsetMin: Int): Double {
             val t = startTime.plusMinutes(offsetMin.toLong())
             val pos = SolarEphemeris.calculatePosition(t, coordinates)
             if (pos.altitude <= -6.0) return 0.0
+            val cal = liveCalibration?.takeIf { it.appliesTo(t.toLocalDate(), t.zone) }
+            val wallHour = t.hour + t.minute / 60.0 + t.second / 3600.0
             val uv = SunMetrics.calculateUvaUvb(
                 sunElevationDeg = pos.altitude,
                 observerAltitudeMeters = coordinates.altitude,
@@ -1218,6 +1248,9 @@ object ExposureEngine {
                 ozoneDU = dailyOzone,
                 horizonAltDeg = coordinates.sunApparentHorizonAlt(pos.distanceAu),
                 conditions = conditions,
+                aod550 = dailyAod,
+                liveCalibration = cal,
+                wallClockHour = wallHour,
             )
             return instantaneousVitaminDRateIuPerMin(
                 uvbUvi = uv.uvbUvi,
@@ -1309,15 +1342,18 @@ object ExposureEngine {
         skinType: FitzpatrickSkinType,
         spf: SpfOption,
         exposedPercent: Int,
+        liveCalibration: LiveHourlyCalibration? = null,
     ): Int {
         val safeMinutes = durationMinutes.coerceIn(0, MAX_SCAN_MINUTES)
         if (safeMinutes == 0) return 0
+        val startDate = startTime.toLocalDate()
         val dailyOzone = estimateHistoricalOzone(
             latitude = coordinates.latitude,
-            date = startTime.toLocalDate(),
+            date = startDate,
             longitude = coordinates.longitude,
             altitudeMeters = coordinates.altitude,
         )
+        val dailyAod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, startDate)
         var totalIu = 0.0
         val step = 2
         var m = 0
@@ -1326,6 +1362,8 @@ object ExposureEngine {
             val t = startTime.plusMinutes((m + dt / 2).toLong())
             val pos = SolarEphemeris.calculatePosition(t, coordinates)
             if (pos.altitude > -6.0) {
+                val cal = liveCalibration?.takeIf { it.appliesTo(t.toLocalDate(), t.zone) }
+                val wallHour = t.hour + t.minute / 60.0 + t.second / 3600.0
                 val uv = SunMetrics.calculateUvaUvb(
                     sunElevationDeg = pos.altitude,
                     observerAltitudeMeters = coordinates.altitude,
@@ -1333,6 +1371,9 @@ object ExposureEngine {
                     ozoneDU = dailyOzone,
                     horizonAltDeg = coordinates.sunApparentHorizonAlt(pos.distanceAu),
                     conditions = conditions,
+                    aod550 = dailyAod,
+                    liveCalibration = cal,
+                    wallClockHour = wallHour,
                 )
                 totalIu += instantaneousVitaminDRateIuPerMin(
                     uvbUvi = uv.uvbUvi,

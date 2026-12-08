@@ -89,6 +89,12 @@ android {
         compose = true
         buildConfig = true
     }
+    sourceSets {
+        getByName("main") {
+            // Original Helios weather icon pack
+            res.directories.add("src/main/res-weather/helios")
+        }
+    }
 }
 
 dependencies {

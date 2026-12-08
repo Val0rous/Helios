@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Prominent solar corona & orb -->
+    <path
+        android:pathData="M6,27a20,20 0 1,0 40,0a20,20 0 1,0 -40,0z"
+        android:fillColor="#26FFAE00" />
+    <path
+        android:pathData="M11.5,27a14.5,14.5 0 1,0 29,0a14.5,14.5 0 1,0 -29,0z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="15"
+                android:startY="13"
+                android:endX="37"
+                android:endY="41">
+                <item android:offset="0" android:color="#FFFFE469" />
+                <item android:offset="0.55" android:color="#FFFFB422" />
+                <item android:offset="1" android:color="#FFF27D0C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Small light accent cloud tucked at bottom-right -->
+    <group android:translateX="31.5" android:translateY="37.5" android:scaleX="0.58" android:scaleY="0.58">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#38647A96"
+            android:strokeWidth="1.4">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="22"
+                    android:startY="0"
+                    android:endX="22"
+                    android:endY="28">
+                    <item android:offset="0" android:color="#FFF5F9FF" />
+                    <item android:offset="0.62" android:color="#FFD8E5F6" />
+                    <item android:offset="1" android:color="#FFB8CBE3" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

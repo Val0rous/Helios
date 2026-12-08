@@ -15,6 +15,12 @@ object SunMetrics {
     private const val ATMOSPHERE_SCALE_HEIGHT = 8434.0
     private const val SUN_SEMI_DIAMETER_DEG = 0.266
 
+    /** Global-mean 550 nm Aerosol Optical Depth implicitly assumed by KNMI TEMIS & Meinel clear-sky baselines. */
+    const val DEFAULT_AOD_550 = 0.15
+    private const val AEROSOL_SCALE_HEIGHT = 2000.0
+    private const val UV_AOD_EXTINCTION = 0.30
+    private const val BROADBAND_BEAM_AOD_COEFF = 0.78
+
     // Softplus transition scale for diffuse sky scattering across the horizon:
     // gives C∞ continuity between twilight exponential sky glow (~3.9 lux at -6°, ~320 lux at sunrise,
     // ~570 lux at 0°) and daytime Liu-Jordan diffuse irradiance with zero kink at 0°.
@@ -139,6 +145,28 @@ object SunMetrics {
         return (baseSkyK + blueHourShift) * altitudeClarityFactor
     }
 
+    /**
+     * Computes boundary-layer altitude-tapered excess 550 nm aerosol optical depth relative to
+     * [DEFAULT_AOD_550]. Strictly `0.0` when `aod550 == DEFAULT_AOD_550` so default clear-sky
+     * benchmarks and altitude UV scaling remain completely unchanged with zero double-counting.
+     */
+    private fun effectiveDeltaAod(aod550: Double, observerAltitudeMeters: Double): Double {
+        val rawDelta = aod550.coerceIn(0.01, 2.0) - DEFAULT_AOD_550
+        if (rawDelta == 0.0) return 0.0
+        val altScale = exp(-observerAltitudeMeters.coerceAtLeast(-500.0) / AEROSOL_SCALE_HEIGHT)
+        return rawDelta * altScale
+    }
+
+    /**
+     * C∞-smooth UV aerosol transmittance modifier relative to [DEFAULT_AOD_550].
+     * Equals `1.0` identically when `effectiveDeltaAod == 0.0`.
+     */
+    private fun computeUvAodModifier(effectiveDeltaAod: Double, smoothSinElev: Double): Double {
+        if (effectiveDeltaAod == 0.0) return 1.0
+        val uvPathFactor = 1.0 / (0.45 * smoothSinElev + 0.55)
+        return exp(-UV_AOD_EXTINCTION * effectiveDeltaAod * uvPathFactor).coerceIn(0.45, 1.15)
+    }
+
     fun calculateMetrics(
         sunElevationDeg: Double,
         observerAltitudeMeters: Double,
@@ -147,6 +175,9 @@ object SunMetrics {
         solarSpeed: Double = 0.0,
         horizonAltDeg: Double = -0.833,
         conditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+        aod550: Double = DEFAULT_AOD_550,
+        liveCalibration: LiveHourlyCalibration? = null,
+        wallClockHour: Double = Double.NaN,
     ): SunMetricsResult {
         val outIrradiance = FloatArray(1)
         val outGlobalIrradiance = FloatArray(1)
@@ -180,6 +211,13 @@ object SunMetrics {
             outGlobalColorTemp = outGlobalColorTemp,
             outDiffuseColorTemp = outDiffuseColorTemp,
             conditions = conditions,
+            aod550 = aod550,
+            liveCalibration = liveCalibration,
+            wallClockHours = if (liveCalibration != null && wallClockHour.isFinite()) {
+                doubleArrayOf(wallClockHour)
+            } else {
+                null
+            },
         )
 
         // 1 AU is exactly 149,597,870.7 kilometers
@@ -208,10 +246,12 @@ object SunMetrics {
     private fun computeTemisUvi(
         sunElevDeg: Double,
         posSinElev: Double,
+        smoothSinElev: Double,
         invOzoneThousand: Double,
         temisConstantTerm: Double,
         distanceModifier: Double,
         uvAltitudeModifier: Double,
+        effectiveDeltaAod: Double,
     ): Double {
         if (sunElevDeg <= NAUTICAL_TWILIGHT_DEG) return 0.0
 
@@ -230,13 +270,14 @@ object SunMetrics {
             val twilightTaper = 1.0 - smoothstep(-sunElevDeg / -NAUTICAL_TWILIGHT_DEG)
             TEMIS_HORIZON_BASE * temisConstantTerm * exp(TEMIS_TWILIGHT_DECAY_PER_DEG * sunElevDeg) * twilightTaper
         }
-        return UVI_PER_WATT_PER_SQM * uvw * distanceModifier * uvAltitudeModifier
+        val aodModifier = computeUvAodModifier(effectiveDeltaAod, smoothSinElev)
+        return UVI_PER_WATT_PER_SQM * uvw * distanceModifier * uvAltitudeModifier * aodModifier
     }
 
     /**
      * Computes clear-sky erythemal UV Index using the operational KNMI TEMIS v2.x parameterization
-     * (Allaart et al., 2004 / 2017) with C1-smooth civil-twilight diffuse UV decay and a
-     * barometrically tapered non-ozone altitude modifier.
+     * (Allaart et al., 2004 / 2017) with C1-smooth civil-twilight diffuse UV decay, a
+     * barometrically tapered non-ozone altitude modifier, and regional 550 nm AOD attenuation.
      */
     fun calculateClearSkyUvi(
         sunElevationDeg: Double,
@@ -244,6 +285,7 @@ object SunMetrics {
         distanceAu: Double = 1.0,
         ozoneDU: Double = DEFAULT_OZONE_DU,
         @Suppress("UNUSED_PARAMETER") horizonAltDeg: Double = -0.833,
+        aod550: Double = DEFAULT_AOD_550,
     ): Double {
         if (sunElevationDeg <= NAUTICAL_TWILIGHT_DEG) return 0.0
         val safeOzone = ozoneDU.coerceAtLeast(MIN_OZONE_DU)
@@ -251,14 +293,19 @@ object SunMetrics {
         val uvAltitudeModifier = (1.0 + UV_ALTITUDE_PRESSURE_GAIN * (1.0 - amElevationModifier))
             .coerceAtLeast(MIN_UV_ALTITUDE_MODIFIER)
         val distanceModifier = 1.0 / (distanceAu * distanceAu)
-        val posSinElev = max(0.0, sin(Math.toRadians(sunElevationDeg)))
+        val sinElev = sin(Math.toRadians(sunElevationDeg))
+        val posSinElev = max(0.0, sinElev)
+        val smoothSinElev = smoothDiffuseSinElev(sinElev)
+        val deltaAod = effectiveDeltaAod(aod550, observerAltitudeMeters)
         return computeTemisUvi(
             sunElevDeg = sunElevationDeg,
             posSinElev = posSinElev,
+            smoothSinElev = smoothSinElev,
             invOzoneThousand = 1000.0 / safeOzone,
             temisConstantTerm = TEMIS_H / safeOzone + TEMIS_J,
             distanceModifier = distanceModifier,
             uvAltitudeModifier = uvAltitudeModifier,
+            effectiveDeltaAod = deltaAod,
         )
     }
 
@@ -299,26 +346,31 @@ object SunMetrics {
         outGlobalColorTemp: FloatArray? = null,
         outDiffuseColorTemp: FloatArray? = null,
         conditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+        aod550: Double = DEFAULT_AOD_550,
+        liveCalibration: LiveHourlyCalibration? = null,
+        wallClockHours: DoubleArray? = null,
     ) {
         val size = sunElevationsDeg.size
+        val useLiveHourly = liveCalibration != null && wallClockHours != null && wallClockHours.size >= size
 
         // Hoist constant calculations outside the loop
         // 1. Air Mass Elevation Modifier: e^(-h / 8434)
         val amElevationModifier = exp(-observerAltitudeMeters / ATMOSPHERE_SCALE_HEIGHT)
 
         // 2. KNMI TEMIS v2.x UV Modifiers (pressure-tapered altitude scaling, no double-counting with tropospheric O3)
-        val safeOzone = ozoneDU.coerceAtLeast(MIN_OZONE_DU)
-        val invOzoneThousand = 1000.0 / safeOzone
-        val temisConstantTerm = TEMIS_H / safeOzone + TEMIS_J
+        val baseSafeOzone = ozoneDU.coerceAtLeast(MIN_OZONE_DU)
+        val baseInvOzoneThousand = 1000.0 / baseSafeOzone
+        val baseTemisConstantTerm = TEMIS_H / baseSafeOzone + TEMIS_J
         val uvAltitudeModifier = (1.0 + UV_ALTITUDE_PRESSURE_GAIN * (1.0 - amElevationModifier))
             .coerceAtLeast(MIN_UV_ALTITUDE_MODIFIER)
+        val effectiveAodInput = liveCalibration?.aod550 ?: aod550
+        val deltaAod = effectiveDeltaAod(effectiveAodInput, observerAltitudeMeters)
 
-        // 3. Weather & ground surface modifiers (all identity when conditions.isDefault)
-        val cloudBeamTransmittance = conditions.directBeamTransmittance()
-        val cloudGlobalSwTransmittance = conditions.globalSwTransmittance()
-        val uvCloudFactor = conditions.uvCloudModificationFactor()
-        val shadowOccluded = conditions.isDirectShadowOccluded()
-        val diffuseLuminousEfficacy = conditions.diffuseLuminousEfficacy()
+        // 3. Static weather & ground surface modifiers (used when live hourly calibration is inactive)
+        val staticBeamTransmittance = conditions.directBeamTransmittance()
+        val staticGlobalSwTransmittance = conditions.globalSwTransmittance()
+        val staticUvCloudFactor = conditions.uvCloudModificationFactor()
+        val staticDiffuseLuminousEfficacy = conditions.diffuseLuminousEfficacy()
 
         for (i in 0 until size) {
             val sunElevDeg = sunElevationsDeg[i]
@@ -329,6 +381,35 @@ object SunMetrics {
             val sinElev = sin(sunElevRad)
             val posSinElev = max(0.0, sinElev)
             val smoothSinElev = smoothDiffuseSinElev(sinElev)
+
+            val hour = if (useLiveHourly) wallClockHours[i] else Double.NaN
+            val invOzoneThousand: Double
+            val temisConstantTerm: Double
+            val cloudBeamTransmittance: Double
+            val cloudGlobalSwTransmittance: Double
+            val uvCloudFactor: Double
+            val diffuseLuminousEfficacy: Double
+            val uvSurfaceMult: Double
+            if (useLiveHourly) {
+                val cal = liveCalibration
+                val o3 = cal.ozoneAt(hour).coerceAtLeast(MIN_OZONE_DU)
+                invOzoneThousand = 1000.0 / o3
+                temisConstantTerm = TEMIS_H / o3 + TEMIS_J
+                cloudBeamTransmittance = cal.beamTransmittanceAt(hour)
+                cloudGlobalSwTransmittance = cal.globalSwTransmittanceAt(hour)
+                uvCloudFactor = cal.uvCloudFactorAt(hour)
+                diffuseLuminousEfficacy = cal.diffuseLuminousEfficacyAt(hour)
+                uvSurfaceMult = cal.uvSurfaceMultiplierAt(hour, smoothSinElev)
+            } else {
+                invOzoneThousand = baseInvOzoneThousand
+                temisConstantTerm = baseTemisConstantTerm
+                cloudBeamTransmittance = staticBeamTransmittance
+                cloudGlobalSwTransmittance = staticGlobalSwTransmittance
+                uvCloudFactor = staticUvCloudFactor
+                diffuseLuminousEfficacy = staticDiffuseLuminousEfficacy
+                uvSurfaceMult = conditions.uvSurfaceMultiplier(smoothSinElev)
+            }
+            val shadowOccluded = cloudBeamTransmittance < 0.02
 
             // If the sun is below the apparent horizon, all direct-beam metrics are strictly 0.
             // Ambient sky scatter (Diffuse, Global, & twilight UV) decays smoothly through twilight.
@@ -341,12 +422,14 @@ object SunMetrics {
                 val clearTwilightUvi = computeTemisUvi(
                     sunElevDeg = sunElevDeg,
                     posSinElev = 0.0,
+                    smoothSinElev = smoothSinElev,
                     invOzoneThousand = invOzoneThousand,
                     temisConstantTerm = temisConstantTerm,
                     distanceModifier = distanceModifier,
                     uvAltitudeModifier = uvAltitudeModifier,
+                    effectiveDeltaAod = deltaAod,
                 )
-                outUvi[i] = (clearTwilightUvi * uvCloudFactor * conditions.uvSurfaceMultiplier(smoothSinElev)).toFloat()
+                outUvi[i] = (clearTwilightUvi * uvCloudFactor * uvSurfaceMult).toFloat()
 
                 val clearTwilightDhi = if (sunElevDeg > ASTRONOMICAL_TWILIGHT_DEG) {
                     val altScale = smoothTwilightAltitudeScale(sinElev, amElevationModifier)
@@ -355,17 +438,23 @@ object SunMetrics {
                     0.0
                 }
                 val cloudTwilightDhi = clearTwilightDhi * cloudGlobalSwTransmittance
-                val twilightDhi = max(
-                    0.0,
-                    cloudTwilightDhi + conditions.groundSwExtraDiffuse(cloudTwilightDhi, smoothSinElev),
-                )
+                val groundExtraTwilight = if (useLiveHourly) {
+                    liveCalibration.groundSwExtraDiffuseAt(hour, cloudTwilightDhi, smoothSinElev)
+                } else {
+                    conditions.groundSwExtraDiffuse(cloudTwilightDhi, smoothSinElev)
+                }
+                val twilightDhi = max(0.0, cloudTwilightDhi + groundExtraTwilight)
                 val twilightLux = twilightDhi * diffuseLuminousEfficacy
                 val clearTwilightColorTemp = computeDiffuseColorTempKelvin(
                     sunElevDeg = sunElevDeg,
                     smoothSinElev = smoothSinElev,
                     amElevationModifier = amElevationModifier,
                 )
-                val twilightColorTemp = conditions.adjustDiffuseColorTemp(clearTwilightColorTemp).toFloat()
+                val twilightColorTemp = (if (useLiveHourly) {
+                    liveCalibration.adjustDiffuseColorTempAt(hour, clearTwilightColorTemp)
+                } else {
+                    conditions.adjustDiffuseColorTemp(clearTwilightColorTemp)
+                }).toFloat()
 
                 outIlluminance[i] = twilightLux.toFloat()
                 outDirectIlluminance?.set(i, 0f)
@@ -389,10 +478,20 @@ object SunMetrics {
             outAirMass[i] = actualAirMass.toFloat()
 
             // 2. Irradiance (Direct Normal, Diffuse Horizontal, Global Horizontal)
-            val clearDirectIrradiance = extraterrestrialIrradiance * 0.7.pow(actualAirMass)
+            val aodBeamTransmittance = if (deltaAod == 0.0) {
+                1.0
+            } else {
+                val smoothAodAm = relativeAirMass / (1.0 + relativeAirMass / 12.0)
+                val tauBaseline = -ln(0.7) * actualAirMass
+                val tauAodDelta = (BROADBAND_BEAM_AOD_COEFF * deltaAod * smoothAodAm)
+                    .coerceAtLeast(-0.35 * tauBaseline)
+                exp(-tauAodDelta)
+            }
+            val clearDirectIrradiance = extraterrestrialIrradiance * 0.7.pow(actualAirMass) * aodBeamTransmittance
             val clearDirectHorizontalIrradiance = clearDirectIrradiance * posSinElev
 
             // Unified C∞-smooth Liu-Jordan clear-sky + twilight diffuse model (zero kink at 0°)
+            // Note: reduced DNI from higher AOD automatically transfers scattered flux into diffuse sky.
             val altScale = smoothTwilightAltitudeScale(sinElev, amElevationModifier)
             val clearDiffuseIrradiance = max(
                 0.0,
@@ -408,10 +507,15 @@ object SunMetrics {
                 clearDiffuseIrradiance * cloudGlobalSwTransmittance,
                 cloudGlobalIrradiance - directHorizontalIrradiance,
             )
-            val groundExtraDiffuse = conditions.groundSwExtraDiffuse(
-                downwellingBeforeGround = directHorizontalIrradiance + cloudDiffuseIrradiance,
-                smoothSinElev = smoothSinElev,
-            )
+            val downwellingBeforeGround = directHorizontalIrradiance + cloudDiffuseIrradiance
+            val groundExtraDiffuse = if (useLiveHourly) {
+                liveCalibration.groundSwExtraDiffuseAt(hour, downwellingBeforeGround, smoothSinElev)
+            } else {
+                conditions.groundSwExtraDiffuse(
+                    downwellingBeforeGround = downwellingBeforeGround,
+                    smoothSinElev = smoothSinElev,
+                )
+            }
             val diffuseIrradiance = max(0.0, cloudDiffuseIrradiance + groundExtraDiffuse)
             val globalIrradiance = directHorizontalIrradiance + diffuseIrradiance
 
@@ -429,16 +533,18 @@ object SunMetrics {
             outDirectIlluminance?.set(i, directIlluminance.toFloat())
             outDiffuseIlluminance?.set(i, diffuseIlluminance.toFloat())
 
-            // 4. UV Index (KNMI TEMIS v2.x with cloud CMF & ground surface albedo amplification)
+            // 4. UV Index (KNMI TEMIS v2.x with AOD, cloud CMF & ground surface albedo amplification)
             val clearUvi = computeTemisUvi(
                 sunElevDeg = sunElevDeg,
                 posSinElev = posSinElev,
+                smoothSinElev = smoothSinElev,
                 invOzoneThousand = invOzoneThousand,
                 temisConstantTerm = temisConstantTerm,
                 distanceModifier = distanceModifier,
                 uvAltitudeModifier = uvAltitudeModifier,
+                effectiveDeltaAod = deltaAod,
             )
-            outUvi[i] = (clearUvi * uvCloudFactor * conditions.uvSurfaceMultiplier(smoothSinElev)).toFloat()
+            outUvi[i] = (clearUvi * uvCloudFactor * uvSurfaceMult).toFloat()
 
             // 5. Shadow Ratio (Refracted apparent elevation; diffused to 0 under opaque overcast)
             outShadowRatio[i] = if (shadowOccluded) {
@@ -453,13 +559,21 @@ object SunMetrics {
 
             // 6. Color Temperature (Direct Beam, Diffuse/Ambient Skylight, and Mired-Weighted Global Daylight)
             val clearDirectColorTemp = 1800.0 + 3700.0 * exp(-0.1 * (actualAirMass - 1.0))
-            val directColorTemp = conditions.adjustDirectColorTemp(clearDirectColorTemp)
+            val directColorTemp = if (useLiveHourly) {
+                liveCalibration.adjustDirectColorTempAt(hour, clearDirectColorTemp)
+            } else {
+                conditions.adjustDirectColorTemp(clearDirectColorTemp)
+            }
             val clearDiffuseColorTemp = computeDiffuseColorTempKelvin(
                 sunElevDeg = sunElevDeg,
                 smoothSinElev = smoothSinElev,
                 amElevationModifier = amElevationModifier,
             )
-            val diffuseColorTemp = conditions.adjustDiffuseColorTemp(clearDiffuseColorTemp)
+            val diffuseColorTemp = if (useLiveHourly) {
+                liveCalibration.adjustDiffuseColorTempAt(hour, clearDiffuseColorTemp)
+            } else {
+                conditions.adjustDiffuseColorTemp(clearDiffuseColorTemp)
+            }
             val globalColorTemp = when {
                 directColorTemp.isNaN() -> diffuseColorTemp
                 globalIlluminance > 0.0 && !diffuseColorTemp.isNaN() -> {
@@ -515,10 +629,18 @@ object SunMetrics {
         ozoneDU: Double = DEFAULT_OZONE_DU,
         @Suppress("UNUSED_PARAMETER") horizonAltDeg: Double = -0.833,
         conditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+        aod550: Double = DEFAULT_AOD_550,
+        liveCalibration: LiveHourlyCalibration? = null,
+        wallClockHour: Double = Double.NaN,
     ): UvaUvbResult {
         if (sunElevationDeg <= NAUTICAL_TWILIGHT_DEG) return UvaUvbResult(0.0, 0.0, 0.0, 0.0)
 
-        val safeOzone = ozoneDU.coerceAtLeast(MIN_OZONE_DU)
+        val useLiveHourly = liveCalibration != null && wallClockHour.isFinite()
+        val effectiveOzoneInput = if (useLiveHourly) liveCalibration.ozoneAt(wallClockHour) else ozoneDU
+        val effectiveAodInput = liveCalibration?.aod550 ?: aod550
+        val safeOzone = effectiveOzoneInput.coerceAtLeast(MIN_OZONE_DU)
+        val deltaAod = effectiveDeltaAod(effectiveAodInput, observerAltitudeMeters)
+        val aodRatio = (1.0 + deltaAod / DEFAULT_AOD_550).coerceIn(0.2, 5.0)
         val distanceModifier = 1.0 / (distanceAu * distanceAu)
         val amElevationModifier = exp(-observerAltitudeMeters / ATMOSPHERE_SCALE_HEIGHT)
         val elevRad = Math.toRadians(sunElevationDeg)
@@ -552,7 +674,7 @@ object SunMetrics {
         // --- UVA (315–400 nm): weak ozone absorption, moderate Rayleigh & aerosol scatter ---
         val tauO3Uva = 0.00012 * safeOzone * ozoneAirMass
         val tauRayleighUva = 0.50 * pressureAirMass
-        val tauAerosolUva = 0.12 * relativeAirMass
+        val tauAerosolUva = 0.12 * aodRatio * relativeAirMass
         val uvaO3Trans = exp(-tauO3Uva)
         val uvaDirect = TOA_UVA_WM2 * distanceModifier * posSinElev *
             exp(-(tauO3Uva + tauRayleighUva + tauAerosolUva))
@@ -565,7 +687,7 @@ object SunMetrics {
         // --- UVB (280–315 nm): strong ozone absorption + strong Rayleigh scattering ---
         val tauO3Uvb = 0.0052 * safeOzone * ozoneAirMass
         val tauRayleighUvb = 0.95 * pressureAirMass
-        val tauAerosolUvb = 0.16 * relativeAirMass
+        val tauAerosolUvb = 0.16 * aodRatio * relativeAirMass
         val uvbO3Trans = exp(-tauO3Uvb)
         val uvbDirect = TOA_UVB_WM2 * distanceModifier * posSinElev *
             exp(-(tauO3Uvb + tauRayleighUvb + tauAerosolUvb))
@@ -578,8 +700,16 @@ object SunMetrics {
             .coerceAtLeast(MIN_UV_ALTITUDE_MODIFIER)
         val clearUvb = max(0.0, (uvbDirect + uvbDiffuse) * uvAltBoost * twilightTaper)
 
-        val uvCloudFactor = conditions.uvCloudModificationFactor()
-        val surfaceMult = conditions.uvSurfaceMultiplier(smoothSinElev)
+        val uvCloudFactor = if (useLiveHourly) {
+            liveCalibration.uvCloudFactorAt(wallClockHour)
+        } else {
+            conditions.uvCloudModificationFactor()
+        }
+        val surfaceMult = if (useLiveHourly) {
+            liveCalibration.uvSurfaceMultiplierAt(wallClockHour, smoothSinElev)
+        } else {
+            conditions.uvSurfaceMultiplier(smoothSinElev)
+        }
         val finalUva = clearUva * uvCloudFactor * surfaceMult
         val finalUvb = clearUvb * uvCloudFactor * surfaceMult
 
@@ -590,6 +720,7 @@ object SunMetrics {
             distanceAu = distanceAu,
             ozoneDU = safeOzone,
             horizonAltDeg = horizonAltDeg,
+            aod550 = effectiveAodInput,
         ) * uvCloudFactor * surfaceMult
         val uvaUvi = (finalUva * UVA_ERYTHEMAL_UVI_PER_WM2).coerceIn(0.0, totalUvi)
         val uvbUvi = (totalUvi - uvaUvi).coerceAtLeast(0.0)

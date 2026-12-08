@@ -2,6 +2,7 @@ package com.ephemeris.helios.utils.calc
 
 import com.ephemeris.helios.utils.location.Coordinates
 import com.ephemeris.helios.utils.location.estimateHistoricalOzone
+import com.ephemeris.helios.utils.location.estimateRegionalAod550
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -76,15 +77,23 @@ fun getDailyEphemerisData(
     coordinates: Coordinates,
     cachedSeasonal: SeasonalBundle? = null,
     conditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+    liveCalibration: LiveHourlyCalibration? = null,
 ): DayEphemerisData {
+    val localDate = currentTime.toLocalDate()
     val events = SolarEphemeris.calculateDailyEvents(currentTime, coordinates)
     val durations = SolarEphemeris.calculateDailyDurations(events, coordinates, time = currentTime)
     val dailyOzone = estimateHistoricalOzone(
         latitude = coordinates.latitude,
-        date = currentTime.toLocalDate(),
+        date = localDate,
         longitude = coordinates.longitude,
         altitudeMeters = coordinates.altitude,
     )
+    val dailyAod = estimateRegionalAod550(
+        latitude = coordinates.latitude,
+        longitude = coordinates.longitude,
+        date = localDate,
+    )
+    val applicableCal = liveCalibration?.takeIf { it.appliesTo(localDate, currentTime.zone) }
 
     val dynamicSunriseSunsetAlt = coordinates.sunApparentHorizonAlt(events.distanceAu)
 
@@ -95,6 +104,9 @@ fun getDailyEphemerisData(
         ozoneDU = dailyOzone,
         horizonAltDeg = dynamicSunriseSunsetAlt,
         conditions = conditions,
+        aod550 = dailyAod,
+        liveCalibration = applicableCal,
+        wallClockHour = events.solarNoon,
     )
 
     val seasonal = cachedSeasonal ?: getSeasonalEphemerisData(
@@ -126,14 +138,23 @@ fun getSunLiveSnapshot(
     currentTime: ZonedDateTime,
     coordinates: Coordinates,
     conditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+    liveCalibration: LiveHourlyCalibration? = null,
 ): SunLiveSnapshot {
+    val localDate = currentTime.toLocalDate()
     val pos = SolarEphemeris.calculatePosition(currentTime, coordinates)
     val dailyOzone = estimateHistoricalOzone(
         latitude = coordinates.latitude,
-        date = currentTime.toLocalDate(),
+        date = localDate,
         longitude = coordinates.longitude,
         altitudeMeters = coordinates.altitude,
     )
+    val dailyAod = estimateRegionalAod550(
+        latitude = coordinates.latitude,
+        longitude = coordinates.longitude,
+        date = localDate,
+    )
+    val applicableCal = liveCalibration?.takeIf { it.appliesTo(localDate, currentTime.zone) }
+    val wallClockHour = currentTime.hour + currentTime.minute / 60.0 + currentTime.second / 3600.0
 
     val dynamicSunriseSunsetAlt = coordinates.sunApparentHorizonAlt(pos.distanceAu)
 
@@ -145,6 +166,9 @@ fun getSunLiveSnapshot(
         solarSpeed = pos.solarSpeedDegPerMin,
         horizonAltDeg = dynamicSunriseSunsetAlt,
         conditions = conditions,
+        aod550 = dailyAod,
+        liveCalibration = applicableCal,
+        wallClockHour = wallClockHour,
     )
 
     return SunLiveSnapshot(
@@ -173,10 +197,11 @@ fun getLiveUpdates(
     currentTime: ZonedDateTime,
     coordinates: Coordinates,
     conditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
+    liveCalibration: LiveHourlyCalibration? = null,
 ): LiveUpdatesData {
     return LiveUpdatesData(
         timestamp = currentTime,
-        sun = getSunLiveSnapshot(currentTime, coordinates, conditions),
+        sun = getSunLiveSnapshot(currentTime, coordinates, conditions, liveCalibration),
         moon = getMoonLiveSnapshot(currentTime, coordinates, conditions),
     )
 }

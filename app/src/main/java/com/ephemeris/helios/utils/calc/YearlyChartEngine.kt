@@ -8,6 +8,7 @@ import com.ephemeris.helios.utils.datastore.MoonIlluminanceMode
 import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.location.Coordinates
 import com.ephemeris.helios.utils.location.estimateHistoricalOzone
+import com.ephemeris.helios.utils.location.estimateRegionalAod550
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -1006,6 +1007,7 @@ object YearlyChartEngine {
         coordinates: Coordinates,
         mode: IrradianceMode,
         conditions: AtmosphericConditions,
+        liveCalibration: LiveHourlyCalibration? = null,
     ): MetricSeries {
         val date = currentTime.toLocalDate()
         val zone = currentTime.zone
@@ -1013,10 +1015,11 @@ object YearlyChartEngine {
         val anchorOffset = timeline.startUtcAnchorOffsetHours
         val n = 289
         val hours = FloatArray(n) { it * (24f / (n - 1)) }
+        val hoursDouble = DoubleArray(n) { hours[it].toDouble() }
         val alts = DoubleArray(n)
         val dists = DoubleArray(n)
         for (i in 0 until n) {
-            val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+            val elapsed = timeline.wallClockHourToElapsedHour(hoursDouble[i])
             val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
             alts[i] = pos.altitude
             dists[i] = pos.distanceAu
@@ -1025,7 +1028,14 @@ object YearlyChartEngine {
         val ghi = FloatArray(n)
         val dhi = FloatArray(n)
         val dummy = FloatArray(n)
-        val ozone = estimateHistoricalOzone(coordinates.latitude, date)
+        val ozone = estimateHistoricalOzone(
+            latitude = coordinates.latitude,
+            date = date,
+            longitude = coordinates.longitude,
+            altitudeMeters = coordinates.altitude,
+        )
+        val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, date)
+        val applicableCal = liveCalibration?.takeIf { it.appliesTo(date, zone) }
         SunMetrics.calculateMetrics(
             sunElevationsDeg = alts,
             observerAltitudeMeters = coordinates.altitude,
@@ -1041,6 +1051,9 @@ object YearlyChartEngine {
             outGlobalIrradiance = ghi,
             outDiffuseIrradiance = dhi,
             conditions = conditions,
+            aod550 = aod,
+            liveCalibration = applicableCal,
+            wallClockHours = if (applicableCal != null) hoursDouble else null,
         )
         val y = when (mode) {
             IrradianceMode.DIRECT -> dni
@@ -1098,7 +1111,13 @@ object YearlyChartEngine {
             val cosDec = cos(decRad)
             val eot = posNoon.eotMinutes
             val dist = posNoon.distanceAu
-            val ozone = estimateHistoricalOzone(coordinates.latitude, d)
+            val ozone = estimateHistoricalOzone(
+                latitude = coordinates.latitude,
+                date = d,
+                longitude = coordinates.longitude,
+                altitudeMeters = coordinates.altitude,
+            )
+            val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, d)
 
             for (s in 0 until samples) {
                 val hour = (s + 0.5) * dtHours
@@ -1126,6 +1145,7 @@ object YearlyChartEngine {
                 outGlobalIrradiance = ghi,
                 outDiffuseIrradiance = dhi,
                 conditions = conditions,
+                aod550 = aod,
             )
 
             val selected = when (mode) {
@@ -1162,12 +1182,21 @@ object YearlyChartEngine {
         coordinates: Coordinates,
         config: SolarPanelConfig,
         conditions: AtmosphericConditions,
+        liveCalibration: LiveHourlyCalibration? = null,
     ): SolarPanelYieldResult {
         val date = currentTime.toLocalDate()
         val zone = currentTime.zone
         val timeline = LocalDayTimeline(date, zone)
         val anchorOffset = timeline.startUtcAnchorOffsetHours
-        val ozone = estimateHistoricalOzone(coordinates.latitude, date)
+        val ozone = estimateHistoricalOzone(
+            latitude = coordinates.latitude,
+            date = date,
+            longitude = coordinates.longitude,
+            altitudeMeters = coordinates.altitude,
+        )
+        val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, date)
+        val applicableCal = liveCalibration?.takeIf { it.appliesTo(date, zone) }
+        val liveWallHour = currentTime.hour + currentTime.minute / 60.0 + currentTime.second / 3600.0
         val albedo = conditions.groundSurface.shortwaveAlbedo
         val effFrac = (config.efficiencyPercent.coerceIn(1f, 100f) / 100.0)
 
@@ -1186,6 +1215,9 @@ object YearlyChartEngine {
             ozoneDU = ozone,
             horizonAltDeg = coordinates.sunApparentHorizonAlt,
             conditions = conditions,
+            aod550 = aod,
+            liveCalibration = applicableCal,
+            wallClockHour = liveWallHour,
         )
         val livePoa = SunMetrics.calculateSolarPanelPoa(
             dni = liveMetrics.irradiance,
@@ -1202,11 +1234,12 @@ object YearlyChartEngine {
         // 2. Today's 24h POA curve & daily kWh
         val n = 145 // every 10 min
         val hours = FloatArray(n) { it * (24f / (n - 1)) }
+        val hoursDouble = DoubleArray(n) { hours[it].toDouble() }
         val alts = DoubleArray(n)
         val azs = DoubleArray(n)
         val dists = DoubleArray(n)
         for (i in 0 until n) {
-            val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+            val elapsed = timeline.wallClockHourToElapsedHour(hoursDouble[i])
             val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
             alts[i] = pos.altitude
             azs[i] = pos.azimuth
@@ -1231,6 +1264,9 @@ object YearlyChartEngine {
             outGlobalIrradiance = ghi,
             outDiffuseIrradiance = dhi,
             conditions = conditions,
+            aod550 = aod,
+            liveCalibration = applicableCal,
+            wallClockHours = if (applicableCal != null) hoursDouble else null,
         )
         val outputCurve = FloatArray(n)
         val dtHours = 24.0 / (n - 1)
@@ -1269,7 +1305,13 @@ object YearlyChartEngine {
             val repDate = LocalDate.of(year, m, 15)
             val daysInMonth = repDate.lengthOfMonth()
             val tz = repDate.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
-            val mOzone = estimateHistoricalOzone(coordinates.latitude, repDate)
+            val mOzone = estimateHistoricalOzone(
+                latitude = coordinates.latitude,
+                date = repDate,
+                longitude = coordinates.longitude,
+                altitudeMeters = coordinates.altitude,
+            )
+            val mAod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, repDate)
             for (s in 0 until samples) {
                 val h = (s + 0.5) * dtAnn
                 val pos = SolarEphemeris.getPositionAtHour(repDate, h, coordinates.latitude, coordinates.longitude, tz)
@@ -1292,6 +1334,7 @@ object YearlyChartEngine {
                 outGlobalIrradiance = annGhi,
                 outDiffuseIrradiance = annDhi,
                 conditions = conditions,
+                aod550 = mAod,
             )
             var dayPoaWh = 0.0
             for (s in 0 until samples) {
@@ -1345,20 +1388,40 @@ object YearlyChartEngine {
         band: UvBand,
         conditions: AtmosphericConditions,
         displayUnit: UvDisplayUnit = UvDisplayUnit.UVI,
+        liveCalibration: LiveHourlyCalibration? = null,
     ): MetricSeries {
         val date = currentTime.toLocalDate()
         val zone = currentTime.zone
         val timeline = LocalDayTimeline(date, zone)
         val anchorOffset = timeline.startUtcAnchorOffsetHours
-        val ozone = estimateHistoricalOzone(coordinates.latitude, date)
+        val ozone = estimateHistoricalOzone(
+            latitude = coordinates.latitude,
+            date = date,
+            longitude = coordinates.longitude,
+            altitudeMeters = coordinates.altitude,
+        )
+        val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, date)
+        val applicableCal = liveCalibration?.takeIf { it.appliesTo(date, zone) }
 
         val n = 289
         val hours = FloatArray(n) { it * (24f / (n - 1)) }
         val y = FloatArray(n)
         for (i in 0 until n) {
-            val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+            val h = hours[i].toDouble()
+            val elapsed = timeline.wallClockHourToElapsedHour(h)
             val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
-            y[i] = evaluateUvSample(pos.altitude, pos.distanceAu, ozone, coordinates, conditions, band, displayUnit)
+            y[i] = evaluateUvSample(
+                sunElevationDeg = pos.altitude,
+                distanceAu = pos.distanceAu,
+                ozoneDU = ozone,
+                aod550 = aod,
+                coordinates = coordinates,
+                conditions = conditions,
+                band = band,
+                displayUnit = displayUnit,
+                liveCalibration = applicableCal,
+                wallClockHour = h,
+            )
         }
         val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
         return MetricSeries(
@@ -1394,8 +1457,14 @@ object YearlyChartEngine {
             val tz = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
             val noonH = approximateSolarNoonHour(d, lon, tz)
             val pos = SolarEphemeris.getPositionAtHour(d, noonH, coordinates.latitude, lon, tz)
-            val ozone = estimateHistoricalOzone(coordinates.latitude, d)
-            y[dayIdx] = evaluateUvSample(pos.altitude, pos.distanceAu, ozone, coordinates, conditions, band, displayUnit)
+            val ozone = estimateHistoricalOzone(
+                latitude = coordinates.latitude,
+                date = d,
+                longitude = coordinates.longitude,
+                altitudeMeters = coordinates.altitude,
+            )
+            val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, d)
+            y[dayIdx] = evaluateUvSample(pos.altitude, pos.distanceAu, ozone, aod, coordinates, conditions, band, displayUnit)
         }
         val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
         return MetricSeries(
@@ -1414,10 +1483,13 @@ object YearlyChartEngine {
         sunElevationDeg: Double,
         distanceAu: Double,
         ozoneDU: Double,
+        aod550: Double,
         coordinates: Coordinates,
         conditions: AtmosphericConditions,
         band: UvBand,
         displayUnit: UvDisplayUnit,
+        liveCalibration: LiveHourlyCalibration? = null,
+        wallClockHour: Double = Double.NaN,
     ): Float {
         return when (band) {
             UvBand.UVI -> {
@@ -1428,6 +1500,9 @@ object YearlyChartEngine {
                     ozoneDU = ozoneDU,
                     horizonAltDeg = coordinates.sunApparentHorizonAlt,
                     conditions = conditions,
+                    aod550 = aod550,
+                    liveCalibration = liveCalibration,
+                    wallClockHour = wallClockHour,
                 ).uvIntensity
                 when (displayUnit) {
                     UvDisplayUnit.UVI -> uvi.toFloat()
@@ -1443,6 +1518,9 @@ object YearlyChartEngine {
                     ozoneDU = ozoneDU,
                     horizonAltDeg = coordinates.sunApparentHorizonAlt,
                     conditions = conditions,
+                    aod550 = aod550,
+                    liveCalibration = liveCalibration,
+                    wallClockHour = wallClockHour,
                 )
                 when (displayUnit) {
                     UvDisplayUnit.UVI -> res.uvaUvi.toFloat()
@@ -1458,6 +1536,9 @@ object YearlyChartEngine {
                     ozoneDU = ozoneDU,
                     horizonAltDeg = coordinates.sunApparentHorizonAlt,
                     conditions = conditions,
+                    aod550 = aod550,
+                    liveCalibration = liveCalibration,
+                    wallClockHour = wallClockHour,
                 )
                 when (displayUnit) {
                     UvDisplayUnit.UVI -> res.uvbUvi.toFloat()
@@ -1472,21 +1553,40 @@ object YearlyChartEngine {
         coordinates: Coordinates,
         band: UvBand,
         conditions: AtmosphericConditions,
+        liveCalibration: LiveHourlyCalibration? = null,
     ): UvDualSeries {
         val date = currentTime.toLocalDate()
         val zone = currentTime.zone
         val timeline = LocalDayTimeline(date, zone)
         val anchorOffset = timeline.startUtcAnchorOffsetHours
-        val ozone = estimateHistoricalOzone(coordinates.latitude, date)
+        val ozone = estimateHistoricalOzone(
+            latitude = coordinates.latitude,
+            date = date,
+            longitude = coordinates.longitude,
+            altitudeMeters = coordinates.altitude,
+        )
+        val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, date)
+        val applicableCal = liveCalibration?.takeIf { it.appliesTo(date, zone) }
 
         val n = 289
         val hours = FloatArray(n) { it * (24f / (n - 1)) }
         val yUvi = FloatArray(n)
         val yMw = FloatArray(n)
         for (i in 0 until n) {
-            val elapsed = timeline.wallClockHourToElapsedHour(hours[i].toDouble())
+            val h = hours[i].toDouble()
+            val elapsed = timeline.wallClockHourToElapsedHour(h)
             val pos = SolarEphemeris.getPositionAtHour(date, elapsed, coordinates.latitude, coordinates.longitude, anchorOffset)
-            evaluateUvPairSample(pos.altitude, pos.distanceAu, ozone, coordinates, conditions, band) { uvi, mw ->
+            evaluateUvPairSample(
+                sunElevationDeg = pos.altitude,
+                distanceAu = pos.distanceAu,
+                ozoneDU = ozone,
+                aod550 = aod,
+                coordinates = coordinates,
+                conditions = conditions,
+                band = band,
+                liveCalibration = applicableCal,
+                wallClockHour = h,
+            ) { uvi, mw ->
                 yUvi[i] = uvi
                 yMw[i] = mw
             }
@@ -1537,8 +1637,14 @@ object YearlyChartEngine {
             val tz = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
             val noonH = approximateSolarNoonHour(d, lon, tz)
             val pos = SolarEphemeris.getPositionAtHour(d, noonH, coordinates.latitude, lon, tz)
-            val ozone = estimateHistoricalOzone(coordinates.latitude, d)
-            evaluateUvPairSample(pos.altitude, pos.distanceAu, ozone, coordinates, conditions, band) { uvi, mw ->
+            val ozone = estimateHistoricalOzone(
+                latitude = coordinates.latitude,
+                date = d,
+                longitude = coordinates.longitude,
+                altitudeMeters = coordinates.altitude,
+            )
+            val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, d)
+            evaluateUvPairSample(pos.altitude, pos.distanceAu, ozone, aod, coordinates, conditions, band) { uvi, mw ->
                 yUvi[dayIdx] = uvi
                 yMw[dayIdx] = mw
             }
@@ -1573,9 +1679,12 @@ object YearlyChartEngine {
         sunElevationDeg: Double,
         distanceAu: Double,
         ozoneDU: Double,
+        aod550: Double,
         coordinates: Coordinates,
         conditions: AtmosphericConditions,
         band: UvBand,
+        liveCalibration: LiveHourlyCalibration? = null,
+        wallClockHour: Double = Double.NaN,
         onValues: (uvi: Float, mwPerM2: Float) -> Unit,
     ) {
         when (band) {
@@ -1587,6 +1696,9 @@ object YearlyChartEngine {
                     ozoneDU = ozoneDU,
                     horizonAltDeg = coordinates.sunApparentHorizonAlt,
                     conditions = conditions,
+                    aod550 = aod550,
+                    liveCalibration = liveCalibration,
+                    wallClockHour = wallClockHour,
                 ).uvIntensity
                 onValues(uvi.toFloat(), (uvi * 25.0).toFloat())
             }
@@ -1599,6 +1711,9 @@ object YearlyChartEngine {
                     ozoneDU = ozoneDU,
                     horizonAltDeg = coordinates.sunApparentHorizonAlt,
                     conditions = conditions,
+                    aod550 = aod550,
+                    liveCalibration = liveCalibration,
+                    wallClockHour = wallClockHour,
                 )
                 onValues(res.uvaUvi.toFloat(), res.uvaMwPerM2.toFloat())
             }
@@ -1611,6 +1726,9 @@ object YearlyChartEngine {
                     ozoneDU = ozoneDU,
                     horizonAltDeg = coordinates.sunApparentHorizonAlt,
                     conditions = conditions,
+                    aod550 = aod550,
+                    liveCalibration = liveCalibration,
+                    wallClockHour = wallClockHour,
                 )
                 onValues(res.uvbUvi.toFloat(), res.uvbMwPerM2.toFloat())
             }
@@ -1626,14 +1744,24 @@ object YearlyChartEngine {
         coordinates: Coordinates,
         mode: IlluminanceMode,
         conditions: AtmosphericConditions,
+        liveCalibration: LiveHourlyCalibration? = null,
     ): MetricSeries {
+        val date = currentTime.toLocalDate()
         val (hours, alts, dists) = sampleSunDay(currentTime, coordinates)
         val n = hours.size
+        val hoursDouble = DoubleArray(n) { hours[it].toDouble() }
         val global = FloatArray(n)
         val direct = FloatArray(n)
         val diffuse = FloatArray(n)
         val dummy = FloatArray(n)
-        val ozone = estimateHistoricalOzone(coordinates.latitude, currentTime.toLocalDate())
+        val ozone = estimateHistoricalOzone(
+            latitude = coordinates.latitude,
+            date = date,
+            longitude = coordinates.longitude,
+            altitudeMeters = coordinates.altitude,
+        )
+        val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, date)
+        val applicableCal = liveCalibration?.takeIf { it.appliesTo(date, currentTime.zone) }
         SunMetrics.calculateMetrics(
             sunElevationsDeg = alts,
             observerAltitudeMeters = coordinates.altitude,
@@ -1649,6 +1777,9 @@ object YearlyChartEngine {
             outDirectIlluminance = direct,
             outDiffuseIlluminance = diffuse,
             conditions = conditions,
+            aod550 = aod,
+            liveCalibration = applicableCal,
+            wallClockHours = if (applicableCal != null) hoursDouble else null,
         )
         val y = when (mode) {
             IlluminanceMode.GLOBAL -> global
@@ -2631,7 +2762,13 @@ object YearlyChartEngine {
             val tz = d.atTime(12, 0).atZone(zone).offset.totalSeconds / 3600.0
             val noonH = approximateSolarNoonHour(d, lon, tz)
             val pos = SolarEphemeris.getPositionAtHour(d, noonH, coordinates.latitude, lon, tz)
-            val ozone = estimateHistoricalOzone(coordinates.latitude, d)
+            val ozone = estimateHistoricalOzone(
+                latitude = coordinates.latitude,
+                date = d,
+                longitude = coordinates.longitude,
+                altitudeMeters = coordinates.altitude,
+            )
+            val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, d)
             val metrics = SunMetrics.calculateMetrics(
                 sunElevationDeg = pos.altitude,
                 observerAltitudeMeters = coordinates.altitude,
@@ -2639,6 +2776,7 @@ object YearlyChartEngine {
                 ozoneDU = ozone,
                 horizonAltDeg = coordinates.sunApparentHorizonAlt,
                 conditions = conditions,
+                aod550 = aod,
             )
             y[i] = extractor(metrics)
         }

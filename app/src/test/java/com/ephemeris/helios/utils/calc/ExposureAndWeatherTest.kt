@@ -1,5 +1,6 @@
 package com.ephemeris.helios.utils.calc
 
+import com.ephemeris.helios.R
 import com.ephemeris.helios.data.WeatherApiClient
 import com.ephemeris.helios.utils.location.Coordinates
 import org.junit.Assert.assertEquals
@@ -237,6 +238,40 @@ class ExposureAndWeatherTest {
         assertEquals(40, atmospheric.cloudCoverPercent)
         assertEquals(GroundSurface.BEACH, atmospheric.groundSurface)
         assertEquals(CloudType.MID_MODERATE, atmospheric.cloudType)
+    }
+
+    @Test
+    fun weatherApiIconMappingCoversDayNightAndConditions() {
+        assertEquals(R.drawable.ic_weather_clear_day, WeatherApiClient.iconResForCondition(1000, isDay = true, cloudCoverPercent = 0))
+        assertEquals(R.drawable.ic_weather_clear_night, WeatherApiClient.iconResForCondition(1000, isDay = false, cloudCoverPercent = 0))
+        assertEquals(R.drawable.ic_weather_partly_cloudy_day, WeatherApiClient.iconResForCondition(1003, isDay = true, cloudCoverPercent = 40))
+        assertEquals(R.drawable.ic_weather_partly_cloudy_night, WeatherApiClient.iconResForCondition(1003, isDay = false, cloudCoverPercent = 40))
+        assertEquals(R.drawable.ic_weather_overcast_day, WeatherApiClient.iconResForCondition(1006, isDay = true, cloudCoverPercent = 75))
+        assertEquals(R.drawable.ic_weather_overcast_night, WeatherApiClient.iconResForCondition(1006, isDay = false, cloudCoverPercent = 75))
+        assertEquals(R.drawable.ic_weather_overcast, WeatherApiClient.iconResForCondition(1009, isDay = true, cloudCoverPercent = 100))
+        assertEquals(R.drawable.ic_weather_mist, WeatherApiClient.iconResForCondition(1030, isDay = true, cloudCoverPercent = 90))
+        assertEquals(R.drawable.ic_weather_fog_day, WeatherApiClient.iconResForCondition(1135, isDay = true, cloudCoverPercent = 100))
+        assertEquals(R.drawable.ic_weather_fog_night, WeatherApiClient.iconResForCondition(1147, isDay = false, cloudCoverPercent = 100))
+        assertEquals(R.drawable.ic_weather_drizzle, WeatherApiClient.iconResForCondition(1153, isDay = true, cloudCoverPercent = 85))
+        assertEquals(R.drawable.ic_weather_partly_cloudy_day_rain, WeatherApiClient.iconResForCondition(1063, isDay = true, cloudCoverPercent = 50))
+        assertEquals(R.drawable.ic_weather_partly_cloudy_night_rain, WeatherApiClient.iconResForCondition(1240, isDay = false, cloudCoverPercent = 50))
+        assertEquals(R.drawable.ic_weather_rain, WeatherApiClient.iconResForCondition(1189, isDay = true, cloudCoverPercent = 90))
+        assertEquals(R.drawable.ic_weather_extreme_rain, WeatherApiClient.iconResForCondition(1195, isDay = true, cloudCoverPercent = 100))
+        assertEquals(R.drawable.ic_weather_partly_cloudy_day_snow, WeatherApiClient.iconResForCondition(1066, isDay = true, cloudCoverPercent = 50))
+        assertEquals(R.drawable.ic_weather_snow, WeatherApiClient.iconResForCondition(1219, isDay = false, cloudCoverPercent = 90))
+        assertEquals(R.drawable.ic_weather_extreme_snow, WeatherApiClient.iconResForCondition(1117, isDay = true, cloudCoverPercent = 100))
+        assertEquals(R.drawable.ic_weather_sleet, WeatherApiClient.iconResForCondition(1204, isDay = true, cloudCoverPercent = 90))
+        assertEquals(R.drawable.ic_weather_hail, WeatherApiClient.iconResForCondition(1237, isDay = true, cloudCoverPercent = 90))
+        assertEquals(R.drawable.ic_weather_thunderstorms_day, WeatherApiClient.iconResForCondition(1087, isDay = true, cloudCoverPercent = 70))
+        assertEquals(R.drawable.ic_weather_thunderstorms_night, WeatherApiClient.iconResForCondition(1087, isDay = false, cloudCoverPercent = 70))
+        assertEquals(R.drawable.ic_weather_thunderstorms_day_rain, WeatherApiClient.iconResForCondition(1273, isDay = true, cloudCoverPercent = 80))
+        assertEquals(R.drawable.ic_weather_thunderstorms_night_rain, WeatherApiClient.iconResForCondition(1273, isDay = false, cloudCoverPercent = 80))
+        assertEquals(R.drawable.ic_weather_thunderstorms_extreme_rain, WeatherApiClient.iconResForCondition(1276, isDay = true, cloudCoverPercent = 100))
+        assertEquals(R.drawable.ic_weather_thunderstorms_day_snow, WeatherApiClient.iconResForCondition(1279, isDay = true, cloudCoverPercent = 80))
+        assertEquals(R.drawable.ic_weather_thunderstorms_extreme_snow, WeatherApiClient.iconResForCondition(1282, isDay = false, cloudCoverPercent = 100))
+        // Fallback when condition code is unknown
+        assertEquals(R.drawable.ic_weather_mostly_clear_day, WeatherApiClient.iconResForCondition(9999, isDay = true, cloudCoverPercent = 15))
+        assertEquals(R.drawable.ic_weather_mostly_clear_night, WeatherApiClient.iconResForCondition(9999, isDay = false, cloudCoverPercent = 15))
     }
 
     @Test

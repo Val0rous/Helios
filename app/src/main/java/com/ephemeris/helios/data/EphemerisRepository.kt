@@ -6,6 +6,7 @@ import com.ephemeris.helios.ui.composables.cards.generateMoonData
 import com.ephemeris.helios.ui.composables.cards.generateSunData
 import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.calc.LiveHourlyCalibration
 import com.ephemeris.helios.utils.calc.LiveUpdatesData
 import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.LunarLunisticeEphemeris
@@ -21,6 +22,7 @@ import com.ephemeris.helios.utils.calc.getSeasonalEphemerisData
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.location.Coordinates
 import com.ephemeris.helios.utils.location.estimateHistoricalOzone
+import com.ephemeris.helios.utils.location.estimateRegionalAod550
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -129,6 +131,7 @@ private data class DailyCacheKey(
     val zoneId: ZoneId,
     val conditions: AtmosphericConditions,
     val lightPhasePrefs: LightPhasePreferences,
+    val liveCalibration: LiveHourlyCalibration?,
 )
 
 private data class DailyQueryParams(
@@ -136,6 +139,7 @@ private data class DailyQueryParams(
     val time: ZonedDateTime,
     val conditions: AtmosphericConditions,
     val lightPhasePrefs: LightPhasePreferences,
+    val liveCalibration: LiveHourlyCalibration?,
 )
 
 private data class LiveQueryParams(
@@ -143,6 +147,14 @@ private data class LiveQueryParams(
     val isAuto: Boolean,
     val zoneId: ZoneId,
     val conditions: AtmosphericConditions,
+    val liveCalibration: LiveHourlyCalibration?,
+)
+
+private data class LiveEmission(
+    val coords: Coordinates,
+    val time: ZonedDateTime,
+    val conditions: AtmosphericConditions,
+    val liveCalibration: LiveHourlyCalibration?,
 )
 
 /**
@@ -192,6 +204,7 @@ class EphemerisRepository(
     )
 
     private val atmosphericConditionsFlow = weatherRepository.effectiveAtmosphericConditions
+    private val liveCalibrationFlow = weatherRepository.liveHourlyCalibration
 
     private val lightPhasePrefsFlow = settingsDataStore.settingsFlow
         .map { it.lightPhasePreferences }
@@ -206,20 +219,24 @@ class EphemerisRepository(
                     timeRepository.currentTime,
                     atmosphericConditionsFlow,
                     lightPhasePrefsFlow,
-                ) { coords, time, conditions, lightPrefs ->
-                    DailyQueryParams(coords, time, conditions, lightPrefs)
+                    liveCalibrationFlow,
+                ) { coords, time, conditions, lightPrefs, liveCal ->
+                    val applicableCal = liveCal?.takeIf { it.appliesTo(time.toLocalDate(), time.zone) }
+                    DailyQueryParams(coords, time, conditions, lightPrefs, applicableCal)
                 }
                     .distinctUntilChanged { old, new ->
                         old.coords == new.coords &&
                             old.time.toLocalDate() == new.time.toLocalDate() &&
                             old.time.zone == new.time.zone &&
                             old.conditions == new.conditions &&
-                            old.lightPhasePrefs == new.lightPhasePrefs
+                            old.lightPhasePrefs == new.lightPhasePrefs &&
+                            old.liveCalibration == new.liveCalibration
                     }
                     .conflate()
-                    .collect { (coords, targetTime, conditions, lightPrefs) ->
+                    .collect { (coords, targetTime, conditions, lightPrefs, liveCal) ->
                         val localDate = targetTime.toLocalDate()
-                        val dailyKey = DailyCacheKey(coords, localDate, targetTime.zone, conditions, lightPrefs)
+                        val applicableCal = liveCal?.takeIf { it.appliesTo(localDate, targetTime.zone) }
+                        val dailyKey = DailyCacheKey(coords, localDate, targetTime.zone, conditions, lightPrefs, applicableCal)
                         if (dailyKey == lastPublishedDailyKey && _dailyData.value != null) {
                             return@collect
                         }
@@ -229,6 +246,11 @@ class EphemerisRepository(
                             date = localDate,
                             longitude = coords.longitude,
                             altitudeMeters = coords.altitude,
+                        )
+                        val dailyAod = estimateRegionalAod550(
+                            latitude = coords.latitude,
+                            longitude = coords.longitude,
+                            date = localDate,
                         )
 
                         val seasonalKey = SeasonalCacheKey(
@@ -272,6 +294,9 @@ class EphemerisRepository(
                                     ozoneDU = dailyOzone,
                                     horizonAltDeg = coords.sunApparentHorizonAlt(events.distanceAu),
                                     conditions = conditions,
+                                    aod550 = dailyAod,
+                                    liveCalibration = applicableCal,
+                                    wallClockHour = events.solarNoon,
                                 )
                                 currentCoroutineContext().ensureActive()
                                 val (xSun, ySun) = generateSunData(
@@ -281,6 +306,8 @@ class EphemerisRepository(
                                     zoneId = targetTime.zone,
                                     dailyOzone = dailyOzone,
                                     conditions = conditions,
+                                    aod550 = dailyAod,
+                                    liveCalibration = applicableCal,
                                 )
                                 SunDailyData(
                                     events = events,
@@ -353,24 +380,28 @@ class EphemerisRepository(
                     timeRepository.isAutoUpdateEnabled,
                     timeRepository.currentZoneId,
                     atmosphericConditionsFlow,
-                ) { coords, isAuto, zoneId, conditions ->
-                    LiveQueryParams(coords, isAuto, zoneId, conditions)
+                    liveCalibrationFlow,
+                ) { coords, isAuto, zoneId, conditions, liveCal ->
+                    LiveQueryParams(coords, isAuto, zoneId, conditions, liveCal)
                 }
-                    .flatMapLatest { (coords, isAuto, zoneId, conditions) ->
+                    .flatMapLatest { (coords, isAuto, zoneId, conditions, liveCal) ->
                         if (isAuto) {
                             flow {
                                 while (true) {
-                                    emit(Triple(coords, ZonedDateTime.now(zoneId), conditions))
+                                    emit(LiveEmission(coords, ZonedDateTime.now(zoneId), conditions, liveCal))
                                     delay(12.seconds)
                                 }
                             }
                         } else {
-                            timeRepository.currentTime.map { time -> Triple(coords, time, conditions) }
+                            timeRepository.currentTime.map { time ->
+                                LiveEmission(coords, time, conditions, null)
+                            }
                         }
                     }
                     .conflate()
-                    .collect { (coords, targetTime, conditions) ->
-                        val live = getLiveUpdates(targetTime, coords, conditions)
+                    .collect { (coords, targetTime, conditions, liveCal) ->
+                        val applicableCal = liveCal?.takeIf { it.appliesTo(targetTime.toLocalDate(), targetTime.zone) }
+                        val live = getLiveUpdates(targetTime, coords, conditions, applicableCal)
                         currentCoroutineContext().ensureActive()
                         _liveUpdates.value = live
                     }

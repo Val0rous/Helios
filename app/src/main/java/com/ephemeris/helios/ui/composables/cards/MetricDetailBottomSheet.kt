@@ -76,6 +76,7 @@ import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.IlluminationTimeframe
+import com.ephemeris.helios.utils.calc.LiveHourlyCalibration
 import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.MetricSeries
 import com.ephemeris.helios.utils.calc.MoonMetrics
@@ -218,6 +219,7 @@ fun MetricDetailPanel(
     initialColorTempMode: ColorTempMode = ColorTempMode.GLOBAL,
     initialMoonColorTempMode: MoonColorTempMode = MoonColorTempMode.PURKINJE,
     initialMoonDeclinationMode: MoonDeclinationMode = MoonDeclinationMode.GEOCENTRIC,
+    liveCalibration: LiveHourlyCalibration? = null,
 ) {
     val colors = LocalCustomColors.current
     val colorScheme = MaterialTheme.colorScheme
@@ -322,8 +324,24 @@ fun MetricDetailPanel(
                         )
                     }
                     Column {
+                        val activeLiveCalibration = remember(liveCalibration, currentTime) {
+                            liveCalibration?.takeIf {
+                                it.appliesTo(currentTime.toLocalDate(), currentTime.zone)
+                            }
+                        }
+                        val supportsLiveCalibration = detailType == MetricDetailType.SUN_UV_INDEX ||
+                            detailType == MetricDetailType.SUN_IRRADIANCE ||
+                            detailType == MetricDetailType.SUN_ILLUMINANCE
+                        val isUsingLiveDataForView = activeLiveCalibration != null &&
+                            (timeframe == DetailTimeframe.DAILY ||
+                                (detailType == MetricDetailType.SUN_IRRADIANCE && irrTab == IrradianceTab.SOLAR_PANEL))
+                        val headerTitle = if (supportsLiveCalibration && !isUsingLiveDataForView) {
+                            "${detailType.title} (Estimated)"
+                        } else {
+                            detailType.title
+                        }
                         Text(
-                            text = detailType.title,
+                            text = headerTitle,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onSurface,
@@ -536,6 +554,11 @@ fun MetricDetailPanel(
                     }
 
                     MetricDetailType.SUN_IRRADIANCE -> {
+                        val activeLiveCal = remember(liveCalibration, currentTime) {
+                            liveCalibration?.takeIf {
+                                it.appliesTo(currentTime.toLocalDate(), currentTime.zone)
+                            }
+                        }
                         val irrMode = when (irrTab) {
                             IrradianceTab.DIRECT -> IrradianceMode.DIRECT
                             IrradianceTab.GROUND -> IrradianceMode.GLOBAL
@@ -551,18 +574,25 @@ fun MetricDetailPanel(
                             currentTime.zone,
                             coordinates,
                             conditions,
+                            if (timeframe == DetailTimeframe.DAILY) activeLiveCal else null,
                         )
                         val stdTagged = rememberCachedAsync(
                             key = stdKey,
                             enabled = irrTab != IrradianceTab.SOLAR_PANEL,
                         ) {
                             if (timeframe == DetailTimeframe.DAILY) {
-                                YearlyChartEngine.computeDailySunIrradiance(currentTime, coordinates, irrMode, conditions)
+                                YearlyChartEngine.computeDailySunIrradiance(
+                                    currentTime = currentTime,
+                                    coordinates = coordinates,
+                                    mode = irrMode,
+                                    conditions = conditions,
+                                    liveCalibration = activeLiveCal,
+                                )
                             } else {
                                 YearlyChartEngine.computeYearlySunIrradiance(currentTime, coordinates, irrMode, irrYearlyStat, conditions)
                             }
                         }
-                        val panelKey = listOf(currentTime, coordinates, panelConfig, conditions)
+                        val panelKey = listOf(currentTime, coordinates, panelConfig, conditions, activeLiveCal)
                         val yieldResult = rememberCachedAsync(
                             key = panelKey,
                             enabled = irrTab == IrradianceTab.SOLAR_PANEL,
@@ -572,6 +602,7 @@ fun MetricDetailPanel(
                                 coordinates = coordinates,
                                 config = panelConfig,
                                 conditions = conditions,
+                                liveCalibration = activeLiveCal,
                             )
                         }?.value
 
@@ -659,6 +690,11 @@ fun MetricDetailPanel(
                     }
 
                     MetricDetailType.SUN_UV_INDEX -> {
+                        val activeLiveCal = remember(liveCalibration, currentTime) {
+                            liveCalibration?.takeIf {
+                                it.appliesTo(currentTime.toLocalDate(), currentTime.zone)
+                            }
+                        }
                         val uvKey = listOf(
                             timeframe,
                             uvBand,
@@ -666,10 +702,17 @@ fun MetricDetailPanel(
                             currentTime.zone,
                             coordinates,
                             conditions,
+                            if (timeframe == DetailTimeframe.DAILY) activeLiveCal else null,
                         )
                         val uvTagged = rememberCachedAsync(uvKey) {
                             if (timeframe == DetailTimeframe.DAILY) {
-                                YearlyChartEngine.computeDailyUvPair(currentTime, coordinates, uvBand, conditions)
+                                YearlyChartEngine.computeDailyUvPair(
+                                    currentTime = currentTime,
+                                    coordinates = coordinates,
+                                    band = uvBand,
+                                    conditions = conditions,
+                                    liveCalibration = activeLiveCal,
+                                )
                             } else {
                                 YearlyChartEngine.computeYearlyUvMaxPair(currentTime, coordinates, uvBand, conditions)
                             }
@@ -729,6 +772,11 @@ fun MetricDetailPanel(
                     }
 
                     MetricDetailType.SUN_ILLUMINANCE -> {
+                        val activeLiveCal = remember(liveCalibration, currentTime) {
+                            liveCalibration?.takeIf {
+                                it.appliesTo(currentTime.toLocalDate(), currentTime.zone)
+                            }
+                        }
                         val illumKey = listOf(
                             timeframe,
                             sunIllumMode,
@@ -736,10 +784,17 @@ fun MetricDetailPanel(
                             currentTime.zone,
                             coordinates,
                             conditions,
+                            if (timeframe == DetailTimeframe.DAILY) activeLiveCal else null,
                         )
                         val tagged = rememberCachedAsync(illumKey) {
                             if (timeframe == DetailTimeframe.DAILY) {
-                                YearlyChartEngine.computeDailySunIlluminance(currentTime, coordinates, sunIllumMode, conditions)
+                                YearlyChartEngine.computeDailySunIlluminance(
+                                    currentTime = currentTime,
+                                    coordinates = coordinates,
+                                    mode = sunIllumMode,
+                                    conditions = conditions,
+                                    liveCalibration = activeLiveCal,
+                                )
                             } else {
                                 YearlyChartEngine.computeYearlySunIlluminanceMax(currentTime, coordinates, sunIllumMode, conditions)
                             }

@@ -161,22 +161,17 @@ data class AtmosphericConditions(
     @get:DrawableRes
     val weatherIconRes: Int
         get() = when {
-            clampedCloudCover == 0 -> R.drawable.ic_clear_day
-            clampedCloudCover < 60 -> R.drawable.ic_partly_cloudy_day
-            clampedCloudCover < 85 -> R.drawable.ic_filter_drama
-            cloudType == CloudType.STORM_HEAVY -> R.drawable.ic_foggy
-            else -> R.drawable.ic_cloud
+            clampedCloudCover == 0 -> R.drawable.ic_weather_clear_day
+            clampedCloudCover < 25 -> R.drawable.ic_weather_mostly_clear_day
+            clampedCloudCover < 60 -> R.drawable.ic_weather_partly_cloudy_day
+            clampedCloudCover < 85 -> R.drawable.ic_weather_overcast_day
+            cloudType == CloudType.STORM_HEAVY -> R.drawable.ic_weather_thunderstorms_extreme
+            else -> R.drawable.ic_weather_overcast
         }
 
     @get:DrawableRes
     val weatherIconFilledRes: Int
-        get() = when {
-            clampedCloudCover == 0 -> R.drawable.ic_clear_day_filled
-            clampedCloudCover < 60 -> R.drawable.ic_partly_cloudy_day_filled
-            clampedCloudCover < 85 -> R.drawable.ic_filter_drama_filled
-            cloudType == CloudType.STORM_HEAVY -> R.drawable.ic_foggy_filled
-            else -> R.drawable.ic_cloud_filled
-        }
+        get() = weatherIconRes
 
     /** Expected transmittance of direct-beam solar/lunar radiation (`1.0` when clear). */
     fun directBeamTransmittance(): Double {

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set: Severe Thunderstorm -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Rear dark cumulonimbus -->
+    <group android:translateX="21" android:translateY="6.5" android:scaleX="0.78" android:scaleY="0.78">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#30263549"
+            android:strokeWidth="1.0">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="22" android:startY="0" android:endX="22" android:endY="28">
+                    <item android:offset="0" android:color="#FF788CA8" />
+                    <item android:offset="1" android:color="#FF3D4E68" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Foreground heavy storm cloud -->
+    <group android:translateX="7" android:translateY="12.5" android:scaleX="0.98" android:scaleY="0.98">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#3A2F3F57"
+            android:strokeWidth="0.9">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="22" android:startY="0" android:endX="22" android:endY="28">
+                    <item android:offset="0" android:color="#FF9FB1CA" />
+                    <item android:offset="0.52" android:color="#FF7388A8" />
+                    <item android:offset="1" android:color="#FF4E6282" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Bold lightning bolt -->
+    <path
+        android:pathData="M34.5,33 L24,47.5 L31,47.5 L26.5,60.5 L41,43.5 L33.5,43.5 Z"
+        android:strokeColor="#48B85A00"
+        android:strokeWidth="0.6"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="32.5" android:startY="33" android:endX="32.5" android:endY="60.5">
+                <item android:offset="0" android:color="#FFFFEE75" />
+                <item android:offset="0.55" android:color="#FFFFB71B" />
+                <item android:offset="1" android:color="#FFF07B00" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

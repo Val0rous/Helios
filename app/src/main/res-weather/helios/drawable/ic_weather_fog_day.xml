@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set: Fog (Day) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Sun partially veiled behind fog bank -->
+    <path
+        android:pathData="M15.5,24a16.5,16.5 0 1,0 33,0a16.5,16.5 0 1,0 -33,0z"
+        android:fillColor="#24FFAE00" />
+    <path
+        android:pathData="M19.5,24a12.5,12.5 0 1,0 25,0a12.5,12.5 0 1,0 -25,0z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="23" android:startY="12" android:endX="41" android:endY="36">
+                <item android:offset="0" android:color="#FFFFE469" />
+                <item android:offset="0.55" android:color="#FFFFB422" />
+                <item android:offset="1" android:color="#FFF27D0C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Layered fog bands -->
+    <path android:pathData="M10,30.5 L49,30.5 A3,3 0 0,1 49,36.5 L10,36.5 A3,3 0 0,1 10,30.5 Z"
+        android:strokeColor="#28647A96"
+        android:strokeWidth="0.6">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="7" android:startY="33.5" android:endX="52" android:endY="33.5">
+                <item android:offset="0" android:color="#FFC3D2E5" />
+                <item android:offset="0.5" android:color="#FFE8F0FA" />
+                <item android:offset="1" android:color="#FFA6B9D2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M16,40.5 L54,40.5 A3,3 0 0,1 54,46.5 L16,46.5 A3,3 0 0,1 16,40.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="13" android:startY="43.5" android:endX="57" android:endY="43.5">
+                <item android:offset="0" android:color="#FF9FB3CC" />
+                <item android:offset="0.5" android:color="#FFC9D8EA" />
+                <item android:offset="1" android:color="#FF8DA3BF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M11,50 L45,50 A2.75,2.75 0 0,1 45,55.5 L11,55.5 A2.75,2.75 0 0,1 11,50 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="8" android:startY="52.75" android:endX="48" android:endY="52.75">
+                <item android:offset="0" android:color="#FF889EB9" />
+                <item android:offset="0.5" android:color="#FFB3C5DC" />
+                <item android:offset="1" android:color="#FF788FAD" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

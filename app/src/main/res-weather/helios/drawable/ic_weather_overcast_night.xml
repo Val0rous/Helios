@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set: Mostly Cloudy (Night) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Small crescent moon peeking upper-left behind heavy cloud layers -->
+    <path
+        android:pathData="M16.72,10.00 A10.5,10.5 0 1,0 26.70,22.98 A8.19,8.19 0 0,1 16.72,10.00 Z"
+        android:strokeColor="#284A63B8"
+        android:strokeWidth="0.6">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="8"
+                android:startY="11"
+                android:endX="24"
+                android:endY="30">
+                <item android:offset="0" android:color="#FFD3E1FE" />
+                <item android:offset="0.55" android:color="#FF8DA7F0" />
+                <item android:offset="1" android:color="#FF5F7CD8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Rear slate cloud layer -->
+    <group android:translateX="21" android:translateY="15" android:scaleX="0.82" android:scaleY="0.82">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#304A5E78"
+            android:strokeWidth="1.0">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="22"
+                    android:startY="0"
+                    android:endX="22"
+                    android:endY="28">
+                    <item android:offset="0" android:color="#FFC3D2E5" />
+                    <item android:offset="0.55" android:color="#FF9FB2CC" />
+                    <item android:offset="1" android:color="#FF7F95B3" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Large foreground cloud layer -->
+    <group android:translateX="7" android:translateY="25" android:scaleX="1.02" android:scaleY="1.02">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#38647A96"
+            android:strokeWidth="0.9">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="22"
+                    android:startY="0"
+                    android:endX="22"
+                    android:endY="28">
+                    <item android:offset="0" android:color="#FFF0F5FC" />
+                    <item android:offset="0.6" android:color="#FFD1DFEF" />
+                    <item android:offset="1" android:color="#FFAFC3DC" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

@@ -99,6 +99,7 @@ class ExposureActivity : ComponentActivity() {
             val weatherState by vm.weatherState.collectAsStateWithLifecycle()
             val isLiveWeatherApplied by vm.isLiveWeatherApplied.collectAsStateWithLifecycle()
             val isLiveWeatherPausedByTimeMachine by vm.isLiveWeatherPausedByTimeMachine.collectAsStateWithLifecycle()
+            val liveHourlyCalibration by vm.liveHourlyCalibration.collectAsStateWithLifecycle()
 
             val exposureUiState by exposureVm.uiState.collectAsStateWithLifecycle()
             val timerRuntime by exposureVm.timerRuntime.collectAsStateWithLifecycle()
@@ -321,6 +322,7 @@ class ExposureActivity : ComponentActivity() {
                                                 PrefMoonDeclinationMode.GEOCENTRIC -> YearlyChartEngine.MoonDeclinationMode.GEOCENTRIC
                                                 PrefMoonDeclinationMode.TOPOCENTRIC -> YearlyChartEngine.MoonDeclinationMode.TOPOCENTRIC
                                             },
+                                            liveCalibration = liveHourlyCalibration,
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }

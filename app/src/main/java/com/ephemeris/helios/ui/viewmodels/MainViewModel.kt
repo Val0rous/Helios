@@ -12,6 +12,7 @@ import com.ephemeris.helios.data.WeatherState
 import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.LocationStatus
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.calc.LiveHourlyCalibration
 import com.ephemeris.helios.utils.datastore.AppSettings
 import com.ephemeris.helios.utils.datastore.CoordinateFormat
 import com.ephemeris.helios.utils.datastore.MeasurementUnitSystem
@@ -54,6 +55,7 @@ class MainViewModel(
     val effectiveAtmosphericConditions: StateFlow<AtmosphericConditions> = weatherRepository.effectiveAtmosphericConditions
     val isLiveWeatherApplied: StateFlow<Boolean> = weatherRepository.isLiveWeatherApplied
     val isLiveWeatherPausedByTimeMachine: StateFlow<Boolean> = weatherRepository.isLiveWeatherPausedByTimeMachine
+    val liveHourlyCalibration: StateFlow<LiveHourlyCalibration?> = weatherRepository.liveHourlyCalibration
 
     val appSettings: StateFlow<AppSettings> = settingsDataStore.settingsFlow
         .stateIn(

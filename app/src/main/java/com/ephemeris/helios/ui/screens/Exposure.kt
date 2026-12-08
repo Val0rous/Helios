@@ -395,6 +395,15 @@ fun ExposureProfileBottomSheet(
                 containerColor = cardContainerColor,
             )
 
+            VitaminDGoalCard(
+                goalIu = ui.vitaminDGoalIu,
+                expanded = ui.vitaminDGoalExpanded,
+                onToggleExpand = { viewModel.setVitaminDGoalExpanded(!ui.vitaminDGoalExpanded) },
+                onGoalChange = viewModel::setVitaminDGoalIu,
+                horizontalPadding = 0.dp,
+                containerColor = cardContainerColor,
+            )
+
             SpfCard(
                 spf = ui.spf,
                 activity = ui.activity,
@@ -413,15 +422,6 @@ fun ExposureProfileBottomSheet(
                 onToggleExpand = { viewModel.setCoverageExpanded(!ui.coverageExpanded) },
                 onSelectClothing = viewModel::setClothing,
                 onToggleAccessory = viewModel::toggleAccessory,
-                horizontalPadding = 0.dp,
-                containerColor = cardContainerColor,
-            )
-
-            VitaminDGoalCard(
-                goalIu = ui.vitaminDGoalIu,
-                expanded = ui.vitaminDGoalExpanded,
-                onToggleExpand = { viewModel.setVitaminDGoalExpanded(!ui.vitaminDGoalExpanded) },
-                onGoalChange = viewModel::setVitaminDGoalIu,
                 horizontalPadding = 0.dp,
                 containerColor = cardContainerColor,
             )
@@ -1467,8 +1467,8 @@ private fun ForecastHourColumn(
             Icon(
                 painter = painterResource(id = iconRes),
                 contentDescription = slot.conditionText,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
+                tint = Color.Unspecified,
+                modifier = Modifier.size(28.dp),
             )
             Text(
                 text = "$tempVal°",

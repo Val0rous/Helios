@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -201,6 +202,17 @@ internal fun WeatherBottomSheetContent(
                     },
                     label = "weatherHeaderBadgeContent",
                 )
+                val liveCurrent = if (isLiveWeatherApplied) weatherState.snapshotOrNull?.current else null
+                val headerIconRes = if (liveCurrent != null) {
+                    WeatherApiClient.iconResForCondition(
+                        conditionCode = liveCurrent.conditionCode,
+                        isDay = liveCurrent.isDay,
+                        cloudCoverPercent = liveCurrent.cloudCoverPercent,
+                    )
+                } else {
+                    displayedSky.weatherIconFilledRes
+                }
+                val headerIconDescription = liveCurrent?.conditionText ?: displayedSky.skyConditionLabel
                 Surface(
                     color = badgeContainer,
                     contentColor = badgeContent,
@@ -209,7 +221,7 @@ internal fun WeatherBottomSheetContent(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         AnimatedContent(
-                            targetState = displayedSky.weatherIconFilledRes,
+                            targetState = headerIconRes,
                             transitionSpec = {
                                 fadeIn(tween(150)).togetherWith(fadeOut(tween(120)))
                             },
@@ -217,8 +229,9 @@ internal fun WeatherBottomSheetContent(
                         ) { iconRes ->
                             Icon(
                                 painter = painterResource(id = iconRes),
-                                contentDescription = displayedSky.skyConditionLabel,
-                                modifier = Modifier.size(24.dp),
+                                contentDescription = headerIconDescription,
+                                tint = Color.Unspecified,
+                                modifier = Modifier.size(36.dp),
                             )
                         }
                     }
@@ -754,8 +767,8 @@ private fun LiveWeatherSettingsCard(
                             Icon(
                                 painter = painterResource(id = iconRes),
                                 contentDescription = snapshot.current.conditionText,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
+                                tint = Color.Unspecified,
+                                modifier = Modifier.size(32.dp),
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -982,3 +995,89 @@ private fun WeatherBottomSheetCustomPreview() {
         }
     }
 }
+
+@Preview(name = "Helios Icons Light", showBackground = true, widthDp = 420)
+@Preview(name = "Helios Icons Dark", showBackground = true, widthDp = 420, uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun WeatherIconGalleryPreview() {
+    val icons = listOf(
+        "Clear D" to R.drawable.ic_weather_clear_day,
+        "M.Clear D" to R.drawable.ic_weather_mostly_clear_day,
+        "Partly D" to R.drawable.ic_weather_partly_cloudy_day,
+        "M.Cloudy D" to R.drawable.ic_weather_overcast_day,
+        "Overcast" to R.drawable.ic_weather_overcast,
+        "Clear N" to R.drawable.ic_weather_clear_night,
+        "M.Clear N" to R.drawable.ic_weather_mostly_clear_night,
+        "Partly N" to R.drawable.ic_weather_partly_cloudy_night,
+        "M.Cloudy N" to R.drawable.ic_weather_overcast_night,
+        "Mist" to R.drawable.ic_weather_mist,
+        "Fog D" to R.drawable.ic_weather_fog_day,
+        "Fog N" to R.drawable.ic_weather_fog_night,
+        "Drizzle" to R.drawable.ic_weather_drizzle,
+        "Rain D" to R.drawable.ic_weather_partly_cloudy_day_rain,
+        "Rain N" to R.drawable.ic_weather_partly_cloudy_night_rain,
+        "Rain" to R.drawable.ic_weather_rain,
+        "H.Rain" to R.drawable.ic_weather_extreme_rain,
+        "Snow D" to R.drawable.ic_weather_partly_cloudy_day_snow,
+        "Snow N" to R.drawable.ic_weather_partly_cloudy_night_snow,
+        "Snow" to R.drawable.ic_weather_snow,
+        "H.Snow" to R.drawable.ic_weather_extreme_snow,
+        "Sleet" to R.drawable.ic_weather_sleet,
+        "Hail" to R.drawable.ic_weather_hail,
+        "Storm D" to R.drawable.ic_weather_thunderstorms_day,
+        "Storm N" to R.drawable.ic_weather_thunderstorms_night,
+        "StmRain D" to R.drawable.ic_weather_thunderstorms_day_rain,
+        "StmRain N" to R.drawable.ic_weather_thunderstorms_night_rain,
+        "StmSnow D" to R.drawable.ic_weather_thunderstorms_day_snow,
+        "StmSnow N" to R.drawable.ic_weather_thunderstorms_night_snow,
+        "Storm X" to R.drawable.ic_weather_thunderstorms_extreme,
+        "StmRain X" to R.drawable.ic_weather_thunderstorms_extreme_rain,
+        "StmSnow X" to R.drawable.ic_weather_thunderstorms_extreme_snow,
+    )
+    HeliosTheme(dynamicColor = false) {
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                icons.chunked(5).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        row.forEach { (label, res) ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = res),
+                                        contentDescription = label,
+                                        tint = Color.Unspecified,
+                                        modifier = Modifier.size(36.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        repeat(5 - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

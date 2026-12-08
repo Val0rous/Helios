@@ -118,13 +118,6 @@ object WeatherApiClient {
         1237, 1240, 1243, 1249, 1252, 1255, 1258, 1261, 1264, // Showers / Ice
     )
 
-    private val SNOW_CODES = setOf(
-        1066, 1069, 1072, 1114, 1117, 1204, 1207, 1210, 1213, 1216, 1219,
-        1222, 1225, 1237, 1249, 1252, 1255, 1258, 1261, 1264, 1279, 1282,
-    )
-
-    private val FOG_CODES = setOf(1030, 1135, 1147)
-
     /**
      * Infers Helios [CloudType] optical thickness from WeatherAPI condition codes & telemetry.
      */
@@ -144,19 +137,53 @@ object WeatherApiClient {
     }
 
     /**
-     * Maps WeatherAPI condition codes to crisp native Helios drawable icons.
+     * Maps all 48 WeatherAPI condition codes (day & night) to full-color Helios weather VectorDrawables.
      */
     @DrawableRes
-    fun iconResForCondition(conditionCode: Int, isDay: Boolean, cloudCoverPercent: Int): Int = when {
-        conditionCode in SNOW_CODES -> R.drawable.ic_snowflake
-        conditionCode in FOG_CODES -> R.drawable.ic_foggy
-        conditionCode in STORM_CODES -> R.drawable.ic_foggy_filled
-        conditionCode == 1000 -> if (isDay) R.drawable.ic_clear_day else R.drawable.ic_bedtime
-        conditionCode == 1003 -> if (isDay) R.drawable.ic_partly_cloudy_day else R.drawable.ic_partly_cloudy_night
-        conditionCode == 1006 -> R.drawable.ic_filter_drama
-        conditionCode == 1009 || cloudCoverPercent >= 80 -> R.drawable.ic_cloud
-        cloudCoverPercent >= 25 -> if (isDay) R.drawable.ic_partly_cloudy_day else R.drawable.ic_partly_cloudy_night
-        else -> if (isDay) R.drawable.ic_clear_day else R.drawable.ic_bedtime
+    fun iconResForCondition(conditionCode: Int, isDay: Boolean, cloudCoverPercent: Int): Int = when (conditionCode) {
+        1000 -> if (isDay) R.drawable.ic_weather_clear_day else R.drawable.ic_weather_clear_night
+        1003 -> if (isDay) R.drawable.ic_weather_partly_cloudy_day else R.drawable.ic_weather_partly_cloudy_night
+        1006 -> if (isDay) R.drawable.ic_weather_overcast_day else R.drawable.ic_weather_overcast_night
+        1009 -> R.drawable.ic_weather_overcast
+        1030 -> R.drawable.ic_weather_mist
+        1135, 1147 -> if (isDay) R.drawable.ic_weather_fog_day else R.drawable.ic_weather_fog_night
+        1063, 1180, 1240 -> if (isDay) {
+            R.drawable.ic_weather_partly_cloudy_day_rain
+        } else {
+            R.drawable.ic_weather_partly_cloudy_night_rain
+        }
+        1072, 1150, 1153, 1168, 1171 -> R.drawable.ic_weather_drizzle
+        1183, 1186, 1189, 1198 -> R.drawable.ic_weather_rain
+        1192, 1195, 1201, 1243, 1246 -> R.drawable.ic_weather_extreme_rain
+        1066, 1210, 1216, 1255 -> if (isDay) {
+            R.drawable.ic_weather_partly_cloudy_day_snow
+        } else {
+            R.drawable.ic_weather_partly_cloudy_night_snow
+        }
+        1213, 1219, 1222, 1258 -> R.drawable.ic_weather_snow
+        1114, 1117, 1225 -> R.drawable.ic_weather_extreme_snow
+        1069, 1204, 1207, 1249, 1252 -> R.drawable.ic_weather_sleet
+        1237, 1261, 1264 -> R.drawable.ic_weather_hail
+        1087 -> if (isDay) R.drawable.ic_weather_thunderstorms_day else R.drawable.ic_weather_thunderstorms_night
+        1273 -> if (isDay) {
+            R.drawable.ic_weather_thunderstorms_day_rain
+        } else {
+            R.drawable.ic_weather_thunderstorms_night_rain
+        }
+        1276 -> R.drawable.ic_weather_thunderstorms_extreme_rain
+        1279 -> if (isDay) {
+            R.drawable.ic_weather_thunderstorms_day_snow
+        } else {
+            R.drawable.ic_weather_thunderstorms_night_snow
+        }
+        1282 -> R.drawable.ic_weather_thunderstorms_extreme_snow
+        else -> when {
+            cloudCoverPercent >= 85 -> R.drawable.ic_weather_overcast
+            cloudCoverPercent >= 60 -> if (isDay) R.drawable.ic_weather_overcast_day else R.drawable.ic_weather_overcast_night
+            cloudCoverPercent >= 25 -> if (isDay) R.drawable.ic_weather_partly_cloudy_day else R.drawable.ic_weather_partly_cloudy_night
+            cloudCoverPercent > 0 -> if (isDay) R.drawable.ic_weather_mostly_clear_day else R.drawable.ic_weather_mostly_clear_night
+            else -> if (isDay) R.drawable.ic_weather_clear_day else R.drawable.ic_weather_clear_night
+        }
     }
 
     internal fun parseForecastJson(

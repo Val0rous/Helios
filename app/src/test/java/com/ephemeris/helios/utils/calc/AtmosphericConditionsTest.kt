@@ -181,22 +181,22 @@ class AtmosphericConditionsTest {
 
     @Test
     fun weatherIconsAndLabels_trackCloudCoverAndStormType() {
-        assertEquals(R.drawable.ic_clear_day, AtmosphericConditions(0).weatherIconRes)
+        assertEquals(R.drawable.ic_weather_clear_day, AtmosphericConditions(0).weatherIconRes)
         assertEquals("Clear", AtmosphericConditions(0).skyConditionLabel)
 
-        assertEquals(R.drawable.ic_partly_cloudy_day, AtmosphericConditions(15).weatherIconRes)
+        assertEquals(R.drawable.ic_weather_mostly_clear_day, AtmosphericConditions(15).weatherIconRes)
         assertEquals("Mostly Clear", AtmosphericConditions(15).skyConditionLabel)
 
-        assertEquals(R.drawable.ic_partly_cloudy_day, AtmosphericConditions(45).weatherIconRes)
+        assertEquals(R.drawable.ic_weather_partly_cloudy_day, AtmosphericConditions(45).weatherIconRes)
         assertEquals("Partly Cloudy", AtmosphericConditions(45).skyConditionLabel)
 
-        assertEquals(R.drawable.ic_filter_drama, AtmosphericConditions(75).weatherIconRes)
+        assertEquals(R.drawable.ic_weather_overcast_day, AtmosphericConditions(75).weatherIconRes)
         assertEquals("Mostly Cloudy", AtmosphericConditions(75).skyConditionLabel)
 
-        assertEquals(R.drawable.ic_cloud, AtmosphericConditions(95, CloudType.LOW_THICK).weatherIconRes)
+        assertEquals(R.drawable.ic_weather_overcast, AtmosphericConditions(95, CloudType.LOW_THICK).weatherIconRes)
         assertEquals("Overcast", AtmosphericConditions(95, CloudType.LOW_THICK).skyConditionLabel)
 
-        assertEquals(R.drawable.ic_foggy, AtmosphericConditions(95, CloudType.STORM_HEAVY).weatherIconRes)
+        assertEquals(R.drawable.ic_weather_thunderstorms_extreme, AtmosphericConditions(95, CloudType.STORM_HEAVY).weatherIconRes)
         assertEquals("Stormy", AtmosphericConditions(95, CloudType.STORM_HEAVY).skyConditionLabel)
     }
 }

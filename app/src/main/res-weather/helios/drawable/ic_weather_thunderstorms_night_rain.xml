@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set: Thunderstorm with Rain (Night) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Peeking crescent moon -->
+    <path
+        android:pathData="M18.24,7.00 A11,11 0 1,0 28.69,20.59 A8.58,8.58 0 0,1 18.24,7.00 Z"
+        android:strokeColor="#284A63B8"
+        android:strokeWidth="0.6">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="9" android:startY="8" android:endX="26" android:endY="28">
+                <item android:offset="0" android:color="#FFD3E1FE" />
+                <item android:offset="0.55" android:color="#FF8DA7F0" />
+                <item android:offset="1" android:color="#FF5F7CD8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Storm cloud -->
+    <group android:translateX="13.5" android:translateY="14.5" android:scaleX="0.95" android:scaleY="0.95">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#3A425673"
+            android:strokeWidth="0.95">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="22" android:startY="0" android:endX="22" android:endY="28">
+                    <item android:offset="0" android:color="#FFB8C8DE" />
+                    <item android:offset="0.55" android:color="#FF8DA2BF" />
+                    <item android:offset="1" android:color="#FF687E9E" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Flanking rain droplets -->
+    <group android:translateX="21" android:translateY="49.5" android:rotation="18" android:scaleX="0.82" android:scaleY="0.82">
+        <path android:pathData="M0,-5.5 C2.4,-2.0 3.2,0.5 3.2,2.2 A3.2,3.2 0 1,1 -3.2,2.2 C-3.2,0.5 -2.4,-2.0 0,-5.5 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="-5.5" android:endX="0" android:endY="5.4">
+                    <item android:offset="0" android:color="#FF60C3FF" />
+                    <item android:offset="1" android:color="#FF1E7EE0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <group android:translateX="47" android:translateY="49.5" android:rotation="18" android:scaleX="0.82" android:scaleY="0.82">
+        <path android:pathData="M0,-5.5 C2.4,-2.0 3.2,0.5 3.2,2.2 A3.2,3.2 0 1,1 -3.2,2.2 C-3.2,0.5 -2.4,-2.0 0,-5.5 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="-5.5" android:endX="0" android:endY="5.4">
+                    <item android:offset="0" android:color="#FF60C3FF" />
+                    <item android:offset="1" android:color="#FF1E7EE0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Center lightning bolt -->
+    <path
+        android:pathData="M36,34 L27,47 L33,47 L29.5,59 L42,43.5 L35.5,43.5 Z"
+        android:strokeColor="#48B85A00"
+        android:strokeWidth="0.6"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="34.5" android:startY="34" android:endX="34.5" android:endY="59">
+                <item android:offset="0" android:color="#FFFFEE75" />
+                <item android:offset="0.55" android:color="#FFFFB71B" />
+                <item android:offset="1" android:color="#FFF07B00" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

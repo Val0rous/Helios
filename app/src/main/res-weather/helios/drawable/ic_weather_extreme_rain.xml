@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set: Heavy Rain -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Rear dark storm cloud -->
+    <group android:translateX="21" android:translateY="6.5" android:scaleX="0.78" android:scaleY="0.78">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#30324258"
+            android:strokeWidth="1.0">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="22" android:startY="0" android:endX="22" android:endY="28">
+                    <item android:offset="0" android:color="#FF8699B5" />
+                    <item android:offset="1" android:color="#FF4C5E7A" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Foreground heavy rain cloud -->
+    <group android:translateX="7" android:translateY="12.5" android:scaleX="0.98" android:scaleY="0.98">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#383F526D"
+            android:strokeWidth="0.9">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="22" android:startY="0" android:endX="22" android:endY="28">
+                    <item android:offset="0" android:color="#FFB1C2D9" />
+                    <item android:offset="0.55" android:color="#FF879CB9" />
+                    <item android:offset="1" android:color="#FF637898" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Four dense angled downpour streaks -->
+    <path android:pathData="M18.5,43.5 L14.5,53.5" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeColor="#FF2E90EE" />
+    <path android:pathData="M28.5,44.5 L23.5,57.5" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeColor="#FF1B77D8" />
+    <path android:pathData="M38.5,43.5 L34.5,53.5" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeColor="#FF2E90EE" />
+    <path android:pathData="M48.5,44.5 L43.5,57.5" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeColor="#FF1B77D8" />
+</vector>

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Helios Weather Icon Set: Cloudy / Overcast -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Upper-right deeper overcast rear cloud -->
+    <group android:translateX="19.5" android:translateY="13" android:scaleX="0.88" android:scaleY="0.88">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#30485C75"
+            android:strokeWidth="1.0">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="22"
+                    android:startY="0"
+                    android:endX="22"
+                    android:endY="28">
+                    <item android:offset="0" android:color="#FFB6C7DC" />
+                    <item android:offset="0.55" android:color="#FF91A6C2" />
+                    <item android:offset="1" android:color="#FF7288A8" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Primary overcast foreground cloud -->
+    <group android:translateX="5.5" android:translateY="22.5" android:scaleX="1.06" android:scaleY="1.06">
+        <path
+            android:pathData="M10.5,28 A10.5,10.5 0 1,1 14.0,7.6 A12.5,12.5 0 0,1 37.92,11.05 A8.5,8.5 0 0,1 37.0,28 Z"
+            android:strokeColor="#3A5F7591"
+            android:strokeWidth="0.9">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="22"
+                    android:startY="0"
+                    android:endX="22"
+                    android:endY="28">
+                    <item android:offset="0" android:color="#FFE8EFF9" />
+                    <item android:offset="0.58" android:color="#FFC6D6EA" />
+                    <item android:offset="1" android:color="#FFA2B7D3" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

@@ -20,6 +20,7 @@ import com.ephemeris.helios.utils.calc.CoverageSummary
 import com.ephemeris.helios.utils.calc.ExposureEngine
 import com.ephemeris.helios.utils.calc.FitzpatrickSkinType
 import com.ephemeris.helios.utils.calc.HorizontalSunAlignment
+import com.ephemeris.helios.utils.calc.LiveHourlyCalibration
 import com.ephemeris.helios.utils.calc.OutdoorActivity
 import com.ephemeris.helios.utils.calc.ProtectionAccessory
 import com.ephemeris.helios.utils.calc.RotationTimerMode
@@ -90,6 +91,7 @@ private data class BurnCacheKey(
     val minuteEpoch: Long,
     val coords: Coordinates,
     val conditions: AtmosphericConditions,
+    val liveCalibration: LiveHourlyCalibration?,
     val skinType: FitzpatrickSkinType,
     val medMultiplier: Double,
     val spf: SpfOption,
@@ -100,6 +102,7 @@ private data class TanningCacheKey(
     val minuteEpoch: Long,
     val coords: Coordinates,
     val conditions: AtmosphericConditions,
+    val liveCalibration: LiveHourlyCalibration?,
     val skinType: FitzpatrickSkinType,
     val medMultiplier: Double,
     val spf: SpfOption,
@@ -110,6 +113,7 @@ private data class VitaminDCacheKey(
     val minuteEpoch: Long,
     val coords: Coordinates,
     val conditions: AtmosphericConditions,
+    val liveCalibration: LiveHourlyCalibration?,
     val skinType: FitzpatrickSkinType,
     val spf: SpfOption,
     val exposedPercent: Int,
@@ -121,6 +125,7 @@ private data class ScheduleCacheKey(
     val minuteEpoch: Long,
     val coords: Coordinates,
     val conditions: AtmosphericConditions,
+    val liveCalibration: LiveHourlyCalibration?,
     val skinType: FitzpatrickSkinType,
     val medMultiplier: Double,
     val spf: SpfOption,
@@ -131,6 +136,7 @@ private data class TimerVitDCacheKey(
     val minuteEpoch: Long,
     val coords: Coordinates,
     val conditions: AtmosphericConditions,
+    val liveCalibration: LiveHourlyCalibration?,
     val skinType: FitzpatrickSkinType,
     val spf: SpfOption,
     val exposedPercent: Int,
@@ -142,6 +148,7 @@ private data class WeatherStatusBundle(
     val weatherState: WeatherState,
     val isLiveApplied: Boolean,
     val isPausedByTimeMachine: Boolean,
+    val liveCalibration: LiveHourlyCalibration?,
 )
 
 private data class EphemerisTimeBundle(
@@ -199,8 +206,9 @@ class ExposureViewModel(
         weatherRepository.weatherState,
         weatherRepository.isLiveWeatherApplied,
         weatherRepository.isLiveWeatherPausedByTimeMachine,
-    ) { conditions, state, applied, paused ->
-        WeatherStatusBundle(conditions, state, applied, paused)
+        weatherRepository.liveHourlyCalibration,
+    ) { conditions, state, applied, paused, liveCal ->
+        WeatherStatusBundle(conditions, state, applied, paused, liveCal)
     }
 
     val uiState: StateFlow<ExposureUiState?> = combine(
@@ -411,10 +419,14 @@ class ExposureViewModel(
         )
 
         val minuteBucket = eph.currentTime.toEpochSecond() / 60L
+        val liveCal = weather.liveCalibration?.takeIf {
+            it.appliesTo(eph.currentTime.toLocalDate(), eph.currentTime.zone)
+        }
         val burnKey = BurnCacheKey(
             minuteEpoch = minuteBucket,
             coords = coords,
             conditions = weather.effectiveConditions,
+            liveCalibration = liveCal,
             skinType = settings.exposureSkinType,
             medMultiplier = settings.exposureMedMultiplier,
             spf = settings.exposureSpf,
@@ -432,6 +444,7 @@ class ExposureViewModel(
                 activity = settings.exposureActivity,
                 currentUviOverride = sun.metrics.uvIntensity,
                 medMultiplier = settings.exposureMedMultiplier,
+                liveCalibration = liveCal,
             ).also {
                 cachedBurnKey = burnKey
                 cachedBurnValue = it
@@ -442,6 +455,7 @@ class ExposureViewModel(
             minuteEpoch = minuteBucket,
             coords = coords,
             conditions = weather.effectiveConditions,
+            liveCalibration = liveCal,
             skinType = settings.exposureSkinType,
             medMultiplier = settings.exposureMedMultiplier,
             spf = settings.exposureSpf,
@@ -459,6 +473,7 @@ class ExposureViewModel(
                 currentUviOverride = sun.metrics.uvIntensity,
                 selectedFraction = timerCfg.targetTanningFraction,
                 medMultiplier = settings.exposureMedMultiplier,
+                liveCalibration = liveCal,
             ).also {
                 cachedTanningKey = tanningKey
                 cachedTanningValue = it
@@ -474,6 +489,7 @@ class ExposureViewModel(
             minuteEpoch = minuteBucket,
             coords = coords,
             conditions = weather.effectiveConditions,
+            liveCalibration = liveCal,
             skinType = settings.exposureSkinType,
             spf = settings.exposureSpf,
             exposedPercent = coverage.exposedPercent,
@@ -492,6 +508,7 @@ class ExposureViewModel(
                 exposedPercent = coverage.exposedPercent,
                 goalIu = settings.exposureVitaminDGoalIu,
                 protectedBurnMinutes = burnEstimate.protectedMinutes,
+                liveCalibration = liveCal,
             ).also {
                 cachedVitaminDKey = vitDKey
                 cachedVitaminDValue = it
@@ -512,6 +529,7 @@ class ExposureViewModel(
             minuteEpoch = minuteBucket,
             coords = coords,
             conditions = weather.effectiveConditions,
+            liveCalibration = liveCal,
             skinType = settings.exposureSkinType,
             medMultiplier = settings.exposureMedMultiplier,
             spf = settings.exposureSpf,
@@ -536,6 +554,7 @@ class ExposureViewModel(
                 targetMedFraction = dynamicTargetFraction,
                 medMultiplier = settings.exposureMedMultiplier,
                 breakAfterEachMinutes = if (timerCfg.breakEnabled) timerCfg.breakMinutes else 0,
+                liveCalibration = liveCal,
             ).also {
                 cachedScheduleKey = schedKey
                 cachedScheduleValue = it
@@ -547,6 +566,7 @@ class ExposureViewModel(
             minuteEpoch = minuteBucket,
             coords = coords,
             conditions = weather.effectiveConditions,
+            liveCalibration = liveCal,
             skinType = settings.exposureSkinType,
             spf = settings.exposureSpf,
             exposedPercent = coverage.exposedPercent,
@@ -563,6 +583,7 @@ class ExposureViewModel(
                 skinType = settings.exposureSkinType,
                 spf = settings.exposureSpf,
                 exposedPercent = coverage.exposedPercent,
+                liveCalibration = liveCal,
             ).also {
                 cachedTimerVitDKey = timerVitDKey
                 cachedTimerVitDValue = it
