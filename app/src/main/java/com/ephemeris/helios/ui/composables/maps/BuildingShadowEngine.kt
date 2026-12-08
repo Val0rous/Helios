@@ -52,14 +52,17 @@ internal data class ShadowGeoOffset(
 )
 
 /**
- * Pure-Kotlin geometry math for projecting 3D building cast shadows onto the ground plane at low
- * solar altitudes (0°–18°), where Mapbox's native CSM shadow map clips.
+ * Pure-Kotlin geometry math for projecting 3D building cast shadows onto the ground plane across
+ * all daytime solar altitudes down to sunrise/sunset (`0°`), clipping smoothly to the overlay
+ * bitmap bounds with zero additional GPU cost.
  */
 internal object BuildingShadowMath {
     const val MIN_ZOOM_FOR_BUILDING_SHADOWS = 13.5
     const val METERS_PER_DEGREE_LAT = 111_320.0
-    const val MIN_PROJECTION_ALTITUDE_DEG = 0.75
-    const val MAX_SHADOW_LENGTH_METERS = 550.0
+    // Allow shadows to stretch continuously all the way to geometric sunrise/sunset (0°),
+    // only clamping at 0.08° (~716× height) to avoid infinite Skia path coordinates.
+    const val MIN_PROJECTION_ALTITUDE_DEG = 0.08
+    const val MAX_SHADOW_LENGTH_METERS = 4_000.0
 
     /**
      * Computes the geographic offset `(dLng, dLat)` of the shadow cast by a point at

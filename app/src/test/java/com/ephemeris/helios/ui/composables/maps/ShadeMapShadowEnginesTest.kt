@@ -264,21 +264,297 @@ class ShadeMapShadowEnginesTest {
         assertTrue("Expected zero patchwork shadows on ±2.5m noisy flat ground at 3°", mask.all { it == 0f })
     }
 
+    @Test
+    fun terrainShadow_twoByTwoSunQuadrantMatchesThreeByThreeAcrossAllOctants() {
+        val tileSize = 32
+        val grid3 = tileSize * 3
+        val grid2 = tileSize * 2
+        // Create varied mountainous terrain across a 3×3 tile block
+        val full3x3 = FloatArray(grid3 * grid3) { idx ->
+            val r = idx / grid3
+            val c = idx % grid3
+            val peak1 = (800f - kotlin.math.hypot((c - 20f), (r - 22f)) * 28f).coerceAtLeast(0f)
+            val peak2 = (950f - kotlin.math.hypot((c - 74f), (r - 18f)) * 30f).coerceAtLeast(0f)
+            val peak3 = (720f - kotlin.math.hypot((c - 78f), (r - 76f)) * 25f).coerceAtLeast(0f)
+            val peak4 = (880f - kotlin.math.hypot((c - 16f), (r - 74f)) * 26f).coerceAtLeast(0f)
+            maxOf(peak1, peak2, peak3, peak4)
+        }
+
+        val azimuths = doubleArrayOf(22.0, 67.0, 112.0, 157.0, 202.0, 247.0, 292.0, 337.0)
+        for (az in azimuths) {
+            val mask3x3 = TerrainShadowMath.computeShadowMask(
+                paddedElevations = full3x3,
+                tileSize = tileSize,
+                padding = tileSize,
+                metersPerPixel = 50.0,
+                sunAzimuthDeg = az,
+                sunAltitudeDeg = 12.0,
+                applyEarthCurvature = true,
+            )
+
+            val q = TerrainShadowMath.computeSunQuadrant(az)
+            val colBase = if (q.sunTileDx < 0) 0 else tileSize
+            val rowBase = if (q.sunTileDy < 0) 0 else tileSize
+            val sub2x2 = FloatArray(grid2 * grid2)
+            for (r in 0 until grid2) {
+                System.arraycopy(full3x3, (rowBase + r) * grid3 + colBase, sub2x2, r * grid2, grid2)
+            }
+
+            val mask2x2 = TerrainShadowMath.computeShadowMask(
+                elevations = sub2x2,
+                gridWidth = grid2,
+                gridHeight = grid2,
+                tileSize = tileSize,
+                outColStart = q.outColStart(tileSize),
+                outRowStart = q.outRowStart(tileSize),
+                metersPerPixel = 50.0,
+                sunAzimuthDeg = az,
+                sunAltitudeDeg = 12.0,
+                applyEarthCurvature = true,
+            )
+
+            for (i in mask3x3.indices) {
+                // Identical to within < 0.001 (less than 0.25/255 alpha step) across all 8 octants
+                assertEquals("Mismatch at az=$az° pixel=$i", mask3x3[i], mask2x2[i], 1e-3f)
+            }
+        }
+    }
+
+    @Test
+    fun terrainShadow_keepsLengtheningBelowHalfDegreeDownToSunrise() {
+        val tileSize = 64
+        val padding = 64
+        val gridSize = tileSize + 2 * padding
+        val metersPerPixel = 200.0
+        val elevations = FloatArray(gridSize * gridSize)
+
+        // 80m ridge on East side of center tile:
+        // At 0.7° -> shadow length ≈ 6,548 m (~33 px, halfway across the 64px tile)
+        // At 0.1° -> shadow length ≈ 45,836 m (sweeps completely across the 64px tile)
+        val peakCol = padding + tileSize - 4
+        for (row in 0 until gridSize) {
+            elevations[row * gridSize + peakCol] = 80f
+        }
+
+        val mask07 = TerrainShadowMath.computeShadowMask(
+            paddedElevations = elevations,
+            tileSize = tileSize,
+            padding = padding,
+            metersPerPixel = metersPerPixel,
+            sunAzimuthDeg = 90.0,
+            sunAltitudeDeg = 0.7,
+            applyEarthCurvature = false,
+        )
+        val mask01 = TerrainShadowMath.computeShadowMask(
+            paddedElevations = elevations,
+            tileSize = tileSize,
+            padding = padding,
+            metersPerPixel = metersPerPixel,
+            sunAzimuthDeg = 90.0,
+            sunAltitudeDeg = 0.1,
+            applyEarthCurvature = false,
+        )
+
+        val shadowed07 = mask07.count { it > 0.5f }
+        val shadowed01 = mask01.count { it > 0.5f }
+        assertTrue(
+            "Expected terrain shadow at 0.1° ($shadowed01 px) to extend farther than at 0.7° ($shadowed07 px)",
+            shadowed01 > shadowed07,
+        )
+    }
+
+    @Test
+    fun demDiskCache_quantizesElevationsToHalfMeterAndRoundTrips() {
+        val sample = floatArrayOf(-430.5f, 0f, 3715.0f, 8848.5f, 123.4f)
+        val encoded = DemTileDiskCache.encodeHalfMeterShorts(sample)
+        val decoded = DemTileDiskCache.decodeHalfMeterShorts(encoded, sample.size)
+        for (i in sample.indices) {
+            assertEquals(sample[i], decoded[i], 0.26f)
+        }
+    }
+
+    @Test
+    fun coarseHorizon_distanceTrackedCurvedEarthMatchesAnalyticalFormula() {
+        val gridW = 160
+        val gridH = 32
+        val metersPerPixel = 1000.0 // 1 km/px
+        val elevations = FloatArray(gridW * gridH)
+
+        // 3,715m Teide-like ridge running N-S at col = 140
+        val peakCol = 140
+        val peakHeight = 3715f
+        for (r in 0 until gridH) {
+            elevations[r * gridW + peakCol] = peakHeight
+        }
+
+        val altDeg = 0.5
+        val field = TerrainShadowMath.computeHorizonField(
+            elevations = elevations,
+            gridWidth = gridW,
+            gridHeight = gridH,
+            metersPerPixel = metersPerPixel,
+            sunAzimuthDeg = 90.0, // Sun due East -> sweeps West (decreasing col)
+            sunAltitudeDeg = altDeg,
+            applyEarthCurvature = true,
+        )
+
+        val midRow = gridH / 2
+        val tanAlt = tan(Math.toRadians(altDeg))
+        for (distKm in intArrayOf(40, 80, 120)) {
+            val col = peakCol - distKm
+            val dMeters = distKm * 1000.0
+            val expectedH = (
+                peakHeight - dMeters * tanAlt -
+                    (dMeters * dMeters) / (2.0 * TerrainShadowMath.EFFECTIVE_EARTH_RADIUS_M)
+                ).toFloat()
+            val idx = midRow * gridW + col
+            assertEquals("Curved-Earth ray height mismatch at ${distKm}km", expectedH, field.horizonH[idx], 0.5f)
+            assertEquals("Tracked occluder distance mismatch at ${distKm}km", dMeters.toFloat(), field.horizonDist[idx], 1.0f)
+        }
+    }
+
+    @Test
+    fun coarseHorizon_castsContinuousShadowOntoFlatOceanTileFarDownwindOfPeakWithoutSunwardLeak() {
+        val tileSize = 32
+        val coarseGridSize = tileSize * 2
+        val fineGridSize = tileSize * 2
+        val fineZ = 12
+        val coarseZ = 8 // scale = 16 -> 1 coarse tile = 16 fine tiles (~138 km at Tenerife)
+        val scale = 1 shl (fineZ - coarseZ)
+
+        // Tenerife area at z=12: fine tile (1856, 1711) -> coarse (116, 106)
+        val cx = 116
+        val cy = 106
+        val sunAz = 90.0 // Sun due East -> shadow casts West; dxPair=(0,1), dyPair=(-1,0)
+        val sunAlt = 1.0
+        val quadrant = TerrainShadowMath.computeSunQuadrant(sunAz)
+
+        // Coarse 2×2 covers cx=116..117 (cols 0..63), cy=105..106 (rows 0..63).
+        // Put a 3,715m Mount Teide massif in the eastern half of coarse tile 116 (cols 24..28, rows 44..52).
+        val coarseElev = FloatArray(coarseGridSize * coarseGridSize)
+        for (r in 44..52) {
+            for (c in 24..28) {
+                coarseElev[r * coarseGridSize + c] = 3715f
+            }
+        }
+        val coarseMpp = TerrainShadowMath.tileMetersPerPixel(coarseZ, cy, tileSize)
+        val coarseField = TerrainShadowMath.computeHorizonField(
+            elevations = coarseElev,
+            gridWidth = coarseGridSize,
+            gridHeight = coarseGridSize,
+            metersPerPixel = coarseMpp,
+            sunAzimuthDeg = sunAz,
+            sunAltitudeDeg = sunAlt,
+            applyEarthCurvature = true,
+        )
+
+        // 1) Pick a completely flat ocean fine tile FAR WEST (downwind) of Teide:
+        //    fineX = cx*16 + 4 (= coarse col 8..10, ~6 fine tiles / ~50 km west of Teide!)
+        //    fineY = cy*16 + 8 (= coarse row 48, directly aligned with Teide's latitude)
+        val downwindFineX = cx * scale + 4
+        val downwindFineY = cy * scale + 8
+        val flatOceanFine = FloatArray(fineGridSize * fineGridSize) // 0m everywhere!
+        val fineMpp = TerrainShadowMath.tileMetersPerPixel(fineZ, downwindFineY, tileSize)
+
+        val unseededMask = TerrainShadowMath.computeShadowMask(
+            elevations = flatOceanFine,
+            gridWidth = fineGridSize,
+            gridHeight = fineGridSize,
+            tileSize = tileSize,
+            outColStart = quadrant.outColStart(tileSize),
+            outRowStart = quadrant.outRowStart(tileSize),
+            metersPerPixel = fineMpp,
+            sunAzimuthDeg = sunAz,
+            sunAltitudeDeg = sunAlt,
+            applyEarthCurvature = true,
+            coarseSeed = null,
+        )
+        assertTrue("Unseeded flat ocean tile should have zero shadow (the old cutoff)", unseededMask.all { it == 0f })
+
+        val downwindSeed = TerrainShadowMath.buildCoarseHorizonSeed(
+            fineZ = fineZ,
+            fineX = downwindFineX,
+            fineY = downwindFineY,
+            coarseZ = coarseZ,
+            quadrant = quadrant,
+            field = coarseField,
+            tileSize = tileSize,
+        )
+        val seededMask = TerrainShadowMath.computeShadowMask(
+            elevations = flatOceanFine,
+            gridWidth = fineGridSize,
+            gridHeight = fineGridSize,
+            tileSize = tileSize,
+            outColStart = quadrant.outColStart(tileSize),
+            outRowStart = quadrant.outRowStart(tileSize),
+            metersPerPixel = fineMpp,
+            sunAzimuthDeg = sunAz,
+            sunAltitudeDeg = sunAlt,
+            applyEarthCurvature = true,
+            coarseSeed = downwindSeed,
+        )
+        val centerPixel = seededMask[(tileSize / 2) * tileSize + (tileSize / 2)]
+        assertTrue(
+            "Seeded flat ocean tile ~50 km downwind of 3,715m peak must be deeply shadowed (was $centerPixel)",
+            centerPixel > 0.9f,
+        )
+
+        // 2) Pick a flat ocean fine tile EAST (sunward) of Teide: fineX = cx*16 + 15 (= coarse col 30..32)
+        val sunwardFineX = cx * scale + 15
+        val sunwardSeed = TerrainShadowMath.buildCoarseHorizonSeed(
+            fineZ = fineZ,
+            fineX = sunwardFineX,
+            fineY = downwindFineY,
+            coarseZ = coarseZ,
+            quadrant = quadrant,
+            field = coarseField,
+            tileSize = tileSize,
+        )
+        val sunwardMask = TerrainShadowMath.computeShadowMask(
+            elevations = flatOceanFine,
+            gridWidth = fineGridSize,
+            gridHeight = fineGridSize,
+            tileSize = tileSize,
+            outColStart = quadrant.outColStart(tileSize),
+            outRowStart = quadrant.outRowStart(tileSize),
+            metersPerPixel = fineMpp,
+            sunAzimuthDeg = sunAz,
+            sunAltitudeDeg = sunAlt,
+            applyEarthCurvature = true,
+            coarseSeed = sunwardSeed,
+        )
+        assertTrue("Sunward ocean tile east of peak must remain 100% sunlit", sunwardMask.all { it == 0f })
+    }
+
+    @Test
+    fun coarseHorizon_selectsOptimalZoomByAltitudeAndSkipsHighSun() {
+        // Tenerife at z=12 (28.3°N -> fine tile width ≈ 8.6 km)
+        val yTenerife = 1711
+        assertEquals(null, TerrainShadowMath.selectCoarseHorizonZoom(12, yTenerife, sunAltitudeDeg = 50.0))
+        assertEquals(null, TerrainShadowMath.selectCoarseHorizonZoom(12, yTenerife, sunAltitudeDeg = -2.0))
+        assertEquals(10, TerrainShadowMath.selectCoarseHorizonZoom(12, yTenerife, sunAltitudeDeg = 10.0))
+        assertEquals(8, TerrainShadowMath.selectCoarseHorizonZoom(12, yTenerife, sunAltitudeDeg = 2.0))
+        assertEquals(7, TerrainShadowMath.selectCoarseHorizonZoom(12, yTenerife, sunAltitudeDeg = 0.2))
+    }
+
     // --- BuildingShadowMath tests ---
 
     @Test
-    fun buildingShadow_stretchesContinuouslyBelow15DegreesDownToHorizon() {
+    fun buildingShadow_stretchesContinuouslyBelowOneDegreeDownToHorizon() {
         val height = 20.0
         val lat = 45.0
 
         val at15 = BuildingShadowMath.projectShadowOffset(height, lat, sunAzimuthDeg = 270.0, sunAltitudeDeg = 15.0)
         val at5 = BuildingShadowMath.projectShadowOffset(height, lat, sunAzimuthDeg = 270.0, sunAltitudeDeg = 5.0)
-        val at2 = BuildingShadowMath.projectShadowOffset(height, lat, sunAzimuthDeg = 270.0, sunAltitudeDeg = 2.0)
+        val at07 = BuildingShadowMath.projectShadowOffset(height, lat, sunAzimuthDeg = 270.0, sunAltitudeDeg = 0.7)
+        val at03 = BuildingShadowMath.projectShadowOffset(height, lat, sunAzimuthDeg = 270.0, sunAltitudeDeg = 0.3)
 
-        // Exact lengths = h / tan(alt)
+        // Exact lengths = h / tan(alt) all the way below 0.7° down to sunrise/sunset
         assertEquals(height / tan(Math.toRadians(15.0)), at15.lengthMeters, 1e-3)
         assertEquals(height / tan(Math.toRadians(5.0)), at5.lengthMeters, 1e-3)
-        assertEquals(BuildingShadowMath.MAX_SHADOW_LENGTH_METERS, at2.lengthMeters, 1e-3) // 20/tan(2°) = 572.7m -> capped at 550m
+        assertEquals(height / tan(Math.toRadians(0.7)), at07.lengthMeters, 1e-3)
+        assertEquals(height / tan(Math.toRadians(0.3)), at03.lengthMeters, 1e-3)
+        assertTrue("Shadow at 0.3° must stretch farther than at 0.7°", at03.lengthMeters > at07.lengthMeters)
 
         // Sun in West (270°) -> shadow stretches EAST (dLng > 0, dLat ≈ 0)
         assertTrue(at5.dLng > at15.dLng)

@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -85,6 +86,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -190,9 +192,10 @@ fun FullscreenShadeMap(
     val latestSolarPosition by rememberUpdatedState(currentSolarPosition)
     var isProgrammaticMove by remember { mutableStateOf(false) }
 
-    // Shadow engines & active state
+    // Shadow engines & active state (shared provider preserves RAM + disk DEM caches across visits)
+    val appCacheDir = LocalContext.current.applicationContext.cacheDir
     val engineScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
-    val terrainShadowProvider = remember { TerrainShadowTileProvider() }
+    val terrainShadowProvider = remember(appCacheDir) { TerrainShadowTileProvider.getShared(appCacheDir) }
     val buildingShadowRenderer = remember { BuildingShadowRenderer() }
     val activeTerrainTiles = remember { ConcurrentHashMap<CanonicalTileID, CustomRasterSourceTileStatus>() }
     val pendingTileJobs = remember { ConcurrentHashMap<CanonicalTileID, Job>() }
@@ -214,7 +217,6 @@ fun FullscreenShadeMap(
             engineScope.cancel()
             activeTerrainTiles.clear()
             pendingTileJobs.clear()
-            terrainShadowProvider.clear()
             buildingShadowRenderer.dispose()
         }
     }
@@ -337,28 +339,60 @@ fun FullscreenShadeMap(
             }
         }
 
-        // 3. Recompute active terrain cast-shadow tiles on CPU (hits RAM DEM cache during scrubbing!)
+        // 3. Recompute active REQUIRED terrain cast-shadow tiles only (skip off-screen OPTIONAL tiles)
         val sunMovedEnough = lastTerrainSunAz.isNaN() ||
             abs(solar.azimuth - lastTerrainSunAz) >= 0.08 ||
             abs(solar.altitude - lastTerrainSunAlt) >= 0.05
-        if (sunMovedEnough && activeTerrainTiles.isNotEmpty()) {
-            val tilesSnapshot = activeTerrainTiles.keys.toList()
+        val requiredTiles = activeTerrainTiles.entries
+            .asSequence()
+            .filter { it.value == CustomRasterSourceTileStatus.REQUIRED }
+            .map { it.key }
+            .toList()
+        if (sunMovedEnough && requiredTiles.isNotEmpty()) {
             val shadowColorArgb = lighting.terrainShadowColor.toArgb()
-            val tileData = withContext(Dispatchers.Default) {
-                tilesSnapshot.map { tileId ->
-                    async {
-                        val image = terrainShadowProvider.renderShadowTile(
-                            tileId = tileId,
-                            sunAzimuthDeg = solar.azimuth,
-                            sunAltitudeDeg = solar.altitude,
-                            shadowColorArgb = shadowColorArgb,
-                        )
-                        CustomRasterSourceTileData(tileId, image)
-                    }
-                }.awaitAll()
+            val allWarmInRam = requiredTiles.all { tileId ->
+                terrainShadowProvider.isQuadrantWarmInRam(tileId, solar.azimuth, solar.altitude)
             }
-            if (style.isValid() && tileData.isNotEmpty()) {
-                style.setStyleCustomRasterSourceTileData(TERRAIN_SHADOW_SOURCE_ID, tileData)
+            if (allWarmInRam) {
+                // Fast tear-free atomic batch when DEM quadrants are already hot in RAM
+                val tileData = withContext(Dispatchers.Default) {
+                    requiredTiles.map { tileId ->
+                        async {
+                            val image = terrainShadowProvider.renderShadowTile(
+                                tileId = tileId,
+                                sunAzimuthDeg = solar.azimuth,
+                                sunAltitudeDeg = solar.altitude,
+                                shadowColorArgb = shadowColorArgb,
+                            )
+                            CustomRasterSourceTileData(tileId, image)
+                        }
+                    }.awaitAll()
+                }
+                if (style.isValid() && tileData.isNotEmpty()) {
+                    style.setStyleCustomRasterSourceTileData(TERRAIN_SHADOW_SOURCE_ID, tileData)
+                    lastTerrainSunAz = solar.azimuth
+                    lastTerrainSunAlt = solar.altitude
+                }
+            } else {
+                // Cold load / new sun quadrant: stream each tile progressively as soon as it finishes
+                coroutineScope {
+                    for (tileId in requiredTiles) {
+                        launch {
+                            val image = terrainShadowProvider.renderShadowTile(
+                                tileId = tileId,
+                                sunAzimuthDeg = solar.azimuth,
+                                sunAltitudeDeg = solar.altitude,
+                                shadowColorArgb = shadowColorArgb,
+                            )
+                            if (style.isValid() && activeTerrainTiles[tileId] == CustomRasterSourceTileStatus.REQUIRED) {
+                                style.setStyleCustomRasterSourceTileData(
+                                    TERRAIN_SHADOW_SOURCE_ID,
+                                    listOf(CustomRasterSourceTileData(tileId, image)),
+                                )
+                            }
+                        }
+                    }
+                }
                 lastTerrainSunAz = solar.azimuth
                 lastTerrainSunAlt = solar.altitude
             }
@@ -453,9 +487,19 @@ fun FullscreenShadeMap(
                                 activeTerrainTiles.remove(tileId)
                                 pendingTileJobs.remove(tileId)?.cancel()
                             }
-                            CustomRasterSourceTileStatus.REQUIRED,
                             CustomRasterSourceTileStatus.OPTIONAL -> {
-                                activeTerrainTiles[tileId] = status
+                                // Track status but skip off-screen prefetch work so REQUIRED visible
+                                // tiles get 100% of HTTP/2 bandwidth and CPU cores immediately.
+                                val prev = activeTerrainTiles.put(tileId, status)
+                                if (prev != CustomRasterSourceTileStatus.REQUIRED) {
+                                    pendingTileJobs.remove(tileId)?.cancel()
+                                }
+                            }
+                            CustomRasterSourceTileStatus.REQUIRED -> {
+                                val prev = activeTerrainTiles.put(tileId, status)
+                                if (prev == CustomRasterSourceTileStatus.REQUIRED && pendingTileJobs.containsKey(tileId)) {
+                                    return@CustomRasterSourceTileStatusChangedCallback
+                                }
                                 pendingTileJobs.remove(tileId)?.cancel()
                                 val job = engineScope.launch {
                                     val solar = latestSolarPosition
@@ -466,7 +510,7 @@ fun FullscreenShadeMap(
                                         sunAltitudeDeg = solar.altitude,
                                         shadowColorArgb = lighting.terrainShadowColor.toArgb(),
                                     )
-                                    if (style.isValid() && activeTerrainTiles.containsKey(tileId)) {
+                                    if (style.isValid() && activeTerrainTiles[tileId] == CustomRasterSourceTileStatus.REQUIRED) {
                                         style.setStyleCustomRasterSourceTileData(
                                             TERRAIN_SHADOW_SOURCE_ID,
                                             listOf(CustomRasterSourceTileData(tileId, image)),

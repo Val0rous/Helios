@@ -119,6 +119,7 @@ dependencies {
     implementation(libs.play.integrity)
     implementation(libs.material.icons.extended)
     implementation(libs.bundles.mapbox)
+    implementation(libs.okhttp)
     implementation(platform(libs.koin.bom))
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)

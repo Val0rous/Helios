@@ -25,6 +25,7 @@ secretsPlugin = "2.0.1"
 maps-utils = "7.0.0"
 mapbox = "11.22.0"
 koin-bom = "4.2.2"
+okhttp = "5.5.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -67,6 +68,7 @@ material-icons-extended = { group = "androidx.compose.material", name = "materia
 
 mapbox-compose = { group = "com.mapbox.extension", name = "maps-compose-ndk27", version.ref = "mapbox" }
 mapbox-core = { group = "com.mapbox.maps", name = "android-ndk27", version.ref = "mapbox" }
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
