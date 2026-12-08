@@ -347,15 +347,8 @@ class ExposureViewModel(
         }
     }
 
-    fun setBreakEnabled(enabled: Boolean) {
-        exposureSessionRepository.resetForTimerConfigChange()
-        viewModelScope.launch {
-            settingsDataStore.setExposureBreakEnabled(enabled)
-        }
-    }
-
     fun setBreakMinutes(minutes: Int) {
-        val clamped = minutes.coerceIn(1, 180)
+        val clamped = minutes.coerceIn(0, 180)
         exposureSessionRepository.resetForTimerConfigChange()
         viewModelScope.launch {
             settingsDataStore.setExposureBreakMinutes(clamped)

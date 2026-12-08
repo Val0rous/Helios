@@ -431,9 +431,10 @@ class SettingsDataStore(private val context: Context) {
                 },
                 exposureTanningTargetFraction = preferences[exposureTanningTargetFractionKey]
                     ?.coerceIn(0.25, 1.0),
-                exposureBreakEnabled = preferences[exposureBreakEnabledKey] ?: false,
+                exposureBreakEnabled = (preferences[exposureBreakEnabledKey] ?: false) &&
+                    ((preferences[exposureBreakMinutesKey] ?: 4) > 0),
                 exposureBreakMinutes = (preferences[exposureBreakMinutesKey] ?: 4)
-                    .coerceIn(1, 180),
+                    .coerceIn(0, 180),
                 exposureSkinTypeExpanded = preferences[exposureSkinTypeExpandedKey] ?: true,
                 exposureSpfExpanded = preferences[exposureSpfExpandedKey] ?: true,
                 exposureCoverageExpanded = preferences[exposureCoverageExpandedKey] ?: true,
@@ -651,15 +652,11 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
-    suspend fun setExposureBreakEnabled(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[exposureBreakEnabledKey] = enabled
-        }
-    }
-
     suspend fun setExposureBreakMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(0, 180)
         context.dataStore.edit { preferences ->
-            preferences[exposureBreakMinutesKey] = minutes.coerceIn(1, 180)
+            preferences[exposureBreakMinutesKey] = clamped
+            preferences[exposureBreakEnabledKey] = clamped > 0
         }
     }
 

@@ -72,7 +72,6 @@ import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButtonDefaults
@@ -158,9 +157,6 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val FIXED_TIMER_PRESETS = listOf(10, 15, 20, 30)
-private val BREAK_TIMER_PRESETS = listOf(3, 4, 5, 10, 15)
 
 @Composable
 fun ExposureScreen(
@@ -293,7 +289,6 @@ fun ExposureScreen(
                     onAlignmentChange = viewModel::setHorizontalAlignment,
                     onFixedMinutesChange = viewModel::setFixedMinutes,
                     onTanningTargetFractionChange = viewModel::setTanningTargetFraction,
-                    onBreakEnabledChange = viewModel::setBreakEnabled,
                     onBreakMinutesChange = viewModel::setBreakMinutes,
                     onTogglePosition = viewModel::togglePosition,
                     onMoveUp = viewModel::movePositionUp,
@@ -2668,13 +2663,13 @@ private fun SunbathingTimerCard(
     onAlignmentChange: (HorizontalSunAlignment) -> Unit,
     onFixedMinutesChange: (Int) -> Unit,
     onTanningTargetFractionChange: (Double) -> Unit,
-    onBreakEnabledChange: (Boolean) -> Unit,
     onBreakMinutesChange: (Int) -> Unit,
     onTogglePosition: (SunbathingPosition) -> Unit,
     onMoveUp: (SunbathingPosition) -> Unit,
     onMoveDown: (SunbathingPosition) -> Unit,
 ) {
     val activeSchedule = runtime.activeSchedule ?: previewSchedule
+    val effectiveBreakMinutes = if (config.breakEnabled) config.breakMinutes else 0
     val segmentsByPosition = remember(activeSchedule) {
         activeSchedule.segments
             .filter { !it.isBreak && it.position != null }
@@ -2813,75 +2808,56 @@ private fun SunbathingTimerCard(
             }
 
             // Interval / Minimum window duration controls paired directly with collapsible Tanning Window
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (config.mode == RotationTimerMode.FIXED) {
+                        "Interval per position"
+                    } else {
+                        "Minimum window per position"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = if (config.mode == RotationTimerMode.FIXED) {
-                            "Interval per position"
-                        } else {
-                            "Minimum window per position"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    FilledTonalIconButton(
+                        onClick = { onFixedMinutesChange(config.fixedMinutesPerSegment - 5) },
+                        enabled = config.fixedMinutesPerSegment > 5,
+                        modifier = Modifier.size(30.dp),
                     ) {
-                        FilledTonalIconButton(
-                            onClick = { onFixedMinutesChange(config.fixedMinutesPerSegment - 5) },
-                            enabled = config.fixedMinutesPerSegment > 5,
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Remove,
-                                contentDescription = "Decrease interval",
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        Text(
-                            text = "${config.fixedMinutesPerSegment} min",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontFamily = GoogleSansFlexRounded,
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "Decrease interval",
+                            modifier = Modifier.size(16.dp),
                         )
-                        FilledTonalIconButton(
-                            onClick = { onFixedMinutesChange(config.fixedMinutesPerSegment + 5) },
-                            enabled = config.fixedMinutesPerSegment < 60,
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Increase interval",
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
                     }
-                }
-
-                SegmentedButtonRow(
-                    items = FIXED_TIMER_PRESETS,
-                    selectedItem = config.fixedMinutesPerSegment,
-                    onSelect = onFixedMinutesChange,
-                ) { preset, selected ->
                     Text(
-                        text = "${preset}m",
-                        style = MaterialTheme.typography.labelMedium.copy(
+                        text = "${config.fixedMinutesPerSegment} min",
+                        style = MaterialTheme.typography.titleSmall.copy(
                             fontFamily = GoogleSansFlexRounded,
+                            fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum",
                         ),
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
+                    FilledTonalIconButton(
+                        onClick = { onFixedMinutesChange(config.fixedMinutesPerSegment + 5) },
+                        enabled = config.fixedMinutesPerSegment < 60,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Increase interval",
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
 
@@ -2895,114 +2871,78 @@ private fun SunbathingTimerCard(
                 onSelectTanningFraction = onTanningTargetFractionChange,
             )
 
-            // Optional break after each rotation sequence item
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Break after each position",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Shade, water & reapply pause between rotations",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
-                        checked = config.breakEnabled,
-                        onCheckedChange = onBreakEnabledChange,
+            // Optional break after each rotation sequence item (0 = off)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Break after each position",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Shade, water & reapply pause between rotations",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-
-                AnimatedVisibility(visible = config.breakEnabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "Break length",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                FilledTonalIconButton(
-                                    onClick = { onBreakMinutesChange(config.breakMinutes - 1) },
-                                    enabled = config.breakMinutes > 1,
-                                    modifier = Modifier.size(30.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Remove,
-                                        contentDescription = "Decrease break",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                                Surface(
-                                    onClick = { showCustomBreakDialog = true },
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shape = CircleShape,
-                                ) {
-                                    Text(
-                                        text = "${config.breakMinutes} min",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontFamily = GoogleSansFlexRounded,
-                                            fontWeight = FontWeight.Bold,
-                                            fontFeatureSettings = "tnum",
-                                        ),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
-                                FilledTonalIconButton(
-                                    onClick = { onBreakMinutesChange(config.breakMinutes + 1) },
-                                    enabled = config.breakMinutes < 180,
-                                    modifier = Modifier.size(30.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = "Increase break",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        SegmentedButtonRow(
-                            items = BREAK_TIMER_PRESETS,
-                            selectedItem = config.breakMinutes,
-                            onSelect = onBreakMinutesChange,
-                        ) { preset, selected ->
-                            Text(
-                                text = "${preset}m",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = GoogleSansFlexRounded,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalIconButton(
+                        onClick = { onBreakMinutesChange(effectiveBreakMinutes - 1) },
+                        enabled = effectiveBreakMinutes > 0,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "Decrease break",
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Surface(
+                        onClick = { showCustomBreakDialog = true },
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = if (effectiveBreakMinutes == 0) "Off" else "$effectiveBreakMinutes min",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = GoogleSansFlexRounded,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = if (effectiveBreakMinutes == 0) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                    FilledTonalIconButton(
+                        onClick = { onBreakMinutesChange(effectiveBreakMinutes + 1) },
+                        enabled = effectiveBreakMinutes < 180,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Increase break",
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
 
             if (showCustomBreakDialog) {
                 CustomBreakDurationDialog(
-                    initialMinutes = config.breakMinutes,
+                    initialMinutes = effectiveBreakMinutes,
                     onDismiss = { showCustomBreakDialog = false },
                     onConfirm = { mins ->
                         showCustomBreakDialog = false
@@ -3417,7 +3357,7 @@ private fun CustomBreakDurationDialog(
 ) {
     var text by remember(initialMinutes) { mutableStateOf(initialMinutes.toString()) }
     val parsed = text.trim().toIntOrNull()
-    val isValid = parsed != null && parsed in 1..180
+    val isValid = parsed != null && parsed in 0..180
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -3431,7 +3371,7 @@ private fun CustomBreakDurationDialog(
                     }
                 },
                 singleLine = true,
-                label = { Text("Minutes (1–180)") },
+                label = { Text("Minutes (0–180, 0 = off)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 isError = text.isNotEmpty() && !isValid,
                 modifier = Modifier.fillMaxWidth(),
