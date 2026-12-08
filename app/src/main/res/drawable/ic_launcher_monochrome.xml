@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Central solar orb (within 66dp adaptive safe zone) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,42.8 A11.2,11.2 0 1,0 54,65.2 A11.2,11.2 0 1,0 54,42.8 Z" />
+
+    <!-- 4 cardinal major compass rays (N, E, S, W) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,25.5 L56.2,39.4 L51.8,39.4 Z M54,82.5 L51.8,68.6 L56.2,68.6 Z M25.5,54 L39.4,51.8 L39.4,56.2 Z M82.5,54 L68.6,56.2 L68.6,51.8 Z" />
+
+    <!-- 4 diagonal major compass rays (NE, SE, SW, NW) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="45">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,26.8 L56.0,39.5 L52.0,39.5 Z M54,81.2 L52.0,68.5 L56.0,68.5 Z M26.8,54 L39.5,52.0 L39.5,56.0 Z M81.2,54 L68.5,56.0 L68.5,52.0 Z" />
+    </group>
+
+    <!-- 8 minor sunburst rays (22.5 deg offsets) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="22.5">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,31.2 L55.4,39.6 L52.6,39.6 Z M54,76.8 L52.6,68.4 L55.4,68.4 Z M31.2,54 L39.6,52.6 L39.6,55.4 Z M76.8,54 L68.4,55.4 L68.4,52.6 Z" />
+    </group>
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="67.5">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,31.2 L55.4,39.6 L52.6,39.6 Z M54,76.8 L52.6,68.4 L55.4,68.4 Z M31.2,54 L39.6,52.6 L39.6,55.4 Z M76.8,54 L68.4,55.4 L68.4,52.6 Z" />
+    </group>
+</vector>
