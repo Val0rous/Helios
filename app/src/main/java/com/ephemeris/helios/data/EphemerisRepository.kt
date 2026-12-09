@@ -222,7 +222,11 @@ class EphemerisRepository(
                     liveCalibrationFlow,
                 ) { coords, time, conditions, lightPrefs, liveCal ->
                     val applicableCal = liveCal?.takeIf { it.appliesTo(time.toLocalDate(), time.zone) }
-                    DailyQueryParams(coords, time, conditions, lightPrefs, applicableCal)
+                    // While live hourly calibration is active for today, keep the daily bundle's
+                    // static conditions anchored to snapshot current conditions so scrubbing the
+                    // TimeMachine hour slider across today never recomputes 1,441 daily chart points.
+                    val dailyConditions = applicableCal?.currentConditions ?: conditions
+                    DailyQueryParams(coords, time, dailyConditions, lightPrefs, applicableCal)
                 }
                     .distinctUntilChanged { old, new ->
                         old.coords == new.coords &&
@@ -394,7 +398,7 @@ class EphemerisRepository(
                             }
                         } else {
                             timeRepository.currentTime.map { time ->
-                                LiveEmission(coords, time, conditions, null)
+                                LiveEmission(coords, time, conditions, liveCal)
                             }
                         }
                     }

@@ -17,6 +17,8 @@ object SunMetrics {
 
     /** Global-mean 550 nm Aerosol Optical Depth implicitly assumed by KNMI TEMIS & Meinel clear-sky baselines. */
     const val DEFAULT_AOD_550 = 0.15
+    /** Standard mid-latitude column precipitable water vapor (cm) implicitly assumed by Meinel clear-sky baseline. */
+    const val BASELINE_PWV_CM = 1.5
     private const val AEROSOL_SCALE_HEIGHT = 2000.0
     private const val UV_AOD_EXTINCTION = 0.30
     private const val BROADBAND_BEAM_AOD_COEFF = 0.78
@@ -155,6 +157,45 @@ object SunMetrics {
         if (rawDelta == 0.0) return 0.0
         val altScale = exp(-observerAltitudeMeters.coerceAtLeast(-500.0) / AEROSOL_SCALE_HEIGHT)
         return rawDelta * altScale
+    }
+
+    /**
+     * Estimates total column precipitable water vapor (cm) from surface temperature (°C) and
+     * relative humidity (%) using Magnus saturation vapor pressure + Prata (1996) QJRMS scaling.
+     * Standard mid-latitude reference (~15°C, 55% RH) yields ~1.5 cm ([BASELINE_PWV_CM]).
+     */
+    fun estimatePrecipitableWaterCm(tempC: Double, humidityPercent: Int): Double {
+        if (!tempC.isFinite()) return BASELINE_PWV_CM
+        val t = tempC.coerceIn(-60.0, 60.0)
+        val rh = humidityPercent.coerceIn(0, 100) / 100.0
+        val esHpa = 6.1094 * exp((17.625 * t) / (t + 243.04))
+        val eHpa = rh * esHpa
+        val tempK = t + 273.15
+        return ((46.5 * eHpa) / tempK).coerceIn(0.15, 7.5)
+    }
+
+    /**
+     * Lacis & Hansen (1974) broadband near-infrared solar water-vapor absorptance along optical
+     * water path `u = pwvCm * airMass` (cm).
+     */
+    private fun waterVaporAbsorptance(opticalPathCm: Double): Double {
+        val u = opticalPathCm.coerceAtLeast(0.0)
+        return (2.9 * u) / ((1.0 + 141.5 * u).pow(0.635) + 5.925 * u)
+    }
+
+    /**
+     * Broadband solar irradiance transmittance ratio for precipitable water vapor [pwvCm] relative
+     * to [BASELINE_PWV_CM] (`1.5 cm`). Applied exclusively to broadband W/m² (water vapor absorbs
+     * near-infrared radiation while remaining virtually transparent across visible lux and UV).
+     * Strictly `1.0` at [BASELINE_PWV_CM].
+     */
+    fun waterVaporBroadbandRatio(pwvCm: Double, relativeAirMass: Double): Double {
+        if (!pwvCm.isFinite() || abs(pwvCm - BASELINE_PWV_CM) < 1e-4) return 1.0
+        val am = relativeAirMass.coerceAtLeast(0.5)
+        val smoothAm = am / (1.0 + am / 14.0)
+        val tObs = 1.0 - waterVaporAbsorptance(pwvCm.coerceIn(0.15, 7.5) * smoothAm)
+        val tBase = 1.0 - waterVaporAbsorptance(BASELINE_PWV_CM * smoothAm)
+        return (tObs / tBase).coerceIn(0.85, 1.12)
     }
 
     /**
@@ -358,7 +399,8 @@ object SunMetrics {
         val amElevationModifier = exp(-observerAltitudeMeters / ATMOSPHERE_SCALE_HEIGHT)
 
         // 2. KNMI TEMIS v2.x UV Modifiers (pressure-tapered altitude scaling, no double-counting with tropospheric O3)
-        val baseSafeOzone = ozoneDU.coerceAtLeast(MIN_OZONE_DU)
+        val effectiveBaseOzone = conditions.manualOzoneDu ?: ozoneDU
+        val baseSafeOzone = effectiveBaseOzone.coerceAtLeast(MIN_OZONE_DU)
         val baseInvOzoneThousand = 1000.0 / baseSafeOzone
         val baseTemisConstantTerm = TEMIS_H / baseSafeOzone + TEMIS_J
         val uvAltitudeModifier = (1.0 + UV_ALTITUDE_PRESSURE_GAIN * (1.0 - amElevationModifier))
@@ -366,11 +408,12 @@ object SunMetrics {
         val effectiveAodInput = liveCalibration?.aod550 ?: aod550
         val deltaAod = effectiveDeltaAod(effectiveAodInput, observerAltitudeMeters)
 
-        // 3. Static weather & ground surface modifiers (used when live hourly calibration is inactive)
+        // 3. Static weather, moisture & ground surface modifiers (used when live hourly calibration is inactive)
         val staticBeamTransmittance = conditions.directBeamTransmittance()
         val staticGlobalSwTransmittance = conditions.globalSwTransmittance()
         val staticUvCloudFactor = conditions.uvCloudModificationFactor()
         val staticDiffuseLuminousEfficacy = conditions.diffuseLuminousEfficacy()
+        val staticPwvCm = conditions.manualPrecipitableWaterCm()
 
         for (i in 0 until size) {
             val sunElevDeg = sunElevationsDeg[i]
@@ -445,6 +488,13 @@ object SunMetrics {
                 }
                 val twilightDhi = max(0.0, cloudTwilightDhi + groundExtraTwilight)
                 val twilightLux = twilightDhi * diffuseLuminousEfficacy
+                val twilightPwvCm = if (useLiveHourly) {
+                    liveCalibration.precipitableWaterCmAt(hour)
+                } else {
+                    staticPwvCm
+                }
+                val twilightWvRatio = waterVaporBroadbandRatio(twilightPwvCm, AIR_MASS_AT_ZERO)
+                val twilightIrradianceDhi = twilightDhi * twilightWvRatio
                 val clearTwilightColorTemp = computeDiffuseColorTempKelvin(
                     sunElevDeg = sunElevDeg,
                     smoothSinElev = smoothSinElev,
@@ -458,8 +508,8 @@ object SunMetrics {
 
                 outIlluminance[i] = twilightLux.toFloat()
                 outDirectIlluminance?.set(i, 0f)
-                outDiffuseIrradiance?.set(i, twilightDhi.toFloat())
-                outGlobalIrradiance?.set(i, twilightDhi.toFloat())
+                outDiffuseIrradiance?.set(i, twilightIrradianceDhi.toFloat())
+                outGlobalIrradiance?.set(i, twilightIrradianceDhi.toFloat())
                 outDiffuseIlluminance?.set(i, twilightLux.toFloat())
                 outDiffuseColorTemp?.set(i, twilightColorTemp)
                 outGlobalColorTemp?.set(i, twilightColorTemp)
@@ -519,9 +569,17 @@ object SunMetrics {
             val diffuseIrradiance = max(0.0, cloudDiffuseIrradiance + groundExtraDiffuse)
             val globalIrradiance = directHorizontalIrradiance + diffuseIrradiance
 
-            outIrradiance[i] = directIrradiance.toFloat()
-            outDiffuseIrradiance?.set(i, diffuseIrradiance.toFloat())
-            outGlobalIrradiance?.set(i, globalIrradiance.toFloat())
+            // Precipitable water vapor (NIR absorption): scales broadband W/m² only,
+            // leaving visible illuminance (lux) unattenuated since H2O is transparent in 400–700 nm.
+            val pwvCm = if (useLiveHourly) {
+                liveCalibration.precipitableWaterCmAt(hour)
+            } else {
+                staticPwvCm
+            }
+            val waterVaporRatio = waterVaporBroadbandRatio(pwvCm, relativeAirMass)
+            outIrradiance[i] = (directIrradiance * waterVaporRatio).toFloat()
+            outDiffuseIrradiance?.set(i, (diffuseIrradiance * waterVaporRatio).toFloat())
+            outGlobalIrradiance?.set(i, (globalIrradiance * waterVaporRatio).toFloat())
 
             // 3. Illuminance (Global Horizontal default, Direct Beam, Diffuse/Ambient Sky)
             val directIlluminance = directIrradiance * DIRECT_LUMINOUS_EFFICACY
@@ -636,7 +694,11 @@ object SunMetrics {
         if (sunElevationDeg <= NAUTICAL_TWILIGHT_DEG) return UvaUvbResult(0.0, 0.0, 0.0, 0.0)
 
         val useLiveHourly = liveCalibration != null && wallClockHour.isFinite()
-        val effectiveOzoneInput = if (useLiveHourly) liveCalibration.ozoneAt(wallClockHour) else ozoneDU
+        val effectiveOzoneInput = when {
+            useLiveHourly -> liveCalibration.ozoneAt(wallClockHour)
+            conditions.manualOzoneDu != null -> conditions.manualOzoneDu
+            else -> ozoneDU
+        }
         val effectiveAodInput = liveCalibration?.aod550 ?: aod550
         val safeOzone = effectiveOzoneInput.coerceAtLeast(MIN_OZONE_DU)
         val deltaAod = effectiveDeltaAod(effectiveAodInput, observerAltitudeMeters)

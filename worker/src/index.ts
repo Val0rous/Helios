@@ -147,7 +147,89 @@ async function handleWeather(request: Request, url: URL, env: Env, ctx: Executio
     });
   }
 
-  const response = new Response(bodyText, {
+  // Enrich today's elapsed hours with observed station data from WeatherAPI history.json,
+  // while keeping forecast.json for the current & upcoming hours. Gracefully falls back to
+  // forecast.json alone if history.json is unavailable or returns an error.
+  let finalBodyText = bodyText;
+  try {
+    const forecastPayload = JSON.parse(bodyText) as {
+      current?: { last_updated_epoch?: number };
+      forecast?: {
+        forecastday?: Array<{
+          date?: string;
+          hour?: Array<{ time?: string; time_epoch?: number; [key: string]: unknown }>;
+        }>;
+      };
+    };
+
+    const todayBlock = forecastPayload.forecast?.forecastday?.[0];
+    const todayDate = todayBlock?.date;
+    const todayHours = todayBlock?.hour;
+    const currentEpoch = forecastPayload.current?.last_updated_epoch;
+
+    // Only call history.json when today has at least one strictly elapsed hour (< now - 30m)
+    const hasElapsedTodayHours =
+      typeof todayDate === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(todayDate) &&
+      Array.isArray(todayHours) &&
+      typeof currentEpoch === "number" &&
+      todayHours.some((h) => typeof h.time_epoch === "number" && h.time_epoch < currentEpoch - 1800);
+
+    if (hasElapsedTodayHours && todayDate && todayHours && typeof currentEpoch === "number") {
+      const historyUrl =
+        `https://api.weatherapi.com/v1/history.json` +
+        `?key=${encodeURIComponent(env.WEATHER_API_KEY)}` +
+        `&q=${encodeURIComponent(`${gridLat},${gridLon}`)}` +
+        `&dt=${encodeURIComponent(todayDate)}`;
+
+      const historyResp = await fetch(historyUrl, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+      });
+
+      if (historyResp.ok) {
+        const historyPayload = (await historyResp.json()) as {
+          forecast?: {
+            forecastday?: Array<{
+              hour?: Array<{ time?: string; time_epoch?: number; [key: string]: unknown }>;
+            }>;
+          };
+        };
+        const historyHours = historyPayload.forecast?.forecastday?.[0]?.hour;
+        if (Array.isArray(historyHours) && historyHours.length > 0) {
+          const observedByTime = new Map<string, { time?: string; time_epoch?: number; [key: string]: unknown }>();
+          for (const h of historyHours) {
+            if (typeof h.time === "string") {
+              observedByTime.set(h.time, h);
+            }
+          }
+          let mergedAny = false;
+          todayBlock.hour = todayHours.map((slot) => {
+            if (
+              typeof slot.time === "string" &&
+              typeof slot.time_epoch === "number" &&
+              slot.time_epoch < currentEpoch - 1800
+            ) {
+              const observed = observedByTime.get(slot.time);
+              if (observed) {
+                mergedAny = true;
+                return observed;
+              }
+            }
+            return slot;
+          });
+          if (mergedAny) {
+            finalBodyText = JSON.stringify(forecastPayload);
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: fall back cleanly to forecast.json payload
+    finalBodyText = bodyText;
+  }
+
+  const response = new Response(finalBodyText, {
     status: 200,
     headers: {
       "Content-Type": "application/json; charset=utf-8",

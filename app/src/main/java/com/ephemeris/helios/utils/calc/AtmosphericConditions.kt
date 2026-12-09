@@ -141,12 +141,39 @@ data class AtmosphericConditions(
     val cloudCoverPercent: Int = 0,
     val cloudType: CloudType = CloudType.MID_MODERATE,
     val groundSurface: GroundSurface = GroundSurface.DEFAULT,
+    /** Optional manual relative humidity override (`0..100%`). `null` = standard baseline (`55%`). */
+    val manualHumidityPercent: Int? = null,
+    /** Optional manual ambient temperature override (°C). `null` = standard baseline (`15°C`). */
+    val manualTemperatureC: Double? = null,
+    /** Optional manual total column ozone override (Dobson Units). `null` = location/date model default. */
+    val manualOzoneDu: Double? = null,
 ) {
     val clampedCloudCover: Int get() = cloudCoverPercent.coerceIn(0, 100)
     val cloudFraction: Double get() = clampedCloudCover / 100.0
     val hasClouds: Boolean get() = clampedCloudCover > 0
     val hasCustomGround: Boolean get() = groundSurface != GroundSurface.DEFAULT
-    val isDefault: Boolean get() = !hasClouds && !hasCustomGround
+    val hasCustomMoisture: Boolean get() = manualHumidityPercent != null || manualTemperatureC != null
+    val hasCustomOzone: Boolean get() = manualOzoneDu != null
+    val hasAdvancedOverrides: Boolean get() = hasCustomMoisture || hasCustomOzone
+    val isDefault: Boolean get() = !hasClouds && !hasCustomGround && !hasAdvancedOverrides
+
+    val effectiveManualHumidityPercent: Int
+        get() = (manualHumidityPercent ?: DEFAULT_HUMIDITY_PERCENT).coerceIn(0, 100)
+
+    val effectiveManualTemperatureC: Double
+        get() = (manualTemperatureC ?: DEFAULT_TEMPERATURE_C).coerceIn(MIN_TEMPERATURE_C, MAX_TEMPERATURE_C)
+
+    /**
+     * Returns total column precipitable water vapor (cm) implied by manual RH & temperature,
+     * or strictly [SunMetrics.BASELINE_PWV_CM] (`1.5 cm`, identity) when neither is modified.
+     */
+    fun manualPrecipitableWaterCm(): Double {
+        if (!hasCustomMoisture) return SunMetrics.BASELINE_PWV_CM
+        return SunMetrics.estimatePrecipitableWaterCm(
+            tempC = effectiveManualTemperatureC,
+            humidityPercent = effectiveManualHumidityPercent,
+        )
+    }
 
     val skyConditionLabel: String
         get() = when {
@@ -296,6 +323,12 @@ data class AtmosphericConditions(
         const val BASELINE_UV_ALBEDO = 0.05
         const val BASELINE_LUNAR_REFLECTANCE = 0.18
         const val BASE_DIFFUSE_LUMINOUS_EFFICACY = 115.0
+        const val DEFAULT_HUMIDITY_PERCENT = 55
+        const val DEFAULT_TEMPERATURE_C = 15.0
+        const val MIN_TEMPERATURE_C = -30.0
+        const val MAX_TEMPERATURE_C = 50.0
+        const val MIN_OZONE_DU = 100.0
+        const val MAX_OZONE_DU = 550.0
 
         val DEFAULT = AtmosphericConditions()
     }

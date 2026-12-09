@@ -49,6 +49,7 @@ data class WeatherHourForecast(
     val chanceOfSnow: Int,
     val precipMm: Double,
     val uv: Double,
+    val visKm: Double = 10.0,
 ) {
     val precipChancePercent: Int get() = maxOf(chanceOfRain, chanceOfSnow).coerceIn(0, 100)
 }
@@ -74,6 +75,14 @@ data class WeatherSnapshot(
             hourlyForecast.takeLast(count)
         }
     }
+
+    /**
+     * Returns the hourly forecast/history slot closest to [targetEpochSec] (within [maxDeltaSec]),
+     * or `null` if no slot covers that timestamp.
+     */
+    fun nearestHourSlot(targetEpochSec: Long, maxDeltaSec: Long = 5400L): WeatherHourForecast? =
+        hourlyForecast.minByOrNull { kotlin.math.abs(it.timeEpochSec - targetEpochSec) }
+            ?.takeIf { kotlin.math.abs(it.timeEpochSec - targetEpochSec) <= maxDeltaSec }
 
     /**
      * Maps live WeatherAPI sky/cloud readings onto Helios's [AtmosphericConditions],
@@ -245,6 +254,7 @@ object WeatherApiClient {
                             chanceOfSnow = hObj.intVal("chance_of_snow", 0),
                             precipMm = hObj.dbl("precip_mm", 0.0),
                             uv = hObj.dbl("uv", 0.0),
+                            visKm = hObj.dbl("vis_km", 10.0),
                         ),
                     )
                 }

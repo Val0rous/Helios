@@ -156,19 +156,61 @@ private object OzoneClimatology {
         else -> 0.0
     }
 
+    /**
+     * Fritsch-Carlson monotone cubic Hermite (PCHIP) tangent slope for uniform knot spacing (h = 1).
+     * Guarantees C1 derivative continuity across all 12 circular monthly knots while preventing
+     * spline overshoot or ringing at steep seasonal extrema (e.g., Antarctic ozone hole minimum).
+     */
+    private fun pchipSlope(dLeft: Double, dRight: Double): Double {
+        if (dLeft * dRight <= 0.0) return 0.0
+        return (2.0 * dLeft * dRight) / (dLeft + dRight)
+    }
+
+    /**
+     * C1-smooth, monotonicity-preserving periodic cubic Hermite interpolation along a 12-month
+     * circular row (`row[0..11]`), eliminating mid-month piecewise-linear corner kinks.
+     */
+    private fun sampleMonthPeriodicCubic(
+        row: FloatArray,
+        m0: Int,
+        mFrac: Double,
+    ): Double {
+        val mPrev = (m0 + 11) % 12
+        val m1 = (m0 + 1) % 12
+        val mNext = (m0 + 2) % 12
+
+        val yPrev = row[mPrev].toDouble()
+        val y0 = row[m0].toDouble()
+        val y1 = row[m1].toDouble()
+        val yNext = row[mNext].toDouble()
+
+        val dPrev = y0 - yPrev
+        val dCurr = y1 - y0
+        val dNext = yNext - y1
+
+        val s0 = pchipSlope(dPrev, dCurr)
+        val s1 = pchipSlope(dCurr, dNext)
+
+        val t = mFrac
+        val t2 = t * t
+        val t3 = t2 * t
+        val h00 = 2.0 * t3 - 3.0 * t2 + 1.0
+        val h10 = t3 - 2.0 * t2 + t
+        val h01 = -2.0 * t3 + 3.0 * t2
+        val h11 = t3 - t2
+        return h00 * y0 + h10 * s0 + h01 * y1 + h11 * s1
+    }
+
     private fun bilinearSample(
         table: Array<FloatArray>,
         latIdx0: Int,
         latIdx1: Int,
         latFrac: Double,
         m0: Int,
-        m1: Int,
         mFrac: Double,
     ): Double {
-        val row0 = table[latIdx0]
-        val row1 = table[latIdx1]
-        val v0 = row0[m0] + (row0[m1] - row0[m0]) * mFrac
-        val v1 = row1[m0] + (row1[m1] - row1[m0]) * mFrac
+        val v0 = sampleMonthPeriodicCubic(table[latIdx0], m0, mFrac)
+        val v1 = sampleMonthPeriodicCubic(table[latIdx1], m0, mFrac)
         return v0 + (v1 - v0) * latFrac
     }
 
@@ -177,14 +219,13 @@ private object OzoneClimatology {
         latIdx1: Int,
         latFrac: Double,
         m0: Int,
-        m1: Int,
         mFrac: Double,
     ): Double {
         val count = ANTARCTIC_HOLE_DEFICIT_2007.size
         if (latIdx0 >= count) return 0.0
-        val v0 = ANTARCTIC_HOLE_DEFICIT_2007[latIdx0].let { r -> r[m0] + (r[m1] - r[m0]) * mFrac }
+        val v0 = sampleMonthPeriodicCubic(ANTARCTIC_HOLE_DEFICIT_2007[latIdx0], m0, mFrac)
         val v1 = if (latIdx1 < count) {
-            ANTARCTIC_HOLE_DEFICIT_2007[latIdx1].let { r -> r[m0] + (r[m1] - r[m0]) * mFrac }
+            sampleMonthPeriodicCubic(ANTARCTIC_HOLE_DEFICIT_2007[latIdx1], m0, mFrac)
         } else {
             0.0
         }
@@ -210,15 +251,14 @@ private object OzoneClimatology {
         val monthPos = yearFraction * 12.0 - 0.5
         val wrappedMonth = ((monthPos % 12.0) + 12.0) % 12.0
         val m0 = wrappedMonth.toInt() % 12
-        val m1 = (m0 + 1) % 12
         val mFrac = wrappedMonth - m0
 
-        val sco2007 = bilinearSample(STRATOSPHERIC_OZONE_DU, latIdx0, latIdx1, latFrac, m0, m1, mFrac)
-        val tropSeaLevel = bilinearSample(TROPOSPHERIC_OZONE_DU, latIdx0, latIdx1, latFrac, m0, m1, mFrac)
+        val sco2007 = bilinearSample(STRATOSPHERIC_OZONE_DU, latIdx0, latIdx1, latFrac, m0, mFrac)
+        val tropSeaLevel = bilinearSample(TROPOSPHERIC_OZONE_DU, latIdx0, latIdx1, latFrac, m0, mFrac)
 
         // 2. Historical depletion & projected recovery (WMO/UNEP 2022)
         //    Exact match to Ziemke et al. (2011) at reference epoch 2007.5.
-        val holeDeficit2007 = sampleAntarcticDeficit(latIdx0, latIdx1, latFrac, m0, m1, mFrac)
+        val holeDeficit2007 = sampleAntarcticDeficit(latIdx0, latIdx1, latFrac, m0, mFrac)
         val holeSeverity = antarcticHoleSeverity(fractionalYear)
         val scoAfterHole = sco2007 + holeDeficit2007 * (1.0 - holeSeverity / REFERENCE_ANTARCTIC_SEVERITY_2007)
 

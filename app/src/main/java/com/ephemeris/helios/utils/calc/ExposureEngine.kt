@@ -326,32 +326,96 @@ data class BurnTimeEstimate(
 )
 
 /**
- * Erythemal dose threshold presets expressed as multiples of 1 MED (Minimal Erythemal Dose).
- * Users can also pick any continuous value between [ExposureEngine.MIN_MED_MULTIPLIER] and
- * [ExposureEngine.MAX_MED_MULTIPLIER].
+ * Erythemal dose threshold tiers expressed as multiples of 1 MED (Minimal Erythemal Dose).
+ * Users can pick any value between [ExposureEngine.MIN_MED_MULTIPLIER] and
+ * [ExposureEngine.MAX_MED_MULTIPLIER] in [ExposureEngine.MED_MULTIPLIER_STEP] (`0.05`) increments.
  */
-enum class MedDosePreset(
-    val multiplier: Double,
-    val shortLabel: String,
-    val label: String,
-    val summary: String,
+enum class MedDoseTier(
+    val pillLabel: String,
+    val description: String,
 ) {
-    SUB_ERYTHEMAL(0.5, "0.5×", "Sub-MED", "Conservative margin well below visible redness"),
-    STANDARD(1.0, "1.0×", "Minimal (1 MED)", "Standard threshold of barely perceptible pinkness"),
-    MODERATE(1.5, "1.5×", "Moderate", "Distinct redness on untanned skin, or ~1 MED when acclimated"),
-    MAXIMAL(2.0, "2.0×", "Maximal", "Strong erythema / maximal dose for deeply acclimated skin"),
-    BEYOND(3.0, "3.0×", "Beyond Max", "Severe sunburn dose threshold beyond maximal MED");
+    SUB("Sub-MED", "Conservative buffer well below visible redness"),
+    MINIMAL("Minimal", "Standard untanned threshold where faint pinkness begins"),
+    MODERATE("Moderate", "Clear erythema on untanned skin, or ~1 MED when acclimated"),
+    MAXIMAL("Maximal", "Strong erythema on untanned skin, or upper acclimated baseline"),
+    EXTREME("Extreme", "Severe sunburn dose threshold well beyond standard MED");
 
     companion object {
-        fun exactFor(multiplier: Double): MedDosePreset? =
-            entries.firstOrNull { kotlin.math.abs(it.multiplier - multiplier) < 0.025 }
+        fun forMultiplier(multiplier: Double): MedDoseTier = when {
+            multiplier < 0.75 -> SUB
+            multiplier < 1.15 -> MINIMAL
+            multiplier < 1.75 -> MODERATE
+            multiplier < 2.25 -> MAXIMAL
+            else -> EXTREME
+        }
 
-        fun describe(multiplier: Double): Pair<String, String> = when {
-            multiplier < 0.75 -> "Sub-MED" to "Conservative buffer below minimal redness"
-            multiplier < 1.15 -> "Minimal (1 MED)" to "Standard threshold where faint pinkness begins"
-            multiplier < 1.75 -> "Moderate MED" to "Clear erythema on untanned skin, or ~1 MED if tanned"
-            multiplier < 2.25 -> "Maximal MED" to "Strong erythema / upper limit for acclimated skin"
-            else -> "Beyond Maximal" to "High-dose severe erythema threshold beyond maximal MED"
+        /**
+         * Returns true when [multiplier] × MED exceeds the realistic tan-acclimation range
+         * for [skinType] and represents an elevated burn-dose threshold instead.
+         */
+        fun isAboveTanningCapacity(skinType: FitzpatrickSkinType, multiplier: Double): Boolean {
+            val m = ExposureEngine.clampMedMultiplier(multiplier)
+            return when (skinType) {
+                FitzpatrickSkinType.TYPE_I -> m > 1.15
+                FitzpatrickSkinType.TYPE_II -> m > 1.90
+                FitzpatrickSkinType.TYPE_III -> m > 2.65
+                FitzpatrickSkinType.TYPE_IV -> m > 3.00
+                FitzpatrickSkinType.TYPE_V -> m > 3.25
+                FitzpatrickSkinType.TYPE_VI -> m > 2.45
+            }
+        }
+
+        /**
+         * Explains how [multiplier] × MED relates to tanning acclimation for [skinType] based on
+         * that phototype's physiological ability to tan.
+         */
+        fun tanningCorrespondence(skinType: FitzpatrickSkinType, multiplier: Double): String {
+            val m = ExposureEngine.clampMedMultiplier(multiplier)
+            return when (skinType) {
+                FitzpatrickSkinType.TYPE_I -> when {
+                    m < 0.75 -> "Type I rarely tans — conservative margin below burning."
+                    m <= 1.15 -> "Type I rarely tans — untanned baseline; skin cannot build a protective tan."
+                    else -> "Type I cannot tan enough to raise MED this high — reflects burn doses, not tan acclimation."
+                }
+                FitzpatrickSkinType.TYPE_II -> when {
+                    m < 0.75 -> "Type II tans lightly — conservative sub-MED buffer below faint redness."
+                    m <= 1.15 -> "Untanned Type II baseline (no base tan)."
+                    m <= 1.50 -> "Corresponds to a light base tan on Type II skin."
+                    m <= 1.90 -> "Near the upper tan-acclimation limit for Type II (deepest light tan)."
+                    else -> "Beyond Type II tanning capacity — burn dose rather than tan acclimation."
+                }
+                FitzpatrickSkinType.TYPE_III -> when {
+                    m < 0.75 -> "Type III tans steadily — conservative margin below untanned redness."
+                    m <= 1.15 -> "Untanned Type III baseline (no base tan)."
+                    m <= 1.50 -> "Corresponds to a light base tan on Type III skin."
+                    m <= 2.10 -> "Corresponds to a moderate summer tan on Type III skin."
+                    m <= 2.65 -> "Corresponds to a deep, well-established tan on Type III skin."
+                    else -> "Beyond typical Type III tan acclimation — extreme burn-dose threshold."
+                }
+                FitzpatrickSkinType.TYPE_IV -> when {
+                    m < 0.75 -> "Type IV tans easily — conservative margin below untanned redness."
+                    m <= 1.15 -> "Untanned Type IV baseline (winter / no tan)."
+                    m <= 1.55 -> "Corresponds to a light base tan on Type IV skin."
+                    m <= 2.25 -> "Corresponds to a solid moderate tan on Type IV skin."
+                    m <= 3.00 -> "Corresponds to a deep, sun-acclimated tan on Type IV skin."
+                    else -> "Above typical Type IV tan acclimation — extreme UV dose threshold."
+                }
+                FitzpatrickSkinType.TYPE_V -> when {
+                    m < 0.75 -> "Type V tans deeply — conservative margin below constitutive 1 MED."
+                    m <= 1.15 -> "Standard untanned / winter baseline for Type V skin."
+                    m <= 1.60 -> "Corresponds to lightly sun-acclimated Type V skin."
+                    m <= 2.40 -> "Corresponds to moderately tanned Type V skin."
+                    m <= 3.25 -> "Corresponds to deeply tanned, sun-acclimated Type V skin."
+                    else -> "Above typical Type V acclimation — extreme UV dose threshold."
+                }
+                FitzpatrickSkinType.TYPE_VI -> when {
+                    m < 0.75 -> "Type VI has deep natural pigment — conservative margin below 1 MED."
+                    m <= 1.15 -> "Standard baseline for deeply pigmented Type VI skin."
+                    m <= 1.65 -> "Corresponds to lightly sun-acclimated Type VI skin."
+                    m <= 2.45 -> "Corresponds to peak seasonal sun acclimation for Type VI skin."
+                    else -> "Well above normal Type VI acclimation — extreme UV dose threshold."
+                }
+            }
         }
     }
 }
@@ -363,31 +427,51 @@ enum class TanningSuitability {
     HIGH_PIGMENT,
 }
 
+enum class TanningTier(val label: String) {
+    BELOW_MIN("Below Min"),
+    MIN("Min"),
+    OPTIMAL("Optimal"),
+    ELEVATED("Elevated"),
+    MAX("Max"),
+    OVER_MAX("Over Max"),
+}
+
+data class TanningTierWindow(
+    val tier: TanningTier,
+    val startMedPercent: Int,
+    val endMedPercent: Int,
+    val startMinutes: Int?,
+    val endMinutes: Int?,
+) {
+    val percentRangeLabel: String
+        get() = "$startMedPercent–$endMedPercent%"
+}
+
 /**
- * Photobiological tanning exposure window per exposed side based on Fitzpatrick skin type's
- * Minimal Melanogenic Dose (MMD) relative to Minimal Erythemal Dose (MED).
+ * Photobiological tanning exposure windows per exposed side based on Fitzpatrick skin type's
+ * Minimal Melanogenic Dose (MMD) relative to Minimal Erythemal Dose (MED), evaluated against
+ * the user's chosen sunbathing window duration.
  */
 data class TanningEstimate(
     val skinType: FitzpatrickSkinType,
     val suitability: TanningSuitability,
     val isAdvisable: Boolean,
+    val tiers: List<TanningTierWindow> = emptyList(),
     val minMinutes: Int?,
     val optimalMinutes: Int?,
     val elevatedMinutes: Int?,
     val maxMinutes: Int?,
-    val selectedMinutes: Int?,
     val minMedPercent: Int,
     val optimalMedPercent: Int,
-    val elevatedMedPercent: Int = 80,
+    val elevatedMedPercent: Int = 75,
     val maxMedPercent: Int = 100,
-    val selectedMedFraction: Double = optimalMedPercent / 100.0,
+    val plannedPerSideMinutes: Int? = null,
+    val plannedMedPercent: Int? = null,
+    val activeTier: TanningTier? = null,
     val isUvTooLowNow: Boolean,
     val isUnreachableToday: Boolean,
     val note: String,
-) {
-    val selectedMedPercent: Int
-        get() = (selectedMedFraction * 100.0).roundToInt()
-}
+)
 
 data class ActivityAdvice(
     val activity: OutdoorActivity,
@@ -414,6 +498,26 @@ data class SunbathingSchedule(
 ) {
     val totalDurationSeconds: Int get() = segments.sumOf { it.durationSeconds }
     val exposureDurationSeconds: Int get() = segments.filter { !it.isBreak }.sumOf { it.durationSeconds }
+    val frontExposureSeconds: Int
+        get() = segments.filter { !it.isBreak && it.position?.isFront == true }.sumOf { it.durationSeconds }
+    val backExposureSeconds: Int
+        get() = segments.filter { !it.isBreak && it.position?.isFront == false }.sumOf { it.durationSeconds }
+    val frontMedPercent: Double
+        get() = segments.filter { !it.isBreak && it.position?.isFront == true }.sumOf { it.estimatedMedPercent }
+    val backMedPercent: Double
+        get() = segments.filter { !it.isBreak && it.position?.isFront == false }.sumOf { it.estimatedMedPercent }
+    val peakSideExposureMinutes: Int?
+        get() {
+            val sec = maxOf(frontExposureSeconds, backExposureSeconds)
+            return if (sec > 0) (sec / 60.0).roundToInt().coerceAtLeast(1) else null
+        }
+    val peakSideMedPercent: Double?
+        get() = when {
+            frontExposureSeconds > 0 && backExposureSeconds > 0 -> maxOf(frontMedPercent, backMedPercent)
+            frontExposureSeconds > 0 -> frontMedPercent
+            backExposureSeconds > 0 -> backMedPercent
+            else -> null
+        }
 }
 
 /**
@@ -478,8 +582,8 @@ object ExposureEngine {
     // WHO UVI < 0.5 corresponds to night, twilight, and low sun (< ~15°) with negligible burn risk.
     const val MIN_SIGNIFICANT_UVI = 0.5
     private const val MAX_SCAN_MINUTES = 720
-    private const val DYNAMIC_SEGMENT_MIN_MINUTES = 5
-    private const val DYNAMIC_SEGMENT_MAX_MINUTES = 60
+    private const val DYNAMIC_SEGMENT_MIN_MINUTES = 1
+    private const val DYNAMIC_SEGMENT_MAX_MINUTES = 120
 
     fun clampMedMultiplier(multiplier: Double): Double =
         multiplier.coerceIn(MIN_MED_MULTIPLIER, MAX_MED_MULTIPLIER)
@@ -668,10 +772,66 @@ object ExposureEngine {
         )
     }
 
+    private data class SkinTypeTanningRanges(
+        val suitability: TanningSuitability,
+        val minRange: IntRange,
+        val optimalRange: IntRange,
+        val elevatedRange: IntRange,
+        val maxRange: IntRange,
+    )
+
+    private fun tanningRangesFor(skinType: FitzpatrickSkinType): SkinTypeTanningRanges? = when (skinType) {
+        FitzpatrickSkinType.TYPE_I -> null
+        FitzpatrickSkinType.TYPE_II -> SkinTypeTanningRanges(
+            suitability = TanningSuitability.NARROW_MARGIN,
+            minRange = 50..59,
+            optimalRange = 60..74,
+            elevatedRange = 75..89,
+            maxRange = 90..100,
+        )
+        FitzpatrickSkinType.TYPE_III -> SkinTypeTanningRanges(
+            suitability = TanningSuitability.GOOD,
+            minRange = 45..54,
+            optimalRange = 55..74,
+            elevatedRange = 75..89,
+            maxRange = 90..100,
+        )
+        FitzpatrickSkinType.TYPE_IV -> SkinTypeTanningRanges(
+            suitability = TanningSuitability.GOOD,
+            minRange = 40..49,
+            optimalRange = 50..69,
+            elevatedRange = 70..89,
+            maxRange = 90..100,
+        )
+        FitzpatrickSkinType.TYPE_V -> SkinTypeTanningRanges(
+            suitability = TanningSuitability.GOOD,
+            minRange = 35..44,
+            optimalRange = 45..64,
+            elevatedRange = 65..84,
+            maxRange = 85..100,
+        )
+        FitzpatrickSkinType.TYPE_VI -> SkinTypeTanningRanges(
+            suitability = TanningSuitability.HIGH_PIGMENT,
+            minRange = 30..39,
+            optimalRange = 40..59,
+            elevatedRange = 60..84,
+            maxRange = 85..100,
+        )
+    }
+
+    private fun classifyTanningTier(medPercent: Int, ranges: SkinTypeTanningRanges): TanningTier = when {
+        medPercent < ranges.minRange.first -> TanningTier.BELOW_MIN
+        medPercent in ranges.minRange -> TanningTier.MIN
+        medPercent in ranges.optimalRange -> TanningTier.OPTIMAL
+        medPercent in ranges.elevatedRange -> TanningTier.ELEVATED
+        medPercent in ranges.maxRange -> TanningTier.MAX
+        else -> TanningTier.OVER_MAX
+    }
+
     /**
-     * Estimates minimum and optimal sub-erythemal exposure times (per exposed side) to trigger
-     * delayed melanogenesis (tanning) based on Fitzpatrick skin type, active SPF, and predicted
-     * solar UV trajectory.
+     * Estimates contiguous range-based tanning windows (`Min`, `Optimal`, `Elevated`, `Max`)
+     * per exposed side from Fitzpatrick phototype, active SPF, and predicted solar UV trajectory,
+     * and evaluates the effective % of MED for the user's chosen sunbathing window.
      *
      * Fitzpatrick Type I burns before producing meaningful melanin (`MMD > MED`), so tanning is
      * flagged as not advisable.
@@ -683,40 +843,31 @@ object ExposureEngine {
         skinType: FitzpatrickSkinType,
         spf: SpfOption,
         currentUviOverride: Double? = null,
-        selectedFraction: Double? = null,
+        plannedPerSideMinutes: Int? = null,
+        plannedPerSideMedPercent: Double? = null,
         medMultiplier: Double = 1.0,
         liveCalibration: LiveHourlyCalibration? = null,
     ): TanningEstimate {
-        val (suitability, minFrac, optFrac) = when (skinType) {
-            FitzpatrickSkinType.TYPE_I -> return TanningEstimate(
-                skinType = skinType,
-                suitability = TanningSuitability.NOT_ADVISABLE,
-                isAdvisable = false,
-                minMinutes = null,
-                optimalMinutes = null,
-                elevatedMinutes = null,
-                maxMinutes = null,
-                selectedMinutes = null,
-                minMedPercent = 0,
-                optimalMedPercent = 0,
-                elevatedMedPercent = 80,
-                maxMedPercent = 100,
-                selectedMedFraction = 0.0,
-                isUvTooLowNow = false,
-                isUnreachableToday = false,
-                note = "Type I skin burns before triggering melanin synthesis, so tanning isn't advisable. Enjoy the sun with SPF 30–50+, shade breaks, and light cover.",
-            )
-            FitzpatrickSkinType.TYPE_II -> Triple(TanningSuitability.NARROW_MARGIN, 0.50, 0.65)
-            FitzpatrickSkinType.TYPE_III -> Triple(TanningSuitability.GOOD, 0.45, 0.65)
-            FitzpatrickSkinType.TYPE_IV -> Triple(TanningSuitability.GOOD, 0.40, 0.60)
-            FitzpatrickSkinType.TYPE_V -> Triple(TanningSuitability.GOOD, 0.35, 0.55)
-            FitzpatrickSkinType.TYPE_VI -> Triple(TanningSuitability.HIGH_PIGMENT, 0.30, 0.50)
-        }
-        val elevFrac = 0.80
-        val maxFrac = 1.00
-        val effectiveSelectedFrac = (selectedFraction ?: optFrac).coerceIn(minFrac, maxFrac)
-        val minPct = (minFrac * 100.0).roundToInt()
-        val optPct = (optFrac * 100.0).roundToInt()
+        val ranges = tanningRangesFor(skinType) ?: return TanningEstimate(
+            skinType = skinType,
+            suitability = TanningSuitability.NOT_ADVISABLE,
+            isAdvisable = false,
+            tiers = emptyList(),
+            minMinutes = null,
+            optimalMinutes = null,
+            elevatedMinutes = null,
+            maxMinutes = null,
+            minMedPercent = 0,
+            optimalMedPercent = 0,
+            elevatedMedPercent = 0,
+            maxMedPercent = 100,
+            plannedPerSideMinutes = plannedPerSideMinutes,
+            plannedMedPercent = null,
+            activeTier = null,
+            isUvTooLowNow = false,
+            isUnreachableToday = false,
+            note = "Type I skin burns before triggering melanin synthesis, so tanning isn't advisable. Enjoy the sun with SPF 30–50+, shade breaks, and light cover.",
+        )
 
         val startDate = startTime.toLocalDate()
         val dailyOzone = estimateHistoricalOzone(
@@ -751,20 +902,28 @@ object ExposureEngine {
 
         val uviNow = uviAtOffsetMinutes(0)
         if (uviNow < MIN_SIGNIFICANT_UVI) {
+            val emptyTiers = listOf(
+                TanningTierWindow(TanningTier.MIN, ranges.minRange.first, ranges.minRange.last, null, null),
+                TanningTierWindow(TanningTier.OPTIMAL, ranges.optimalRange.first, ranges.optimalRange.last, null, null),
+                TanningTierWindow(TanningTier.ELEVATED, ranges.elevatedRange.first, ranges.elevatedRange.last, null, null),
+                TanningTierWindow(TanningTier.MAX, ranges.maxRange.first, ranges.maxRange.last, null, null),
+            )
             return TanningEstimate(
                 skinType = skinType,
-                suitability = suitability,
+                suitability = ranges.suitability,
                 isAdvisable = true,
+                tiers = emptyTiers,
                 minMinutes = null,
                 optimalMinutes = null,
                 elevatedMinutes = null,
                 maxMinutes = null,
-                selectedMinutes = null,
-                minMedPercent = minPct,
-                optimalMedPercent = optPct,
-                elevatedMedPercent = 80,
-                maxMedPercent = 100,
-                selectedMedFraction = effectiveSelectedFrac,
+                minMedPercent = ranges.minRange.first,
+                optimalMedPercent = ranges.optimalRange.first,
+                elevatedMedPercent = ranges.elevatedRange.first,
+                maxMedPercent = ranges.maxRange.last,
+                plannedPerSideMinutes = plannedPerSideMinutes,
+                plannedMedPercent = 0,
+                activeTier = null,
                 isUvTooLowNow = true,
                 isUnreachableToday = true,
                 note = "UV is too low right now to trigger tanning — best window is closer to midday.",
@@ -772,67 +931,125 @@ object ExposureEngine {
         }
 
         val effectiveMed = skinType.medJoulesPerSqM * clampMedMultiplier(medMultiplier) * spf.effectiveFactor
-        val targetMinDose = effectiveMed * minFrac
-        val targetOptDose = effectiveMed * optFrac
-        val targetElevDose = effectiveMed * elevFrac
-        val targetMaxDose = effectiveMed * maxFrac
-        val targetSelectedDose = effectiveMed * effectiveSelectedFrac
+        val targetMinStartDose = effectiveMed * (ranges.minRange.first / 100.0)
+        val targetOptStartDose = effectiveMed * (ranges.optimalRange.first / 100.0)
+        val targetElevStartDose = effectiveMed * (ranges.elevatedRange.first / 100.0)
+        val targetMaxStartDose = effectiveMed * (ranges.maxRange.first / 100.0)
 
+        val targetPlannedMin = plannedPerSideMinutes?.coerceIn(1, MAX_SCAN_MINUTES)
         var cumDose = 0.0
-        var minMinutes: Int? = null
-        var optMinutes: Int? = null
-        var elevMinutes: Int? = null
-        var maxMinutes: Int? = null
-        var selectedMinutes: Int? = null
+        var minStartMin: Int? = null
+        var optStartMin: Int? = null
+        var elevStartMin: Int? = null
+        var maxStartMin: Int? = null
+        var maxEndMin: Int? = null
+        var plannedDose: Double? = null
         var consecutiveZero = 0
 
         val stepMin = 2
         var minute = 0
         while (minute < MAX_SCAN_MINUTES) {
             val uvi = uviAtOffsetMinutes(minute + stepMin / 2)
+            val prevDose = cumDose
             if (uvi < 0.01) {
                 consecutiveZero++
-                if (consecutiveZero >= 15) break
+                if (consecutiveZero >= 15 && (targetPlannedMin == null || minute >= targetPlannedMin)) break
             } else {
                 consecutiveZero = 0
                 val deltaDose = uvi * ERYTHEMAL_JOULES_PER_MIN_PER_UVI * stepMin
-                val prevDose = cumDose
                 cumDose += deltaDose
 
-                if (minMinutes == null && cumDose >= targetMinDose) {
-                    val frac = ((targetMinDose - prevDose) / deltaDose).coerceIn(0.0, 1.0)
-                    minMinutes = (minute + frac * stepMin).roundToInt().coerceAtLeast(1)
+                if (minStartMin == null && cumDose >= targetMinStartDose) {
+                    val frac = ((targetMinStartDose - prevDose) / deltaDose).coerceIn(0.0, 1.0)
+                    minStartMin = (minute + frac * stepMin).roundToInt().coerceAtLeast(1)
                 }
-                if (optMinutes == null && cumDose >= targetOptDose) {
-                    val frac = ((targetOptDose - prevDose) / deltaDose).coerceIn(0.0, 1.0)
-                    optMinutes = (minute + frac * stepMin).roundToInt().coerceAtLeast(1)
+                if (optStartMin == null && cumDose >= targetOptStartDose) {
+                    val frac = ((targetOptStartDose - prevDose) / deltaDose).coerceIn(0.0, 1.0)
+                    optStartMin = (minute + frac * stepMin).roundToInt().coerceAtLeast(1)
                 }
-                if (elevMinutes == null && cumDose >= targetElevDose) {
-                    val frac = ((targetElevDose - prevDose) / deltaDose).coerceIn(0.0, 1.0)
-                    elevMinutes = (minute + frac * stepMin).roundToInt().coerceAtLeast(1)
+                if (elevStartMin == null && cumDose >= targetElevStartDose) {
+                    val frac = ((targetElevStartDose - prevDose) / deltaDose).coerceIn(0.0, 1.0)
+                    elevStartMin = (minute + frac * stepMin).roundToInt().coerceAtLeast(1)
                 }
-                if (selectedMinutes == null && cumDose >= targetSelectedDose) {
-                    val frac = ((targetSelectedDose - prevDose) / deltaDose).coerceIn(0.0, 1.0)
-                    selectedMinutes = (minute + frac * stepMin).roundToInt().coerceAtLeast(1)
+                if (maxStartMin == null && cumDose >= targetMaxStartDose) {
+                    val frac = ((targetMaxStartDose - prevDose) / deltaDose).coerceIn(0.0, 1.0)
+                    maxStartMin = (minute + frac * stepMin).roundToInt().coerceAtLeast(1)
                 }
-                if (cumDose >= targetMaxDose) {
-                    val frac = ((targetMaxDose - prevDose) / deltaDose).coerceIn(0.0, 1.0)
-                    maxMinutes = (minute + frac * stepMin).roundToInt().coerceAtLeast(1)
-                    break
+                if (maxEndMin == null && cumDose >= effectiveMed) {
+                    val frac = ((effectiveMed - prevDose) / deltaDose).coerceIn(0.0, 1.0)
+                    maxEndMin = (minute + frac * stepMin).roundToInt().coerceAtLeast(1)
                 }
             }
-            minute += stepMin
+
+            val nextMin = minute + stepMin
+            if (targetPlannedMin != null && plannedDose == null && nextMin >= targetPlannedMin) {
+                val frac = ((targetPlannedMin - minute).toDouble() / stepMin).coerceIn(0.0, 1.0)
+                plannedDose = prevDose + (cumDose - prevDose) * frac
+            }
+
+            if (maxEndMin != null && (targetPlannedMin == null || plannedDose != null)) {
+                break
+            }
+            minute = nextMin
         }
 
+        val resolvedPlannedPct: Int? = when {
+            plannedPerSideMedPercent != null && plannedPerSideMedPercent.isFinite() ->
+                plannedPerSideMedPercent.roundToInt().coerceAtLeast(0)
+            targetPlannedMin != null ->
+                (((plannedDose ?: cumDose) / effectiveMed) * 100.0).roundToInt().coerceAtLeast(0)
+            else -> null
+        }
+        val activeTier = resolvedPlannedPct?.let { classifyTanningTier(it, ranges) }
+
+        val tiers = listOf(
+            TanningTierWindow(
+                tier = TanningTier.MIN,
+                startMedPercent = ranges.minRange.first,
+                endMedPercent = ranges.minRange.last,
+                startMinutes = minStartMin,
+                endMinutes = optStartMin,
+            ),
+            TanningTierWindow(
+                tier = TanningTier.OPTIMAL,
+                startMedPercent = ranges.optimalRange.first,
+                endMedPercent = ranges.optimalRange.last,
+                startMinutes = optStartMin,
+                endMinutes = elevStartMin,
+            ),
+            TanningTierWindow(
+                tier = TanningTier.ELEVATED,
+                startMedPercent = ranges.elevatedRange.first,
+                endMedPercent = ranges.elevatedRange.last,
+                startMinutes = elevStartMin,
+                endMinutes = maxStartMin,
+            ),
+            TanningTierWindow(
+                tier = TanningTier.MAX,
+                startMedPercent = ranges.maxRange.first,
+                endMedPercent = ranges.maxRange.last,
+                startMinutes = maxStartMin,
+                endMinutes = maxEndMin,
+            ),
+        )
+
         val note = when {
-            minMinutes == null -> "Remaining daylight UV is below your tanning threshold today."
-            optMinutes == null -> "Enough daylight left for a light base (~${formatDurationCompact(minMinutes)}), below optimal target."
-            effectiveSelectedFrac >= 0.95 ->
-                "At 100% MED you are right at the burn threshold — rotate promptly and avoid overrunning."
-            effectiveSelectedFrac >= 0.78 ->
-                "Elevated dose (80%+) pushes close to redness — watch shoulders, nose, and tops of feet."
+            minStartMin == null ->
+                "Remaining daylight UV is below your tanning threshold today."
+            activeTier == TanningTier.OVER_MAX ->
+                "Your current window exceeds 100% MED — shorten the interval or add SPF to stay below burn time."
+            activeTier == TanningTier.MAX ->
+                "At ${ranges.maxRange.first}–100% MED you are right at the burn threshold — rotate promptly and avoid overrunning."
+            activeTier == TanningTier.ELEVATED ->
+                "Elevated dose (${ranges.elevatedRange.first}–${ranges.elevatedRange.last}% MED) pushes close to redness — watch shoulders, nose, and tops of feet."
+            activeTier == TanningTier.BELOW_MIN ->
+                "Below the ${ranges.minRange.first}% MED tanning threshold for Type ${skinType.roman} — gentle exposure with minimal pigment response."
+            activeTier == TanningTier.MIN ->
+                "Minimal tanning zone (${ranges.minRange.first}–${ranges.minRange.last}% MED) — triggers light melanogenesis with a generous safety buffer."
+            optStartMin == null ->
+                "Enough daylight left for a light base (~${formatDurationCompact(minStartMin)}), below the optimal range."
             skinType == FitzpatrickSkinType.TYPE_II ->
-                "Light tan only — narrow margin before burning; rotate sides and stop well before burn time."
+                "Light tan only — narrow margin before burning; rotate sides on schedule and stop well before burn time."
             skinType == FitzpatrickSkinType.TYPE_III ->
                 "Steady tanning window — build color gradually over sessions while staying safely below burn time."
             skinType == FitzpatrickSkinType.TYPE_IV ->
@@ -845,20 +1062,22 @@ object ExposureEngine {
 
         return TanningEstimate(
             skinType = skinType,
-            suitability = suitability,
+            suitability = ranges.suitability,
             isAdvisable = true,
-            minMinutes = minMinutes,
-            optimalMinutes = optMinutes,
-            elevatedMinutes = elevMinutes,
-            maxMinutes = maxMinutes,
-            selectedMinutes = selectedMinutes,
-            minMedPercent = minPct,
-            optimalMedPercent = optPct,
-            elevatedMedPercent = 80,
-            maxMedPercent = 100,
-            selectedMedFraction = effectiveSelectedFrac,
+            tiers = tiers,
+            minMinutes = minStartMin,
+            optimalMinutes = optStartMin,
+            elevatedMinutes = elevStartMin,
+            maxMinutes = maxEndMin,
+            minMedPercent = ranges.minRange.first,
+            optimalMedPercent = ranges.optimalRange.first,
+            elevatedMedPercent = ranges.elevatedRange.first,
+            maxMedPercent = ranges.maxRange.last,
+            plannedPerSideMinutes = plannedPerSideMinutes,
+            plannedMedPercent = resolvedPlannedPct,
+            activeTier = activeTier,
             isUvTooLowNow = false,
-            isUnreachableToday = minMinutes == null,
+            isUnreachableToday = minStartMin == null,
             note = note,
         )
     }
@@ -1048,7 +1267,7 @@ object ExposureEngine {
         conditions: AtmosphericConditions,
         skinType: FitzpatrickSkinType,
         spf: SpfOption,
-        targetMedFraction: Double = 0.65,
+        targetMedFraction: Double? = null,
         medMultiplier: Double = 1.0,
         breakAfterEachMinutes: Int = 0,
         liveCalibration: LiveHourlyCalibration? = null,
@@ -1097,7 +1316,7 @@ object ExposureEngine {
         val frontCount = orderedPositions.count { it.isFront }.coerceAtLeast(1)
         val backCount = orderedPositions.count { !it.isFront }.coerceAtLeast(1)
         val minSegmentMinutes = fixedMinutesPerSegment.coerceIn(DYNAMIC_SEGMENT_MIN_MINUTES, DYNAMIC_SEGMENT_MAX_MINUTES)
-        val maxDynamicMinutes = maxOf(90, minSegmentMinutes * 3).coerceAtMost(180)
+        val maxDynamicMinutes = maxOf(90, minSegmentMinutes * 3).coerceAtMost(240)
 
         val sessionPeakUvi = if (mode == RotationTimerMode.DYNAMIC_UV) {
             val breakSpan = (orderedPositions.size - 1).coerceAtLeast(0) * safeBreakMinutes
@@ -1140,9 +1359,11 @@ object ExposureEngine {
                 cursorTime = cursorTime.plusMinutes(minSegmentMinutes.toLong())
             } else {
                 // Guarantee at least the user's chosen minimum window, lengthening dynamically
-                // whenever UVI is lower or the target erythemal dose requires more time.
+                // whenever UVI drops below session peak (or an explicit target MED fraction requires more).
                 val sameSideCount = if (position.isFront) frontCount else backCount
-                val doseFromMedTarget = (effectiveMed * targetMedFraction.coerceIn(0.20, 1.0)) / sameSideCount
+                val doseFromMedTarget = targetMedFraction?.let {
+                    (effectiveMed * it.coerceIn(0.20, 1.0)) / sameSideCount
+                } ?: 0.0
                 val targetDose = maxOf(doseFromMedTarget, minWindowPeakDose)
 
                 var doseAccum = 0.0
@@ -1398,6 +1619,29 @@ object ExposureEngine {
             hours == 0 -> "${rem}m"
             rem == 0 -> "${hours}h"
             else -> "${hours}h ${rem}m"
+        }
+    }
+
+    fun formatDurationRangeCompact(startMinutes: Int?, endMinutes: Int?): String {
+        if (startMinutes == null) return "—"
+        val s = startMinutes.coerceAtLeast(1)
+        if (endMinutes == null) return "${formatDurationShortNoSpace(s)}+"
+        val e = endMinutes.coerceAtLeast(s)
+        if (s == e) return formatDurationShortNoSpace(s)
+        return when {
+            e < 60 -> "$s–${e}m"
+            else -> "${formatDurationShortNoSpace(s)}–${formatDurationShortNoSpace(e)}"
+        }
+    }
+
+    private fun formatDurationShortNoSpace(minutes: Int): String {
+        val m = minutes.coerceAtLeast(1)
+        val hours = m / 60
+        val rem = m % 60
+        return when {
+            hours == 0 -> "${rem}m"
+            rem == 0 -> "${hours}h"
+            else -> "${hours}h%02d".format(java.util.Locale.US, rem)
         }
     }
 

@@ -49,9 +49,10 @@ data class SunbathingTimerConfig(
     val alignment: HorizontalSunAlignment = HorizontalSunAlignment.INLINE,
     val fixedMinutesPerSegment: Int = 20,
     val orderedEnabledPositions: List<SunbathingPosition> = SunbathingPosition.entries.toList(),
-    val targetTanningFraction: Double? = null,
     val breakEnabled: Boolean = false,
     val breakMinutes: Int = 4,
+    val soundAlertEnabled: Boolean = false,
+    val soundAlertBeeps: Int = 1,
 )
 
 data class ExposureUiState(
@@ -106,7 +107,8 @@ private data class TanningCacheKey(
     val skinType: FitzpatrickSkinType,
     val medMultiplier: Double,
     val spf: SpfOption,
-    val targetTanningFraction: Double?,
+    val plannedPerSideMinutes: Int?,
+    val plannedMedPercentRounded: Int?,
 )
 
 private data class VitaminDCacheKey(
@@ -340,18 +342,10 @@ class ExposureViewModel(
     }
 
     fun setFixedMinutes(minutes: Int) {
-        val clamped = minutes.coerceIn(5, 60)
+        val clamped = minutes.coerceIn(1, 120)
         exposureSessionRepository.resetForTimerConfigChange()
         viewModelScope.launch {
             settingsDataStore.setExposureTimerIntervalMinutes(clamped)
-        }
-    }
-
-    fun setTanningTargetFraction(fraction: Double) {
-        val snapped = (kotlin.math.round(fraction * 100.0) / 100.0).coerceIn(0.25, 1.0)
-        if (uiState.value?.timerConfig?.targetTanningFraction == snapped) return
-        viewModelScope.launch {
-            settingsDataStore.setExposureTanningTargetFraction(snapped)
         }
     }
 
@@ -360,6 +354,24 @@ class ExposureViewModel(
         exposureSessionRepository.resetForTimerConfigChange()
         viewModelScope.launch {
             settingsDataStore.setExposureBreakMinutes(clamped)
+        }
+    }
+
+    fun setSoundAlertEnabled(enabled: Boolean) {
+        if (enabled) {
+            val beeps = uiState.value?.timerConfig?.soundAlertBeeps ?: 1
+            exposureSessionRepository.previewSoundAlert(beeps)
+        }
+        viewModelScope.launch {
+            settingsDataStore.setExposureSoundAlertEnabled(enabled)
+        }
+    }
+
+    fun setSoundAlertBeeps(beeps: Int) {
+        val clamped = beeps.coerceIn(1, 3)
+        exposureSessionRepository.previewSoundAlert(clamped)
+        viewModelScope.launch {
+            settingsDataStore.setExposureSoundAlertBeeps(clamped)
         }
     }
 
@@ -413,9 +425,10 @@ class ExposureViewModel(
             alignment = settings.exposureSunAlignment,
             fixedMinutesPerSegment = settings.exposureTimerIntervalMinutes,
             orderedEnabledPositions = settings.exposureTimerPositions,
-            targetTanningFraction = settings.exposureTanningTargetFraction,
             breakEnabled = settings.exposureBreakEnabled,
             breakMinutes = settings.exposureBreakMinutes,
+            soundAlertEnabled = settings.exposureSoundAlertEnabled,
+            soundAlertBeeps = settings.exposureSoundAlertBeeps,
         )
 
         val minuteBucket = eph.currentTime.toEpochSecond() / 60L
@@ -451,6 +464,42 @@ class ExposureViewModel(
             }
         }
 
+        val schedKey = ScheduleCacheKey(
+            minuteEpoch = minuteBucket,
+            coords = coords,
+            conditions = weather.effectiveConditions,
+            liveCalibration = liveCal,
+            skinType = settings.exposureSkinType,
+            medMultiplier = settings.exposureMedMultiplier,
+            spf = settings.exposureSpf,
+            config = timerCfg.copy(soundAlertEnabled = false, soundAlertBeeps = 1),
+        )
+        val previewSchedule = if (schedKey == cachedScheduleKey && cachedScheduleValue != null) {
+            cachedScheduleValue!!
+        } else {
+            ExposureEngine.buildSunbathingSchedule(
+                mode = timerCfg.mode,
+                orderedPositions = timerCfg.orderedEnabledPositions,
+                alignment = timerCfg.alignment,
+                fixedMinutesPerSegment = timerCfg.fixedMinutesPerSegment,
+                startTime = eph.currentTime,
+                coordinates = coords,
+                conditions = weather.effectiveConditions,
+                skinType = settings.exposureSkinType,
+                spf = settings.exposureSpf,
+                targetMedFraction = null,
+                medMultiplier = settings.exposureMedMultiplier,
+                breakAfterEachMinutes = if (timerCfg.breakEnabled) timerCfg.breakMinutes else 0,
+                liveCalibration = liveCal,
+            ).also {
+                cachedScheduleKey = schedKey
+                cachedScheduleValue = it
+            }
+        }
+
+        val plannedPerSideMinutes = previewSchedule.peakSideExposureMinutes
+            ?: timerCfg.fixedMinutesPerSegment
+        val plannedPerSideMedPercent = previewSchedule.peakSideMedPercent
         val tanningKey = TanningCacheKey(
             minuteEpoch = minuteBucket,
             coords = coords,
@@ -459,7 +508,8 @@ class ExposureViewModel(
             skinType = settings.exposureSkinType,
             medMultiplier = settings.exposureMedMultiplier,
             spf = settings.exposureSpf,
-            targetTanningFraction = timerCfg.targetTanningFraction,
+            plannedPerSideMinutes = plannedPerSideMinutes,
+            plannedMedPercentRounded = plannedPerSideMedPercent?.let { kotlin.math.round(it * 10.0).toInt() },
         )
         val tanningEstimate = if (tanningKey == cachedTanningKey && cachedTanningValue != null) {
             cachedTanningValue!!
@@ -471,7 +521,8 @@ class ExposureViewModel(
                 skinType = settings.exposureSkinType,
                 spf = settings.exposureSpf,
                 currentUviOverride = sun.metrics.uvIntensity,
-                selectedFraction = timerCfg.targetTanningFraction,
+                plannedPerSideMinutes = plannedPerSideMinutes,
+                plannedPerSideMedPercent = plannedPerSideMedPercent,
                 medMultiplier = settings.exposureMedMultiplier,
                 liveCalibration = liveCal,
             ).also {
@@ -524,42 +575,6 @@ class ExposureViewModel(
             accessories = settings.exposureAccessories,
             spf = settings.exposureSpf,
         )
-
-        val schedKey = ScheduleCacheKey(
-            minuteEpoch = minuteBucket,
-            coords = coords,
-            conditions = weather.effectiveConditions,
-            liveCalibration = liveCal,
-            skinType = settings.exposureSkinType,
-            medMultiplier = settings.exposureMedMultiplier,
-            spf = settings.exposureSpf,
-            config = timerCfg,
-        )
-        val previewSchedule = if (schedKey == cachedScheduleKey && cachedScheduleValue != null) {
-            cachedScheduleValue!!
-        } else {
-            val dynamicTargetFraction = tanningEstimate.selectedMedFraction
-                .takeIf { tanningEstimate.isAdvisable && it > 0.0 }
-                ?: 0.65
-            ExposureEngine.buildSunbathingSchedule(
-                mode = timerCfg.mode,
-                orderedPositions = timerCfg.orderedEnabledPositions,
-                alignment = timerCfg.alignment,
-                fixedMinutesPerSegment = timerCfg.fixedMinutesPerSegment,
-                startTime = eph.currentTime,
-                coordinates = coords,
-                conditions = weather.effectiveConditions,
-                skinType = settings.exposureSkinType,
-                spf = settings.exposureSpf,
-                targetMedFraction = dynamicTargetFraction,
-                medMultiplier = settings.exposureMedMultiplier,
-                breakAfterEachMinutes = if (timerCfg.breakEnabled) timerCfg.breakMinutes else 0,
-                liveCalibration = liveCal,
-            ).also {
-                cachedScheduleKey = schedKey
-                cachedScheduleValue = it
-            }
-        }
 
         val timerDurationMin = (previewSchedule.exposureDurationSeconds / 60.0).toInt()
         val timerVitDKey = TimerVitDCacheKey(

@@ -155,8 +155,8 @@ private object AerosolClimatology {
             latDeg = -11.5,
             lonDeg = -58.0,
             sigmaDeg = 9.5,
-            meanDelta = 0.11,
-            seasonalAmp = 0.13,
+            meanDelta = 0.115,
+            seasonalAmp = 0.105,
             peakYearFrac = 0.71, // September
         ),
         // Mediterranean Basin (summer Saharan outflow + photochemical haze)

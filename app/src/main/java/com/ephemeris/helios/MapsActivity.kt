@@ -97,6 +97,7 @@ class MapsActivity : ComponentActivity() {
             val weatherState by vm.weatherState.collectAsStateWithLifecycle()
             val isLiveWeatherApplied by vm.isLiveWeatherApplied.collectAsStateWithLifecycle()
             val isLiveWeatherPausedByTimeMachine by vm.isLiveWeatherPausedByTimeMachine.collectAsStateWithLifecycle()
+            val liveHourlyCalibration by vm.liveHourlyCalibration.collectAsStateWithLifecycle()
             val exposureBarState by vm.exposureBarState.collectAsStateWithLifecycle()
             val coordinateFormat = appSettings.coordinateFormat
             val customTimezoneId = appSettings.customTimezoneId
@@ -155,6 +156,8 @@ class MapsActivity : ComponentActivity() {
                                     weatherState = weatherState,
                                     isLiveWeatherApplied = isLiveWeatherApplied,
                                     isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
+                                    liveHourlyCalibration = liveHourlyCalibration,
+                                    isAutoUpdateEnabled = isAutoUpdateEnabled,
                                     onRefreshWeather = vm::refreshWeather,
                                     resolvedUnits = resolvedUnits,
                                     onSettingsClick = { showSettingsSheet = true },

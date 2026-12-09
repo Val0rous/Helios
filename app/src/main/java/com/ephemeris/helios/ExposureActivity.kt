@@ -202,6 +202,8 @@ class ExposureActivity : ComponentActivity() {
                                             weatherState = weatherState,
                                             isLiveWeatherApplied = isLiveWeatherApplied,
                                             isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
+                                            liveHourlyCalibration = liveHourlyCalibration,
+                                            isAutoUpdateEnabled = isAutoUpdateEnabled,
                                             onRefreshWeather = vm::refreshWeather,
                                             resolvedUnits = resolvedUnits,
                                             onSettingsClick = { showProfileSheet = true },

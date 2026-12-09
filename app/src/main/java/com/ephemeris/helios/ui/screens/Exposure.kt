@@ -72,6 +72,7 @@ import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButtonDefaults
@@ -103,6 +104,8 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -140,7 +143,7 @@ import com.ephemeris.helios.utils.calc.CoverageSummary
 import com.ephemeris.helios.utils.calc.ExposureEngine
 import com.ephemeris.helios.utils.calc.FitzpatrickSkinType
 import com.ephemeris.helios.utils.calc.HorizontalSunAlignment
-import com.ephemeris.helios.utils.calc.MedDosePreset
+import com.ephemeris.helios.utils.calc.MedDoseTier
 import com.ephemeris.helios.utils.calc.OutdoorActivity
 import com.ephemeris.helios.utils.calc.ProtectionAccessory
 import com.ephemeris.helios.utils.calc.RotationTimerMode
@@ -149,6 +152,7 @@ import com.ephemeris.helios.utils.calc.SunbathingPosition
 import com.ephemeris.helios.utils.calc.SunbathingSchedule
 import com.ephemeris.helios.utils.calc.TanningEstimate
 import com.ephemeris.helios.utils.calc.TanningSuitability
+import com.ephemeris.helios.utils.calc.TanningTier
 import com.ephemeris.helios.utils.calc.VitaminDEstimate
 import com.ephemeris.helios.utils.calc.VitaminDGoalPreset
 import com.ephemeris.helios.utils.datastore.ResolvedUnits
@@ -288,8 +292,9 @@ fun ExposureScreen(
                     onModeChange = viewModel::setTimerMode,
                     onAlignmentChange = viewModel::setHorizontalAlignment,
                     onFixedMinutesChange = viewModel::setFixedMinutes,
-                    onTanningTargetFractionChange = viewModel::setTanningTargetFraction,
                     onBreakMinutesChange = viewModel::setBreakMinutes,
+                    onSoundAlertEnabledChange = viewModel::setSoundAlertEnabled,
+                    onSoundAlertBeepsChange = viewModel::setSoundAlertBeeps,
                     onTogglePosition = viewModel::togglePosition,
                     onMoveUp = viewModel::movePositionUp,
                     onMoveDown = viewModel::movePositionDown,
@@ -819,6 +824,7 @@ private fun VitaminDGoalCard(
     val exactPreset = remember(goalIu) {
         VitaminDGoalPreset.entries.firstOrNull { it.iu == goalIu }
     }
+    var showGoalDialog by remember { mutableStateOf(false) }
 
     CollapsibleExposureCard(
         title = "Vitamin D Goal",
@@ -873,15 +879,22 @@ private fun VitaminDGoalCard(
                         modifier = Modifier.size(16.dp),
                     )
                 }
-                Text(
-                    text = ExposureEngine.formatIu(goalIu),
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontFamily = GoogleSansFlexRounded,
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Surface(
+                    onClick = { showGoalDialog = true },
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = ExposureEngine.formatIu(goalIu),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = GoogleSansFlexRounded,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
                 FilledTonalIconButton(
                     onClick = { onGoalChange(goalIu + ExposureEngine.VITAMIN_D_STEP_IU) },
                     enabled = goalIu < ExposureEngine.VITAMIN_D_MAX_GOAL_IU,
@@ -906,49 +919,165 @@ private fun VitaminDGoalCard(
             color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Medium,
         )
+    }
 
-        Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            VitaminDGoalPreset.entries.chunked(3).forEach { rowPresets ->
-                SegmentedButtonRow(
-                    items = rowPresets,
-                    selectedItem = exactPreset,
-                    onSelect = { onGoalChange(it.iu) },
-                    minHeight = 46.dp,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
-                ) { preset, selected ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    if (showGoalDialog) {
+        VitaminDGoalDialog(
+            initialGoalIu = goalIu,
+            onDismiss = { showGoalDialog = false },
+            onConfirm = { newIu ->
+                showGoalDialog = false
+                onGoalChange(newIu)
+            },
+        )
+    }
+}
+
+@Composable
+private fun VitaminDGoalDialog(
+    initialGoalIu: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var text by remember(initialGoalIu) { mutableStateOf(initialGoalIu.toString()) }
+    val parsed = text.trim().toIntOrNull()
+    val isValid = parsed != null &&
+        parsed in ExposureEngine.VITAMIN_D_MIN_GOAL_IU..ExposureEngine.VITAMIN_D_MAX_GOAL_IU
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = "Daily Vitamin D Goal") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { input ->
+                        if (input.length <= 4 && input.all { it.isDigit() }) {
+                            text = input
+                        }
+                    },
+                    singleLine = true,
+                    label = {
                         Text(
-                            text = "${preset.shortLabel} IU",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = GoogleSansFlexRounded,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        Text(
-                            text = preset.mcgLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = GoogleSansFlexRounded,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            text = if (isValid) {
+                                "IU (${ExposureEngine.formatMcgFromIu(parsed)})"
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                "IU (${ExposureEngine.VITAMIN_D_MIN_GOAL_IU}–${ExposureEngine.VITAMIN_D_MAX_GOAL_IU})"
                             },
-                            maxLines = 1,
-                            softWrap = false,
                         )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = text.isNotEmpty() && !isValid,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    VitaminDGoalPreset.entries.forEach { preset ->
+                        val isSelected = parsed == preset.iu
+                        Surface(
+                            onClick = { onConfirm(preset.iu) },
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = if (isSelected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = "${preset.shortLabel} IU",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontFamily = GoogleSansFlexRounded,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                        Text(
+                                            text = preset.mcgLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = GoogleSansFlexRounded,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                    Text(
+                                        text = "${preset.guideline} · ${preset.summary}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                                if (isSelected) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { parsed?.let(onConfirm) },
+                enabled = isValid,
+            ) {
+                Text("Set")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable
@@ -1075,7 +1204,7 @@ private fun TimeToBurnTile(
     }
 
     val sourceLabel = when {
-        isLiveWeatherApplied -> "Live weather"
+        isLiveWeatherApplied -> if (isAutoUpdateEnabled) "Live weather" else "Live · Today"
         !isAutoUpdateEnabled -> "TimeMachine"
         !effectiveConditions.isDefault -> effectiveConditions.skyConditionLabel
         else -> "Clear sky"
@@ -1213,7 +1342,7 @@ private fun SixHourWeatherCard(
     val statusPill = when {
         weatherState is WeatherState.MissingApiKey -> "Key needed"
         isLiveWeatherApplied -> "Live sky active"
-        isLiveWeatherPausedByTimeMachine -> "Paused · TimeMachine"
+        isLiveWeatherPausedByTimeMachine -> "Paused · Other date"
         useLiveWeather -> "Connecting…"
         else -> "Manual sky"
     }
@@ -1550,10 +1679,11 @@ private fun SkinTypeCard(
     val isStandardMed = abs(medMultiplier - 1.0) < 0.025
     val medLabel = ExposureEngine.formatMedMultiplier(medMultiplier)
     val effectiveJoules = (skinType.medJoulesPerSqM * medMultiplier).roundToInt()
-    val exactPreset = remember(medMultiplier) { MedDosePreset.exactFor(medMultiplier) }
-    val (tierLabel, tierDescription) = remember(medMultiplier) {
-        MedDosePreset.describe(medMultiplier)
+    val medTier = remember(medMultiplier) { MedDoseTier.forMultiplier(medMultiplier) }
+    val tanningNote = remember(skinType, medMultiplier) {
+        MedDoseTier.tanningCorrespondence(skinType, medMultiplier)
     }
+    val customColors = LocalCustomColors.current
 
     CollapsibleExposureCard(
         title = "Skin Type & MED",
@@ -1652,7 +1782,7 @@ private fun SkinTypeCard(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
-        // MED Dose Target (Sub-MED, Standard 1 MED, Moderate, Maximal 2 MED, Beyond up to 4 MED, or anywhere in between)
+        // MED Dose Threshold slider (0.25x to 4.0x in 0.05x steps)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1666,19 +1796,17 @@ private fun SkinTypeCard(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Surface(
-                    color = if (medMultiplier > 1.75) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else if (isStandardMed) {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer
+                    color = when (medTier) {
+                        MedDoseTier.EXTREME -> MaterialTheme.colorScheme.errorContainer
+                        MedDoseTier.MAXIMAL -> customColors.uvOrange.copy(alpha = 0.2f)
+                        MedDoseTier.MINIMAL -> MaterialTheme.colorScheme.surfaceContainerHighest
+                        else -> MaterialTheme.colorScheme.primaryContainer
                     },
-                    contentColor = if (medMultiplier > 1.75) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else if (isStandardMed) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
+                    contentColor = when (medTier) {
+                        MedDoseTier.EXTREME -> MaterialTheme.colorScheme.onErrorContainer
+                        MedDoseTier.MAXIMAL -> MaterialTheme.colorScheme.onSurface
+                        MedDoseTier.MINIMAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.onPrimaryContainer
                     },
                     shape = CircleShape,
                 ) {
@@ -1694,60 +1822,28 @@ private fun SkinTypeCard(
                 }
             }
 
-            SegmentedButtonRow(
-                items = MedDosePreset.entries,
-                selectedItem = exactPreset,
-                onSelect = { onMedMultiplierChange(it.multiplier) },
-                minHeight = 46.dp,
-                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 5.dp),
-            ) { preset, isSelected ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = preset.shortLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = GoogleSansFlexRounded,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Text(
-                        text = when (preset) {
-                            MedDosePreset.SUB_ERYTHEMAL -> "Sub"
-                            MedDosePreset.STANDARD -> "Min"
-                            MedDosePreset.MODERATE -> "Mod"
-                            MedDosePreset.MAXIMAL -> "Max"
-                            MedDosePreset.BEYOND -> "Beyond"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-
-            // Continuous fine-grained slider from 0.25x to 4.0x MED in 0.05x steps
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // Fine-grained slider from 0.25x to 4.0x MED in 0.05x steps
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Slider(
                     value = medMultiplier.toFloat().coerceIn(
                         ExposureEngine.MIN_MED_MULTIPLIER.toFloat(),
                         ExposureEngine.MAX_MED_MULTIPLIER.toFloat(),
                     ),
-                    onValueChange = { raw -> onMedMultiplierChange(raw.toDouble()) },
+                    onValueChange = { raw ->
+                        val snapped = (kotlin.math.round(raw.toDouble() / ExposureEngine.MED_MULTIPLIER_STEP) *
+                            ExposureEngine.MED_MULTIPLIER_STEP)
+                            .coerceIn(ExposureEngine.MIN_MED_MULTIPLIER, ExposureEngine.MAX_MED_MULTIPLIER)
+                        if (abs(snapped - medMultiplier) >= 0.001) {
+                            onMedMultiplierChange(snapped)
+                        }
+                    },
                     valueRange = ExposureEngine.MIN_MED_MULTIPLIER.toFloat()..ExposureEngine.MAX_MED_MULTIPLIER.toFloat(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "0.25×",
@@ -1757,12 +1853,30 @@ private fun SkinTypeCard(
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = exactPreset?.label ?: tierLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Surface(
+                        color = when (medTier) {
+                            MedDoseTier.SUB -> MaterialTheme.colorScheme.secondaryContainer
+                            MedDoseTier.MINIMAL -> MaterialTheme.colorScheme.primaryContainer
+                            MedDoseTier.MODERATE -> MaterialTheme.colorScheme.tertiaryContainer
+                            MedDoseTier.MAXIMAL -> customColors.uvOrange.copy(alpha = 0.22f)
+                            MedDoseTier.EXTREME -> MaterialTheme.colorScheme.errorContainer
+                        },
+                        contentColor = when (medTier) {
+                            MedDoseTier.SUB -> MaterialTheme.colorScheme.onSecondaryContainer
+                            MedDoseTier.MINIMAL -> MaterialTheme.colorScheme.onPrimaryContainer
+                            MedDoseTier.MODERATE -> MaterialTheme.colorScheme.onTertiaryContainer
+                            MedDoseTier.MAXIMAL -> MaterialTheme.colorScheme.onSurface
+                            MedDoseTier.EXTREME -> MaterialTheme.colorScheme.onErrorContainer
+                        },
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = medTier.pillLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
                     Text(
                         text = "4.0×",
                         style = MaterialTheme.typography.labelSmall.copy(
@@ -1774,11 +1888,26 @@ private fun SkinTypeCard(
                 }
             }
 
-            Text(
-                text = exactPreset?.summary ?: tierDescription,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = medTier.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val isOverTanningCapacity = remember(skinType, medMultiplier) {
+                    MedDoseTier.isAboveTanningCapacity(skinType, medMultiplier)
+                }
+                Text(
+                    text = tanningNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = when {
+                        isOverTanningCapacity -> MaterialTheme.colorScheme.error
+                        medTier == MedDoseTier.MAXIMAL || medTier == MedDoseTier.EXTREME -> customColors.uvOrange
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                )
+            }
         }
     }
 }
@@ -2373,43 +2502,39 @@ private fun ActivityAdviceCard(
     }
 }
 
-private data class TanningTierPreset(
-    val label: String,
-    val medPercent: Int,
-    val minutes: Int?,
-)
-
 @Composable
 private fun TanningWindowBanner(
     estimate: TanningEstimate,
-    burnEstimate: BurnTimeEstimate,
     spf: SpfOption,
+    positionsPerSide: Int,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
-    onSelectTanningFraction: (Double) -> Unit,
 ) {
-    val expandedBadgeText = when (estimate.suitability) {
-        TanningSuitability.NOT_ADVISABLE -> "Not advisable"
-        TanningSuitability.NARROW_MARGIN -> "Narrow margin"
-        TanningSuitability.GOOD -> "Per side · ${spf.label}"
-        TanningSuitability.HIGH_PIGMENT -> "Optional · ${spf.label}"
+    val expandedBadgeText = if (!estimate.isAdvisable) {
+        "Not advisable"
+    } else {
+        "Per side · ${spf.label}"
     }
     val collapsedBadgeText = when {
         !estimate.isAdvisable -> "Not advisable"
         estimate.isUvTooLowNow -> "Low UV"
-        estimate.selectedMinutes != null ->
-            "${estimate.selectedMedPercent}% · ${ExposureEngine.formatDurationCompact(estimate.selectedMinutes)}"
+        estimate.plannedMedPercent != null && estimate.activeTier != null ->
+            "${estimate.plannedMedPercent}% · ${estimate.activeTier.label}"
         else -> expandedBadgeText
     }
     val badgeText = if (expanded) expandedBadgeText else collapsedBadgeText
-    val badgeContainer = when (estimate.suitability) {
-        TanningSuitability.NOT_ADVISABLE -> MaterialTheme.colorScheme.errorContainer
-        TanningSuitability.NARROW_MARGIN -> MaterialTheme.colorScheme.tertiaryContainer
+    val badgeContainer = when {
+        !estimate.isAdvisable -> MaterialTheme.colorScheme.errorContainer
+        !expanded && estimate.activeTier == TanningTier.OVER_MAX -> MaterialTheme.colorScheme.errorContainer
+        !expanded && estimate.activeTier == TanningTier.MAX -> MaterialTheme.colorScheme.errorContainer
+        estimate.suitability == TanningSuitability.NARROW_MARGIN -> MaterialTheme.colorScheme.tertiaryContainer
         else -> MaterialTheme.colorScheme.secondaryContainer
     }
-    val badgeContent = when (estimate.suitability) {
-        TanningSuitability.NOT_ADVISABLE -> MaterialTheme.colorScheme.onErrorContainer
-        TanningSuitability.NARROW_MARGIN -> MaterialTheme.colorScheme.onTertiaryContainer
+    val badgeContent = when {
+        !estimate.isAdvisable -> MaterialTheme.colorScheme.onErrorContainer
+        !expanded && (estimate.activeTier == TanningTier.OVER_MAX || estimate.activeTier == TanningTier.MAX) ->
+            MaterialTheme.colorScheme.onErrorContainer
+        estimate.suitability == TanningSuitability.NARROW_MARGIN -> MaterialTheme.colorScheme.onTertiaryContainer
         else -> MaterialTheme.colorScheme.onSecondaryContainer
     }
     val chevronRotation by animateFloatAsState(
@@ -2483,146 +2608,152 @@ private fun TanningWindowBanner(
                         .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (estimate.isAdvisable) {
-                        val tiers = remember(estimate) {
-                            listOf(
-                                TanningTierPreset("Min", estimate.minMedPercent, estimate.minMinutes),
-                                TanningTierPreset("Optimal", estimate.optimalMedPercent, estimate.optimalMinutes),
-                                TanningTierPreset("Elevated", estimate.elevatedMedPercent, estimate.elevatedMinutes),
-                                TanningTierPreset("Max", estimate.maxMedPercent, estimate.maxMinutes),
+                    if (estimate.isAdvisable && estimate.tiers.isNotEmpty()) {
+                        val customColors = LocalCustomColors.current
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            estimate.tiers.forEachIndexed { index, tierWindow ->
+                                val isActive = !estimate.isUvTooLowNow &&
+                                    estimate.activeTier == tierWindow.tier
+                                val tileShape = when (index) {
+                                    0 -> RoundedCornerShape(
+                                        topStart = 14.dp,
+                                        bottomStart = 14.dp,
+                                        topEnd = 6.dp,
+                                        bottomEnd = 6.dp,
+                                    )
+                                    estimate.tiers.lastIndex -> RoundedCornerShape(
+                                        topStart = 6.dp,
+                                        bottomStart = 6.dp,
+                                        topEnd = 14.dp,
+                                        bottomEnd = 14.dp,
+                                    )
+                                    else -> RoundedCornerShape(6.dp)
+                                }
+                                val containerColor = when {
+                                    !isActive -> MaterialTheme.colorScheme.surfaceContainer
+                                    tierWindow.tier == TanningTier.MAX -> MaterialTheme.colorScheme.errorContainer
+                                    tierWindow.tier == TanningTier.ELEVATED -> customColors.uvOrange.copy(alpha = 0.18f)
+                                    else -> MaterialTheme.colorScheme.secondaryContainer
+                                }
+                                val borderColor = when {
+                                    !isActive -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    tierWindow.tier == TanningTier.MAX -> MaterialTheme.colorScheme.error
+                                    tierWindow.tier == TanningTier.ELEVATED -> customColors.uvOrange
+                                    else -> MaterialTheme.colorScheme.primary
+                                }
+                                val primaryTextColor = when {
+                                    !isActive -> MaterialTheme.colorScheme.onSurface
+                                    tierWindow.tier == TanningTier.MAX -> MaterialTheme.colorScheme.onErrorContainer
+                                    tierWindow.tier == TanningTier.ELEVATED -> MaterialTheme.colorScheme.onSurface
+                                    else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                }
+                                val secondaryTextColor = when {
+                                    !isActive -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    tierWindow.tier == TanningTier.MAX -> MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                    tierWindow.tier == TanningTier.ELEVATED -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                                    else -> MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                }
+
+                                Surface(
+                                    color = containerColor,
+                                    shape = tileShape,
+                                    border = BorderStroke(1.dp, borderColor),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 7.dp),
+                                    ) {
+                                        Text(
+                                            text = tierWindow.tier.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                            color = secondaryTextColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                        Text(
+                                            text = ExposureEngine.formatDurationRangeCompact(
+                                                tierWindow.startMinutes,
+                                                tierWindow.endMinutes,
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = GoogleSansFlexRounded,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            color = primaryTextColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                        Text(
+                                            text = tierWindow.percentRangeLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = GoogleSansFlexRounded,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            color = secondaryTextColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Effective % of MED (or Low UV now) for the user's chosen window
+                        val plannedDurationText = estimate.plannedPerSideMinutes?.let { mins ->
+                            val compact = ExposureEngine.formatDurationCompact(mins)
+                            if (positionsPerSide > 1) "$compact/side · $positionsPerSide pos" else "$compact/side"
+                        } ?: "Per side"
+                        val statusText = when {
+                            estimate.isUvTooLowNow -> "0% MED · Low UV now"
+                            estimate.plannedMedPercent != null && estimate.activeTier != null ->
+                                "${estimate.plannedMedPercent}% MED · ${estimate.activeTier.label}"
+                            else -> "Low UV now"
+                        }
+                        val statusColor = when {
+                            estimate.isUvTooLowNow -> MaterialTheme.colorScheme.onSurfaceVariant
+                            estimate.activeTier == TanningTier.OVER_MAX || estimate.activeTier == TanningTier.MAX ->
+                                MaterialTheme.colorScheme.error
+                            estimate.activeTier == TanningTier.ELEVATED -> customColors.uvOrange
+                            estimate.activeTier == TanningTier.OPTIMAL || estimate.activeTier == TanningTier.MIN ->
+                                MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Effective dose ($plannedDurationText)",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = GoogleSansFlexRounded,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
-                        }
-                        val selectedTier = tiers.firstOrNull { it.medPercent == estimate.selectedMedPercent }
-
-                        SegmentedButtonRow(
-                            items = tiers,
-                            selectedItem = selectedTier,
-                            onSelect = { onSelectTanningFraction(it.medPercent / 100.0) },
-                            minHeight = 58.dp,
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 5.dp),
-                        ) { tier, isSelected ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(1.dp),
-                            ) {
-                                Text(
-                                    text = tier.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                                Text(
-                                    text = ExposureEngine.formatDurationCompact(tier.minutes),
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontFamily = GoogleSansFlexRounded,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                                Text(
-                                    text = "${tier.medPercent}%",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = GoogleSansFlexRounded,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-
-                        // Fractional tanning dose slider from Min % to Max 100% MED
-                        val minFrac = (estimate.minMedPercent / 100f).coerceIn(0.25f, 0.99f)
-                        val sliderVal = estimate.selectedMedFraction.toFloat().coerceIn(minFrac, 1.0f)
-                        val selectedDurationText = when {
-                            estimate.isUvTooLowNow -> "Low UV now"
-                            estimate.selectedMinutes != null -> ExposureEngine.formatDurationCompact(estimate.selectedMinutes)
-                            else -> "Below target"
-                        }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = "Target Dose",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "${estimate.selectedMedPercent}% MED · $selectedDurationText",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFamily = GoogleSansFlexRounded,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = if (estimate.selectedMedPercent >= 80) {
-                                        LocalCustomColors.current.uvOrange
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                )
-                            }
-
-                            Slider(
-                                value = sliderVal,
-                                onValueChange = { raw -> onSelectTanningFraction(raw.toDouble()) },
-                                valueRange = minFrac..1.0f,
-                                modifier = Modifier.fillMaxWidth(),
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = GoogleSansFlexRounded,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = statusColor,
+                                maxLines = 1,
+                                softWrap = false,
                             )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = "Min ${estimate.minMedPercent}%",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = GoogleSansFlexRounded,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = "Opt ${estimate.optimalMedPercent}%",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = GoogleSansFlexRounded,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = "Elev 80%",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = GoogleSansFlexRounded,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = "Max 100%",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = GoogleSansFlexRounded,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                         }
                     }
 
@@ -2631,20 +2762,6 @@ private fun TanningWindowBanner(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-
-                    if (estimate.isAdvisable &&
-                        estimate.optimalMinutes != null &&
-                        burnEstimate.protectedMinutes != null
-                    ) {
-                        Text(
-                            text = "Per exposed side · Burn limit ~${ExposureEngine.formatDurationCompact(burnEstimate.protectedMinutes)} (${spf.label})",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = GoogleSansFlexRounded,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
         }
@@ -2662,8 +2779,9 @@ private fun SunbathingTimerCard(
     onModeChange: (RotationTimerMode) -> Unit,
     onAlignmentChange: (HorizontalSunAlignment) -> Unit,
     onFixedMinutesChange: (Int) -> Unit,
-    onTanningTargetFractionChange: (Double) -> Unit,
     onBreakMinutesChange: (Int) -> Unit,
+    onSoundAlertEnabledChange: (Boolean) -> Unit,
+    onSoundAlertBeepsChange: (Int) -> Unit,
     onTogglePosition: (SunbathingPosition) -> Unit,
     onMoveUp: (SunbathingPosition) -> Unit,
     onMoveDown: (SunbathingPosition) -> Unit,
@@ -2678,11 +2796,15 @@ private fun SunbathingTimerCard(
     val disabledPositions = remember(config.orderedEnabledPositions) {
         SunbathingPosition.entries.filter { it !in config.orderedEnabledPositions }
     }
+    val positionsPerSide = remember(config.orderedEnabledPositions) {
+        val frontCount = config.orderedEnabledPositions.count { it.isFront }
+        val backCount = config.orderedEnabledPositions.count { !it.isFront }
+        maxOf(frontCount, backCount).coerceAtLeast(1)
+    }
+    var showCustomIntervalDialog by remember { mutableStateOf(false) }
     var showCustomBreakDialog by remember { mutableStateOf(false) }
     var tanningWindowExpanded by rememberSaveable { mutableStateOf(false) }
 
-    val sunCardinal = remember(ui.sun.azimuth) { ExposureEngine.azimuthToCardinal(ui.sun.azimuth) }
-    val sunAzNorm = ((ui.sun.azimuth % 360.0) + 360.0) % 360.0
     val totalMinutes = (activeSchedule.totalDurationSeconds / 60.0).roundToInt()
 
     val tanning = ui.tanningEstimate
@@ -2690,9 +2812,6 @@ private fun SunbathingTimerCard(
         runtime.isRunning -> ExposureEngine.formatTimerClock(runtime.remainingSeconds)
         runtime.isCompleted -> "Complete"
         runtime.activeSchedule != null -> "Paused ${ExposureEngine.formatTimerClock(runtime.remainingSeconds)}"
-        !tanning.isAdvisable -> "Type I · No tan"
-        tanning.minMinutes != null && tanning.optimalMinutes != null ->
-            "Tan ${ExposureEngine.formatDurationCompact(tanning.minMinutes)}–${ExposureEngine.formatDurationCompact(tanning.optimalMinutes)}"
         activeSchedule.segments.isEmpty() -> "Off"
         else -> "${ExposureEngine.formatDurationCompact(totalMinutes)} total"
     }
@@ -2736,21 +2855,114 @@ private fun SunbathingTimerCard(
             }
         },
     ) {
-        // Mode toggle: Fixed vs Dynamic UV
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SegmentedButtonRow(
-                items = RotationTimerMode.entries,
-                selectedItem = config.mode,
-                onSelect = onModeChange,
-            ) { mode, selected ->
+        // Interval / Minimum window duration controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (config.mode == RotationTimerMode.FIXED) {
+                    "Interval per position"
+                } else {
+                    "Minimum window per position"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalIconButton(
+                    onClick = { onFixedMinutesChange(config.fixedMinutesPerSegment - 1) },
+                    enabled = config.fixedMinutesPerSegment > 1,
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Remove,
+                        contentDescription = "Decrease interval",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Surface(
+                    onClick = { showCustomIntervalDialog = true },
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = "${config.fixedMinutesPerSegment} min",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = GoogleSansFlexRounded,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                FilledTonalIconButton(
+                    onClick = { onFixedMinutesChange(config.fixedMinutesPerSegment + 1) },
+                    enabled = config.fixedMinutesPerSegment < 120,
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Increase interval",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        if (showCustomIntervalDialog) {
+            CustomDurationDialog(
+                title = if (config.mode == RotationTimerMode.FIXED) {
+                    "Interval Duration (minutes)"
+                } else {
+                    "Minimum Window (minutes)"
+                },
+                fieldLabel = "Minutes (1–120)",
+                initialMinutes = config.fixedMinutesPerSegment,
+                minMinutes = 1,
+                maxMinutes = 120,
+                onDismiss = { showCustomIntervalDialog = false },
+                onConfirm = { mins ->
+                    showCustomIntervalDialog = false
+                    onFixedMinutesChange(mins)
+                },
+            )
+        }
+
+        // Mode toggle: Fixed vs Dynamic (UV)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text(
-                    text = if (mode == RotationTimerMode.FIXED) "Fixed Interval" else "Dynamic UV (UVI)",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
+                    text = "Interval type",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
+                SegmentedButtonRow(
+                    items = RotationTimerMode.entries,
+                    selectedItem = config.mode,
+                    onSelect = onModeChange,
+                    fillWidth = false,
+                    minHeight = 32.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) { mode, selected ->
+                    StableToggleLabel(
+                        text = if (mode == RotationTimerMode.FIXED) "Fixed" else "Dynamic (UV)",
+                        selected = selected,
+                    )
+                }
             }
             Text(
                 text = if (config.mode == RotationTimerMode.FIXED) {
@@ -2763,68 +2975,13 @@ private fun SunbathingTimerCard(
             )
         }
 
-            // Interval / Minimum window duration controls paired directly with collapsible Tanning Window
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = if (config.mode == RotationTimerMode.FIXED) {
-                        "Interval per position"
-                    } else {
-                        "Minimum window per position"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalIconButton(
-                        onClick = { onFixedMinutesChange(config.fixedMinutesPerSegment - 5) },
-                        enabled = config.fixedMinutesPerSegment > 5,
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Remove,
-                            contentDescription = "Decrease interval",
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    Text(
-                        text = "${config.fixedMinutesPerSegment} min",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = GoogleSansFlexRounded,
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    FilledTonalIconButton(
-                        onClick = { onFixedMinutesChange(config.fixedMinutesPerSegment + 5) },
-                        enabled = config.fixedMinutesPerSegment < 60,
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Increase interval",
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
-
-            // Collapsible skin-type tanning window guidance (min, optimal, elevated, max + fractional slider)
+            // Collapsible skin-type tanning window guidance (range-based tiers evaluated against chosen window)
             TanningWindowBanner(
                 estimate = tanning,
-                burnEstimate = ui.burnEstimate,
                 spf = ui.spf,
+                positionsPerSide = positionsPerSide,
                 expanded = tanningWindowExpanded,
                 onToggleExpand = { tanningWindowExpanded = !tanningWindowExpanded },
-                onSelectTanningFraction = onTanningTargetFractionChange,
             )
 
             // Optional break after each rotation sequence item (0 = off)
@@ -2897,8 +3054,12 @@ private fun SunbathingTimerCard(
             }
 
             if (showCustomBreakDialog) {
-                CustomBreakDurationDialog(
+                CustomDurationDialog(
+                    title = "Break Duration (minutes)",
+                    fieldLabel = "Minutes (0–180, 0 = off)",
                     initialMinutes = effectiveBreakMinutes,
+                    minMinutes = 0,
+                    maxMinutes = 180,
                     onDismiss = { showCustomBreakDialog = false },
                     onConfirm = { mins ->
                         showCustomBreakDialog = false
@@ -2907,44 +3068,98 @@ private fun SunbathingTimerCard(
                 )
             }
 
+            // Sound alert toggle (bypasses silent mode) + 1/2/3 beep pattern selector
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Sound alert",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Beeps on rotation & break changes · bypasses silent mode",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = config.soundAlertEnabled,
+                        onCheckedChange = onSoundAlertEnabledChange,
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = config.soundAlertEnabled,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Alert sound",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        SegmentedButtonRow(
+                            items = listOf(1, 2, 3),
+                            selectedItem = config.soundAlertBeeps,
+                            onSelect = onSoundAlertBeepsChange,
+                            fillWidth = false,
+                            minHeight = 32.dp,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) { beeps, selected ->
+                            StableToggleLabel(
+                                text = if (beeps == 1) "1 beep" else "$beeps beeps",
+                                selected = selected,
+                            )
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
             // Horizontal orientation relative to Sun
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Horizontal Sun Direction",
+                        text = "Horizontal sun direction",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = "Sun ${sunAzNorm.roundToInt()}° $sunCardinal · ${ui.sun.altitude.roundToInt()}° alt",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = GoogleSansFlexRounded,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                SegmentedButtonRow(
-                    items = HorizontalSunAlignment.entries,
-                    selectedItem = config.alignment,
-                    onSelect = onAlignmentChange,
-                ) { alignment, selected ->
-                    Text(
-                        text = alignment.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    SegmentedButtonRow(
+                        items = HorizontalSunAlignment.entries,
+                        selectedItem = config.alignment,
+                        onSelect = onAlignmentChange,
+                        fillWidth = false,
+                        minHeight = 32.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) { alignment, selected ->
+                        StableToggleLabel(
+                            text = if (alignment == HorizontalSunAlignment.INLINE) "Inline" else "Sideways",
+                            selected = selected,
+                        )
+                    }
                 }
                 Text(
                     text = config.alignment.description,
@@ -3321,7 +3536,12 @@ private fun SunbathingTimerCard(
                         }
 
                         Text(
-                            text = "Runs in background with live notification · no alarms",
+                            text = if (config.soundAlertEnabled) {
+                                val beepLabel = if (config.soundAlertBeeps == 1) "1 beep" else "${config.soundAlertBeeps} beeps"
+                                "Runs in background with live notification · $beepLabel alert"
+                            } else {
+                                "Runs in background with live notification · silent"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -3350,18 +3570,22 @@ private fun OutdoorActivity.activityIcon(): ImageVector = when (this) {
 }
 
 @Composable
-private fun CustomBreakDurationDialog(
+private fun CustomDurationDialog(
+    title: String,
+    fieldLabel: String,
     initialMinutes: Int,
+    minMinutes: Int,
+    maxMinutes: Int,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit,
 ) {
     var text by remember(initialMinutes) { mutableStateOf(initialMinutes.toString()) }
     val parsed = text.trim().toIntOrNull()
-    val isValid = parsed != null && parsed in 0..180
+    val isValid = parsed != null && parsed in minMinutes..maxMinutes
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = "Break Duration (minutes)") },
+        title = { Text(text = title) },
         text = {
             OutlinedTextField(
                 value = text,
@@ -3371,7 +3595,7 @@ private fun CustomBreakDurationDialog(
                     }
                 },
                 singleLine = true,
-                label = { Text("Minutes (0–180, 0 = off)") },
+                label = { Text(fieldLabel) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 isError = text.isNotEmpty() && !isValid,
                 modifier = Modifier.fillMaxWidth(),
@@ -3394,11 +3618,39 @@ private fun CustomBreakDurationDialog(
 }
 
 @Composable
+private fun StableToggleLabel(
+    text: String,
+    selected: Boolean,
+    style: TextStyle = MaterialTheme.typography.labelMedium,
+) {
+    Box(contentAlignment = Alignment.Center) {
+        Text(
+            text = text,
+            style = style,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .alpha(0f)
+                .clearAndSetSemantics {},
+        )
+        Text(
+            text = text,
+            style = style,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
 private fun <T> SegmentedButtonRow(
     items: List<T>,
     selectedItem: T?,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    fillWidth: Boolean = true,
     minHeight: Dp = 36.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
     itemContent: @Composable (item: T, selected: Boolean) -> Unit,
@@ -3412,7 +3664,7 @@ private fun <T> SegmentedButtonRow(
     Row(
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxWidth(),
+        modifier = if (fillWidth) modifier.fillMaxWidth() else modifier,
     ) {
         items.forEachIndexed { index, item ->
             val selected = item == selectedItem
@@ -3426,6 +3678,13 @@ private fun <T> SegmentedButtonRow(
                 index == items.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                 else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
             }
+            val buttonModifier = if (fillWidth) {
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = minHeight)
+            } else {
+                Modifier.heightIn(min = minHeight)
+            }
             OutlinedToggleButton(
                 checked = selected,
                 onCheckedChange = { onSelect(item) },
@@ -3433,9 +3692,7 @@ private fun <T> SegmentedButtonRow(
                 border = buttonBorder,
                 colors = buttonColors,
                 contentPadding = contentPadding,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = minHeight),
+                modifier = buttonModifier,
             ) {
                 itemContent(item, selected)
             }

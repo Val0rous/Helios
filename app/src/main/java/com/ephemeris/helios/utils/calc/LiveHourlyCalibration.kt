@@ -34,6 +34,7 @@ class LiveHourlyCalibration private constructor(
     val zoneId: ZoneId,
     val coordinates: Coordinates,
     val groundSurface: GroundSurface,
+    val currentConditions: AtmosphericConditions,
     val aod550: Double,
     val baselineOzoneDU: Double,
     val snapshotFetchedAtEpochMs: Long,
@@ -46,6 +47,9 @@ class LiveHourlyCalibration private constructor(
     private val hourlyGlobalSwTransmittance: DoubleArray,
     private val hourlyUvCloudFactor: DoubleArray,
     private val hourlyDiffuseEfficacy: DoubleArray,
+    private val hourlyPwvCm: DoubleArray,
+    private val hourlyTempC: DoubleArray,
+    private val hourlyHumidityPercent: DoubleArray,
 ) {
     fun appliesTo(targetDate: LocalDate, targetZoneId: ZoneId): Boolean =
         date == targetDate && zoneId == targetZoneId
@@ -85,6 +89,24 @@ class LiveHourlyCalibration private constructor(
 
     fun diffuseLuminousEfficacyAt(wallClockHour: Double): Double = samplePair(wallClockHour) { i0, i1, w ->
         hourlyDiffuseEfficacy[i0] + (hourlyDiffuseEfficacy[i1] - hourlyDiffuseEfficacy[i0]) * w
+    }
+
+    /**
+     * Smoothly interpolated hourly total column precipitable water vapor (cm), derived from
+     * WeatherAPI's hourly surface temperature and relative humidity.
+     */
+    fun precipitableWaterCmAt(wallClockHour: Double): Double = samplePair(wallClockHour) { i0, i1, w ->
+        hourlyPwvCm[i0] + (hourlyPwvCm[i1] - hourlyPwvCm[i0]) * w
+    }
+
+    fun tempCAt(wallClockHour: Double): Double = samplePair(wallClockHour) { i0, i1, w ->
+        hourlyTempC[i0] + (hourlyTempC[i1] - hourlyTempC[i0]) * w
+    }
+
+    fun humidityPercentAt(wallClockHour: Double): Int = samplePair(wallClockHour) { i0, i1, w ->
+        (hourlyHumidityPercent[i0] + (hourlyHumidityPercent[i1] - hourlyHumidityPercent[i0]) * w)
+            .roundToInt()
+            .coerceIn(0, 100)
     }
 
     fun uvSurfaceMultiplierAt(wallClockHour: Double, smoothSinElev: Double): Double {
@@ -187,6 +209,14 @@ class LiveHourlyCalibration private constructor(
             return x * x * (3.0 - 2.0 * x)
         }
 
+        /**
+         * Estimates total column precipitable water vapor (cm) from surface temperature (°C) and
+         * relative humidity (%) using Magnus saturation vapor pressure + Prata (1996) QJRMS scaling.
+         * Standard mid-latitude reference (~15°C, 55% RH) yields ~1.5 cm ([SunMetrics.BASELINE_PWV_CM]).
+         */
+        internal fun estimatePrecipitableWaterCm(tempC: Double, humidityPercent: Int): Double =
+            SunMetrics.estimatePrecipitableWaterCm(tempC, humidityPercent)
+
         private fun hourConditions(
             slot: WeatherHourForecast,
             groundSurface: GroundSurface,
@@ -196,7 +226,7 @@ class LiveHourlyCalibration private constructor(
                 cloudCoverPercent = cloudPct,
                 conditionCode = slot.conditionCode,
                 precipMm = slot.precipMm,
-                visKm = 10.0,
+                visKm = slot.visKm,
                 humidityPercent = slot.humidityPercent,
             )
             return AtmosphericConditions(
@@ -251,7 +281,18 @@ class LiveHourlyCalibration private constructor(
             }
             val currentNearestKnot = currentWallHour?.roundToInt()?.coerceIn(0, 24)
 
+            val currentTempC = snapshot.current.tempC
+                .takeIf { it.isFinite() }
+                ?: AtmosphericConditions.DEFAULT_TEMPERATURE_C
+            val currentHumidity = snapshot.current.humidityPercent.coerceIn(0, 100).toDouble()
+            val currentPwvCm = estimatePrecipitableWaterCm(
+                tempC = currentTempC,
+                humidityPercent = currentHumidity.roundToInt(),
+            )
             val hourlyConditions = Array(25) { currentCond }
+            val hourlyPwvCm = DoubleArray(25) { currentPwvCm }
+            val hourlyTempC = DoubleArray(25) { currentTempC }
+            val hourlyHumidityPercent = DoubleArray(25) { currentHumidity }
             val matchedSlots = arrayOfNulls<WeatherHourForecast>(25)
             var matchedSlotCount = 0
 
@@ -260,18 +301,37 @@ class LiveHourlyCalibration private constructor(
                 if (nearest != null && abs(nearest.first - h.toDouble()) <= 1.5) {
                     matchedSlots[h] = nearest.second
                     hourlyConditions[h] = hourConditions(nearest.second, groundSurface)
+                    val slotTempC = nearest.second.tempC.takeIf { it.isFinite() } ?: currentTempC
+                    val slotHum = nearest.second.humidityPercent.coerceIn(0, 100)
+                    hourlyTempC[h] = slotTempC
+                    hourlyHumidityPercent[h] = slotHum.toDouble()
+                    hourlyPwvCm[h] = estimatePrecipitableWaterCm(
+                        tempC = slotTempC,
+                        humidityPercent = slotHum,
+                    )
                     matchedSlotCount++
                 } else if (nearest != null) {
                     // Edge hour beyond forecast window: hold nearest known forecast hour smoothly
                     hourlyConditions[h] = hourConditions(nearest.second, groundSurface)
+                    val slotTempC = nearest.second.tempC.takeIf { it.isFinite() } ?: currentTempC
+                    val slotHum = nearest.second.humidityPercent.coerceIn(0, 100)
+                    hourlyTempC[h] = slotTempC
+                    hourlyHumidityPercent[h] = slotHum.toDouble()
+                    hourlyPwvCm[h] = estimatePrecipitableWaterCm(
+                        tempC = slotTempC,
+                        humidityPercent = slotHum,
+                    )
                 }
             }
 
-            // Anchor live `snapshot.current` sky conditions at the nearest hour knot when it falls on `date`
+            // Anchor live `snapshot.current` sky & moisture conditions at the nearest hour knot
             if (currentNearestKnot != null &&
                 abs(currentWallHour - currentNearestKnot) <= 0.55
             ) {
                 hourlyConditions[currentNearestKnot] = currentCond
+                hourlyTempC[currentNearestKnot] = currentTempC
+                hourlyHumidityPercent[currentNearestKnot] = currentHumidity
+                hourlyPwvCm[currentNearestKnot] = currentPwvCm
             }
 
             // 2. Hourly reverse-engineered ozone (DU) from WeatherAPI UV values
@@ -419,6 +479,7 @@ class LiveHourlyCalibration private constructor(
                 zoneId = zoneId,
                 coordinates = coordinates,
                 groundSurface = groundSurface,
+                currentConditions = currentCond,
                 aod550 = aod550,
                 baselineOzoneDU = baselineOzoneDU,
                 snapshotFetchedAtEpochMs = snapshot.fetchedAtEpochMs,
@@ -431,6 +492,9 @@ class LiveHourlyCalibration private constructor(
                 hourlyGlobalSwTransmittance = globalSwT,
                 hourlyUvCloudFactor = uvCmf,
                 hourlyDiffuseEfficacy = diffEff,
+                hourlyPwvCm = hourlyPwvCm,
+                hourlyTempC = hourlyTempC,
+                hourlyHumidityPercent = hourlyHumidityPercent,
             )
         }
     }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.LocalDate
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.sin
@@ -41,16 +42,16 @@ sealed interface WeatherState {
 }
 
 /**
- * Single source of truth for WeatherAPI.com current weather & 6-hour forecast,
+ * Single source of truth for WeatherAPI.com current weather & hourly history/forecast,
  * plus the effective [AtmosphericConditions] applied across Helios.
  *
  * Live weather overrides manual sky/cloud settings ONLY when:
  * 1. User enabled "Live Weather" in Weather settings (`useLiveWeather == true`), AND
- * 2. TimeMachine is set to Now (`timeRepository.isAutoUpdateEnabled == true`), AND
+ * 2. TimeMachine is at Now OR scrubbed to another hour within today's local calendar day, AND
  * 3. A valid WeatherAPI snapshot is available.
  *
- * Whenever the user scrubs TimeMachine (`isAutoUpdateEnabled == false`), live weather
- * automatically pauses and falls back to the user's manual sky settings.
+ * As soon as the user moves TimeMachine to yesterday, tomorrow, or any other date, live weather
+ * automatically pauses and falls back to the user's manual sky settings & estimated models.
  */
 class WeatherRepository(
     private val locationRepository: LocationRepository,
@@ -84,70 +85,37 @@ class WeatherRepository(
         .map { it.atmosphericConditions }
         .distinctUntilChanged()
 
-    val isLiveWeatherApplied: StateFlow<Boolean> = combine(
-        useLiveWeatherFlow,
-        timeRepository.isAutoUpdateEnabled,
-        latestSnapshot,
-    ) { enabled, isNow, snapshot ->
-        enabled && isNow && snapshot != null
-    }.stateIn(
-        scope = scope,
-        started = SharingStarted.Eagerly,
-        initialValue = false,
-    )
-
-    val isLiveWeatherPausedByTimeMachine: StateFlow<Boolean> = combine(
-        useLiveWeatherFlow,
-        timeRepository.isAutoUpdateEnabled,
-    ) { enabled, isNow ->
-        enabled && !isNow
-    }.stateIn(
-        scope = scope,
-        started = SharingStarted.Eagerly,
-        initialValue = false,
-    )
-
-    /**
-     * Effective atmospheric conditions used by [EphemerisRepository], Exposure, and all charts.
-     */
-    val effectiveAtmosphericConditions: StateFlow<AtmosphericConditions> = combine(
-        manualConditionsFlow,
-        useLiveWeatherFlow,
-        timeRepository.isAutoUpdateEnabled,
-        latestSnapshot,
-    ) { manual, useLive, isNow, snapshot ->
-        if (useLive && isNow && snapshot != null) {
-            snapshot.toAtmosphericConditions(groundSurface = manual.groundSurface)
-        } else {
-            manual
-        }
-    }.distinctUntilChanged()
-        .stateIn(
-            scope = scope,
-            started = SharingStarted.Eagerly,
-            initialValue = AtmosphericConditions.DEFAULT,
-        )
-
     private val currentDateZoneFlow = timeRepository.currentTime
         .map { it.toLocalDate() to it.zone }
         .distinctUntilChanged()
+
+    /**
+     * True when TimeMachine is at Now OR scrubbed to any hour within today's local calendar day.
+     * Flips to `false` as soon as the user moves to yesterday, tomorrow, or any other date.
+     */
+    private val isTodaySelectedFlow = combine(
+        timeRepository.isAutoUpdateEnabled,
+        currentDateZoneFlow,
+    ) { isNow, (selectedDate, zone) ->
+        isNow || selectedDate == LocalDate.now(zone)
+    }.distinctUntilChanged()
 
     private val groundSurfaceFlow = manualConditionsFlow
         .map { it.groundSurface }
         .distinctUntilChanged()
 
     /**
-     * Hourly live-weather calibration (hourly cloud cover/layer + hourly reverse-engineered ozone)
-     * for today's local date. Non-null ONLY when Live Weather is active and TimeMachine is at Now.
+     * Precomputed hourly calibration for the latest snapshot, kept warm independently of the
+     * `useLiveWeather` toggle so toggling Live Weather on/off is instant with zero recomputation
+     * stall or intermediate desync frames.
      */
-    val liveHourlyCalibration: StateFlow<LiveHourlyCalibration?> = combine(
-        isLiveWeatherApplied,
+    private val cachedHourlyCalibration = combine(
         latestSnapshot,
         locationRepository.coordinates,
         currentDateZoneFlow,
         groundSurfaceFlow,
-    ) { applied, snapshot, coords, dateZone, groundSurface ->
-        if (applied && snapshot != null && coords != null) {
+    ) { snapshot, coords, dateZone, groundSurface ->
+        if (snapshot != null && coords != null) {
             LiveHourlyCalibration.fromSnapshot(
                 snapshot = snapshot,
                 date = dateZone.first,
@@ -165,18 +133,103 @@ class WeatherRepository(
             initialValue = null,
         )
 
+    private val liveAppliedGateFlow = combine(
+        useLiveWeatherFlow,
+        isTodaySelectedFlow,
+        latestSnapshot,
+    ) { enabled, isToday, snapshot ->
+        enabled && isToday && snapshot != null
+    }.distinctUntilChanged()
+
+    val isLiveWeatherApplied: StateFlow<Boolean> = liveAppliedGateFlow
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = false,
+        )
+
+    val isLiveWeatherPausedByTimeMachine: StateFlow<Boolean> = combine(
+        useLiveWeatherFlow,
+        isTodaySelectedFlow,
+    ) { enabled, isToday ->
+        enabled && !isToday
+    }.distinctUntilChanged()
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = false,
+        )
+
+    /**
+     * Hourly live-weather calibration (hourly cloud cover/layer, hourly PWV, + hourly
+     * reverse-engineered ozone) for today's local date. Non-null when Live Weather is enabled
+     * and TimeMachine is at Now or scrubbed within today's 00:00–24:00 local day.
+     */
+    val liveHourlyCalibration: StateFlow<LiveHourlyCalibration?> = combine(
+        liveAppliedGateFlow,
+        cachedHourlyCalibration,
+    ) { applied, cached ->
+        if (applied) cached else null
+    }.distinctUntilChanged()
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = null,
+        )
+
+    // Wall-clock hour when TimeMachine is scrubbed manually (null while auto-updating at Now so
+    // `effectiveAtmosphericConditions` stays quiet during normal 1-second clock ticks).
+    private val scrubbedWallHourFlow = combine(
+        timeRepository.isAutoUpdateEnabled,
+        timeRepository.currentTime,
+    ) { isAuto, time ->
+        if (isAuto) {
+            null
+        } else {
+            time.hour + time.minute / 60.0
+        }
+    }.distinctUntilChanged()
+
+    /**
+     * Effective atmospheric conditions used by [EphemerisRepository], Exposure, and all charts.
+     * Reflects `snapshot.current` at Now, smoothly interpolated hourly live weather while scrubbing
+     * TimeMachine across today's hours, and manual conditions on other dates or when Live Weather is off.
+     */
+    val effectiveAtmosphericConditions: StateFlow<AtmosphericConditions> = combine(
+        manualConditionsFlow,
+        liveAppliedGateFlow,
+        latestSnapshot,
+        cachedHourlyCalibration,
+        scrubbedWallHourFlow,
+    ) { manual, isLiveApplied, snapshot, liveCal, scrubbedHour ->
+        if (isLiveApplied && snapshot != null) {
+            if (scrubbedHour != null && liveCal != null) {
+                liveCal.conditionsAt(scrubbedHour)
+            } else {
+                snapshot.toAtmosphericConditions(groundSurface = manual.groundSurface)
+            }
+        } else {
+            manual
+        }
+    }.distinctUntilChanged()
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = AtmosphericConditions.DEFAULT,
+        )
+
     init {
         if (hasApiKey) {
-            // Auto-fetch whenever Live Weather is turned ON (and TimeMachine is at Now) or location moves
+            // Auto-fetch whenever Live Weather is turned ON (and viewing today) or location moves
             scope.launch {
                 combine(
                     locationRepository.coordinates.filterNotNull(),
                     useLiveWeatherFlow,
-                    timeRepository.isAutoUpdateEnabled,
-                ) { coords, useLive, isNow ->
-                    Triple(coords, useLive, isNow)
-                }.collect { (coords, useLive, isNow) ->
-                    if (useLive && isNow) {
+                    isTodaySelectedFlow,
+                ) { coords, useLive, isToday ->
+                    Triple(coords, useLive, isToday)
+                }.collect { (coords, useLive, isToday) ->
+                    if (useLive && isToday) {
                         fetchIfStale(coords, force = false)
                     }
                 }

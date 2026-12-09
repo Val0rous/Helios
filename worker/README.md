@@ -3,8 +3,10 @@
 Lightweight edge proxy & token minter shared by Helios Android and future iOS clients:
 
 - `GET /health` — Public health check.
-- `GET /v1/weather?lat=<lat>&lon=<lon>` — Proxies WeatherAPI.com using `WEATHER_API_KEY` (stored only in Cloudflare Secrets) with 15-minute edge caching on a ~1.1 km coordinate grid.
+- `GET /v1/weather?lat=<lat>&lon=<lon>` — Proxies WeatherAPI.com using `WEATHER_API_KEY` (stored only in Cloudflare Secrets), merging today's observed past hours (`history.json`) with `forecast.json`, with 15-minute edge caching on a ~1.1 km coordinate grid.
 - `POST /v1/mapbox-token` — Mints a 1-hour temporary Mapbox `tk.*` token scoped strictly to `styles:read`, `fonts:read`, `styles:tiles`.
+
+> **What is Wrangler?** `wrangler` is Cloudflare's official command-line tool for authenticating with Cloudflare (`npx wrangler login`), uploading encrypted Worker secrets (`npx wrangler secret put`), testing locally (`npx wrangler dev`), and publishing Worker code (`npx wrangler deploy` / `npm run deploy`). It is installed locally in `worker/node_modules` by `npm install`.
 
 ## First-Time Deploy
 

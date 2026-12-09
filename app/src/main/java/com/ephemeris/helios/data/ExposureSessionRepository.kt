@@ -1,6 +1,7 @@
 package com.ephemeris.helios.data
 
 import android.content.Context
+import com.ephemeris.helios.service.ExposureAlertPlayer
 import com.ephemeris.helios.service.ExposureTimerNotification
 import com.ephemeris.helios.service.ExposureTimerService
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
@@ -244,6 +245,10 @@ class ExposureSessionRepository(
         }
     }
 
+    fun previewSoundAlert(beeps: Int) {
+        ExposureAlertPlayer.playBeeps(context, beeps)
+    }
+
     private fun startOrResumeVitaminDSessionInternal() {
         val current = _vitaminDSession.value
         if (current.isRunning) return
@@ -345,6 +350,10 @@ class ExposureSessionRepository(
                 if (rt.remainingSeconds > 1) {
                     _timerRuntime.value = rt.copy(remainingSeconds = rt.remainingSeconds - 1)
                 } else {
+                    val settings = _settings.value
+                    if (settings.exposureSoundAlertEnabled) {
+                        ExposureAlertPlayer.playBeeps(context, settings.exposureSoundAlertBeeps)
+                    }
                     val nextIdx = rt.activeSegmentIndex + 1
                     if (nextIdx >= schedule.segments.size) {
                         _timerRuntime.value = rt.copy(
@@ -411,22 +420,6 @@ class ExposureSessionRepository(
         val liveCalibration = weatherRepository.liveHourlyCalibration.value
             ?.takeIf { it.appliesTo(now.toLocalDate(), now.zone) }
         val settings = _settings.value
-        val currentUvi = ephemerisRepository.liveUpdates.value?.sun?.metrics?.uvIntensity
-
-        val tanningEstimate = ExposureEngine.calculateTanningWindow(
-            startTime = now,
-            coordinates = coords,
-            conditions = conditions,
-            skinType = settings.exposureSkinType,
-            spf = settings.exposureSpf,
-            currentUviOverride = currentUvi,
-            selectedFraction = settings.exposureTanningTargetFraction,
-            medMultiplier = settings.exposureMedMultiplier,
-            liveCalibration = liveCalibration,
-        )
-        val dynamicTargetFraction = tanningEstimate.selectedMedFraction
-            .takeIf { tanningEstimate.isAdvisable && it > 0.0 }
-            ?: 0.65
 
         return ExposureEngine.buildSunbathingSchedule(
             mode = settings.exposureTimerMode,
@@ -438,7 +431,7 @@ class ExposureSessionRepository(
             conditions = conditions,
             skinType = settings.exposureSkinType,
             spf = settings.exposureSpf,
-            targetMedFraction = dynamicTargetFraction,
+            targetMedFraction = null,
             medMultiplier = settings.exposureMedMultiplier,
             breakAfterEachMinutes = if (settings.exposureBreakEnabled) settings.exposureBreakMinutes else 0,
             liveCalibration = liveCalibration,

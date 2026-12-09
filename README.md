@@ -46,17 +46,19 @@ git commit -m "Update geoidheight4j submodule"
 
 ## Cloudflare Worker (`worker/`)
 
-Helios uses a Cloudflare Worker (`worker/`) to proxy WeatherAPI requests (with edge caching) and mint short-lived Mapbox temporary tokens.
+Helios uses a Cloudflare Worker (`worker/`) to proxy WeatherAPI requests (stitching today's observed `history.json` hours with `forecast.json`, cached at the edge) and mint short-lived Mapbox temporary tokens.
+
+**Wrangler** (`npx wrangler`) is Cloudflare's official CLI tool for developing, managing encrypted secrets (`wrangler secret put`), and deploying Workers to your Cloudflare account. It is installed locally as a dev dependency inside `worker/` (via `npm install`), and `npm run deploy` simply runs `wrangler deploy` under the hood.
 
 After making any changes inside `worker/`, deploy manually from the `worker/` directory:
 
 ```bash
 cd worker
 npm run typecheck
-npm run deploy
+npm run deploy   # runs `wrangler deploy`
 ```
 
-See [`worker/README.md`](worker/README.md) for first-time setup, uploading Cloudflare secrets, and enabling Google Play Integrity for production.
+See [`worker/README.md`](worker/README.md) for first-time setup (`npx wrangler login`), uploading Cloudflare secrets, and enabling Google Play Integrity for production.
 
 ## Local Secret Scanning (`gitleaks`)
 

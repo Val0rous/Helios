@@ -481,29 +481,70 @@ class ExposureAndWeatherTest {
         assertTrue(type2.isAdvisable)
         assertEquals(TanningSuitability.NARROW_MARGIN, type2.suitability)
         assertTrue(type3.isAdvisable)
+        assertEquals(4, type3.tiers.size)
         val min3 = requireNotNull(type3.minMinutes)
         val opt3 = requireNotNull(type3.optimalMinutes)
         val elev3 = requireNotNull(type3.elevatedMinutes)
         val max3 = requireNotNull(type3.maxMinutes)
         val burn3 = requireNotNull(type3Burn.protectedMinutes)
-        assertEquals(80, type3.elevatedMedPercent)
+        assertEquals(45, type3.minMedPercent)
+        assertEquals(55, type3.optimalMedPercent)
+        assertEquals(75, type3.elevatedMedPercent)
         assertEquals(100, type3.maxMedPercent)
+        assertEquals("55–74%", type3.tiers[1].percentRangeLabel)
         assertTrue(
             "Expected min ($min3) < optimal ($opt3) < elevated ($elev3) < max ($max3) <= burn+2 ($burn3)",
             min3 < opt3 && opt3 < elev3 && elev3 < max3 && kotlin.math.abs(max3 - burn3) <= 2,
         )
 
-        val fractional = ExposureEngine.calculateTanningWindow(
+        // Evaluate planned per-side exposure duration against contiguous tier ranges (Type IV: Optimal = 50..69%)
+        val type4Optimal = ExposureEngine.calculateTanningWindow(
             startTime = summerNoon,
             coordinates = rome,
             conditions = AtmosphericConditions.DEFAULT,
-            skinType = FitzpatrickSkinType.TYPE_III,
+            skinType = FitzpatrickSkinType.TYPE_IV,
             spf = SpfOption.NONE,
-            selectedFraction = 0.72,
+            plannedPerSideMinutes = 20,
+            plannedPerSideMedPercent = 62.0,
         )
-        assertEquals(72, fractional.selectedMedPercent)
-        val selMin = requireNotNull(fractional.selectedMinutes)
-        assertTrue("Expected optimal ($opt3) <= fractional 72% ($selMin) <= elevated ($elev3)", selMin in opt3..elev3)
+        assertEquals(TanningTier.OPTIMAL, type4Optimal.activeTier)
+        assertEquals(62, type4Optimal.plannedMedPercent)
+        assertEquals("50–69%", type4Optimal.tiers[1].percentRangeLabel)
+
+        val type4Below = ExposureEngine.calculateTanningWindow(
+            startTime = summerNoon,
+            coordinates = rome,
+            conditions = AtmosphericConditions.DEFAULT,
+            skinType = FitzpatrickSkinType.TYPE_IV,
+            spf = SpfOption.NONE,
+            plannedPerSideMinutes = 10,
+            plannedPerSideMedPercent = 28.0,
+        )
+        assertEquals(TanningTier.BELOW_MIN, type4Below.activeTier)
+
+        val type4Over = ExposureEngine.calculateTanningWindow(
+            startTime = summerNoon,
+            coordinates = rome,
+            conditions = AtmosphericConditions.DEFAULT,
+            skinType = FitzpatrickSkinType.TYPE_IV,
+            spf = SpfOption.NONE,
+            plannedPerSideMinutes = 45,
+            plannedPerSideMedPercent = 115.0,
+        )
+        assertEquals(TanningTier.OVER_MAX, type4Over.activeTier)
+
+        // Low UV at midnight reports isUvTooLowNow = true and 0% MED
+        val midnightTan = ExposureEngine.calculateTanningWindow(
+            startTime = midnight,
+            coordinates = rome,
+            conditions = AtmosphericConditions.DEFAULT,
+            skinType = FitzpatrickSkinType.TYPE_IV,
+            spf = SpfOption.NONE,
+            plannedPerSideMinutes = 20,
+        )
+        assertTrue(midnightTan.isUvTooLowNow)
+        assertEquals(0, midnightTan.plannedMedPercent)
+        assertNull(midnightTan.activeTier)
     }
 
     @Test
@@ -650,6 +691,45 @@ class ExposureAndWeatherTest {
         assertEquals(700.0, burnMax.targetMedJoulesPerSqM, 1e-6)
         assertEquals("2.0×", ExposureEngine.formatMedMultiplier(2.0))
         assertEquals("3.25×", ExposureEngine.formatMedMultiplier(3.25))
+
+        // Modified MED also serves as the default MED baseline for Tanning Window & Sunbathing Schedule
+        val tanStd = ExposureEngine.calculateTanningWindow(
+            startTime = summerNoon,
+            coordinates = rome,
+            conditions = AtmosphericConditions.DEFAULT,
+            skinType = FitzpatrickSkinType.TYPE_IV,
+            spf = SpfOption.NONE,
+            plannedPerSideMinutes = 20,
+            medMultiplier = 1.0,
+        )
+        val tanAcclimated = ExposureEngine.calculateTanningWindow(
+            startTime = summerNoon,
+            coordinates = rome,
+            conditions = AtmosphericConditions.DEFAULT,
+            skinType = FitzpatrickSkinType.TYPE_IV,
+            spf = SpfOption.NONE,
+            plannedPerSideMinutes = 20,
+            medMultiplier = 2.0,
+        )
+        assertTrue(
+            "Expected 2.0x MED tanning window (${tanAcclimated.optimalMinutes}m) > 1.0x (${tanStd.optimalMinutes}m)",
+            requireNotNull(tanAcclimated.optimalMinutes) > requireNotNull(tanStd.optimalMinutes),
+        )
+        assertTrue(
+            "Expected same 20m exposure to be lower % of acclimated 2.0x MED",
+            requireNotNull(tanAcclimated.plannedMedPercent) < requireNotNull(tanStd.plannedMedPercent),
+        )
+
+        assertEquals(MedDoseTier.SUB, MedDoseTier.forMultiplier(0.5))
+        assertEquals(MedDoseTier.MINIMAL, MedDoseTier.forMultiplier(1.0))
+        assertEquals(MedDoseTier.MODERATE, MedDoseTier.forMultiplier(1.5))
+        assertEquals(MedDoseTier.MAXIMAL, MedDoseTier.forMultiplier(2.0))
+        assertEquals(MedDoseTier.EXTREME, MedDoseTier.forMultiplier(2.5))
+        assertTrue(MedDoseTier.isAboveTanningCapacity(FitzpatrickSkinType.TYPE_I, 1.8))
+        assertTrue(!MedDoseTier.isAboveTanningCapacity(FitzpatrickSkinType.TYPE_IV, 2.5))
+        assertTrue(MedDoseTier.isAboveTanningCapacity(FitzpatrickSkinType.TYPE_IV, 3.2))
+        assertTrue(MedDoseTier.tanningCorrespondence(FitzpatrickSkinType.TYPE_I, 1.8).lowercase().contains("cannot tan"))
+        assertTrue(MedDoseTier.tanningCorrespondence(FitzpatrickSkinType.TYPE_IV, 1.8).lowercase().contains("moderate tan"))
     }
 
     @Test

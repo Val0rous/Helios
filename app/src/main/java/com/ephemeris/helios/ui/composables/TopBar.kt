@@ -66,6 +66,7 @@ import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.utils.LocationStatus
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.GroundSurface
+import com.ephemeris.helios.utils.calc.LiveHourlyCalibration
 import com.ephemeris.helios.utils.datastore.CoordinateFormat
 import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.formatShortLatitude
@@ -98,6 +99,8 @@ fun TopBar(
     weatherState: WeatherState = WeatherState.Idle,
     isLiveWeatherApplied: Boolean = false,
     isLiveWeatherPausedByTimeMachine: Boolean = false,
+    liveHourlyCalibration: LiveHourlyCalibration? = null,
+    isAutoUpdateEnabled: Boolean = true,
     onRefreshWeather: () -> Unit = {},
     resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
     onSettingsClick: () -> Unit = {},
@@ -218,10 +221,16 @@ fun TopBar(
             }
         },
         actions = {
+            val activeLiveSlot = if (isLiveWeatherApplied && !isAutoUpdateEnabled) {
+                weatherState.snapshotOrNull?.nearestHourSlot(currentTime.toEpochSecond())
+            } else {
+                null
+            }
             WeatherConditionIconButton(
                 conditions = effectiveAtmosphericConditions,
                 isLiveWeatherApplied = isLiveWeatherApplied,
                 liveWeather = if (isLiveWeatherApplied) weatherState.snapshotOrNull?.current else null,
+                liveHourSlot = activeLiveSlot,
                 onClick = { showWeatherSheet = true },
                 onLongClick = {
                     if (useLiveWeather) {
@@ -278,6 +287,10 @@ fun TopBar(
         isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
         resolvedUnits = resolvedUnits,
         onRefreshWeather = onRefreshWeather,
+        currentTime = currentTime,
+        coordinates = coordinates,
+        liveHourlyCalibration = liveHourlyCalibration,
+        isAutoUpdateEnabled = isAutoUpdateEnabled,
     )
 }
 
@@ -287,6 +300,7 @@ private fun WeatherConditionIconButton(
     conditions: AtmosphericConditions,
     isLiveWeatherApplied: Boolean = false,
     liveWeather: WeatherCurrent? = null,
+    liveHourSlot: com.ephemeris.helios.data.WeatherHourForecast? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -308,16 +322,20 @@ private fun WeatherConditionIconButton(
         },
         label = "weatherButtonContent",
     )
-    val targetIconRes = if (liveWeather != null) {
-        WeatherApiClient.iconResForCondition(
+    val targetIconRes = when {
+        liveHourSlot != null -> WeatherApiClient.iconResForCondition(
+            conditionCode = liveHourSlot.conditionCode,
+            isDay = liveHourSlot.isDay,
+            cloudCoverPercent = liveHourSlot.cloudCoverPercent,
+        )
+        liveWeather != null -> WeatherApiClient.iconResForCondition(
             conditionCode = liveWeather.conditionCode,
             isDay = liveWeather.isDay,
             cloudCoverPercent = liveWeather.cloudCoverPercent,
         )
-    } else {
-        conditions.weatherIconRes
+        else -> conditions.weatherIconRes
     }
-    val descriptionLabel = liveWeather?.conditionText ?: conditions.skyConditionLabel
+    val descriptionLabel = liveHourSlot?.conditionText ?: liveWeather?.conditionText ?: conditions.skyConditionLabel
 
     Box(
         modifier = Modifier.minimumInteractiveComponentSize(),

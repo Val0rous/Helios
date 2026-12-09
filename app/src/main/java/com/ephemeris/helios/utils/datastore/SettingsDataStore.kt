@@ -309,6 +309,8 @@ data class AppSettings(
     val exposureTanningTargetFraction: Double? = null,
     val exposureBreakEnabled: Boolean = false,
     val exposureBreakMinutes: Int = 4,
+    val exposureSoundAlertEnabled: Boolean = false,
+    val exposureSoundAlertBeeps: Int = 1,
     val exposureSkinTypeExpanded: Boolean = true,
     val exposureSpfExpanded: Boolean = true,
     val exposureCoverageExpanded: Boolean = true,
@@ -340,6 +342,9 @@ class SettingsDataStore(private val context: Context) {
     private val cloudCoverPercentKey = intPreferencesKey("cloud_cover_percent")
     private val cloudTypeKey = stringPreferencesKey("cloud_type")
     private val groundSurfaceKey = stringPreferencesKey("ground_surface")
+    private val manualHumidityPercentKey = intPreferencesKey("manual_humidity_percent")
+    private val manualTemperatureCKey = doublePreferencesKey("manual_temperature_c")
+    private val manualOzoneDuKey = doublePreferencesKey("manual_ozone_du")
     private val useLiveWeatherKey = booleanPreferencesKey("use_live_weather")
     private val unitSystemKey = stringPreferencesKey("unit_system")
     private val customUseMilesKey = booleanPreferencesKey("custom_use_miles")
@@ -364,6 +369,8 @@ class SettingsDataStore(private val context: Context) {
     private val exposureTanningTargetFractionKey = doublePreferencesKey("exposure_tanning_target_fraction")
     private val exposureBreakEnabledKey = booleanPreferencesKey("exposure_break_enabled")
     private val exposureBreakMinutesKey = intPreferencesKey("exposure_break_minutes")
+    private val exposureSoundAlertEnabledKey = booleanPreferencesKey("exposure_sound_alert_enabled")
+    private val exposureSoundAlertBeepsKey = intPreferencesKey("exposure_sound_alert_beeps")
     private val exposureSkinTypeExpandedKey = booleanPreferencesKey("exposure_skin_type_expanded")
     private val exposureSpfExpandedKey = booleanPreferencesKey("exposure_spf_expanded")
     private val exposureCoverageExpandedKey = booleanPreferencesKey("exposure_coverage_expanded")
@@ -391,6 +398,15 @@ class SettingsDataStore(private val context: Context) {
                     cloudCoverPercent = (preferences[cloudCoverPercentKey] ?: 0).coerceIn(0, 100),
                     cloudType = CloudType.fromName(preferences[cloudTypeKey]),
                     groundSurface = GroundSurface.fromName(preferences[groundSurfaceKey]),
+                    manualHumidityPercent = preferences[manualHumidityPercentKey]?.coerceIn(0, 100),
+                    manualTemperatureC = preferences[manualTemperatureCKey]?.coerceIn(
+                        AtmosphericConditions.MIN_TEMPERATURE_C,
+                        AtmosphericConditions.MAX_TEMPERATURE_C,
+                    ),
+                    manualOzoneDu = preferences[manualOzoneDuKey]?.coerceIn(
+                        AtmosphericConditions.MIN_OZONE_DU,
+                        AtmosphericConditions.MAX_OZONE_DU,
+                    ),
                 ),
                 useLiveWeather = preferences[useLiveWeatherKey] ?: false,
                 unitSystem = MeasurementUnitSystem.fromName(preferences[unitSystemKey]),
@@ -423,7 +439,7 @@ class SettingsDataStore(private val context: Context) {
                 exposureTimerMode = RotationTimerMode.fromName(preferences[exposureTimerModeKey]),
                 exposureSunAlignment = HorizontalSunAlignment.fromName(preferences[exposureSunAlignmentKey]),
                 exposureTimerIntervalMinutes = (preferences[exposureTimerIntervalMinutesKey] ?: 20)
-                    .coerceIn(5, 60),
+                    .coerceIn(1, 120),
                 exposureTimerPositions = if (preferences.contains(exposureTimerPositionsKey)) {
                     SunbathingPosition.parseList(preferences[exposureTimerPositionsKey])
                 } else {
@@ -435,6 +451,9 @@ class SettingsDataStore(private val context: Context) {
                     ((preferences[exposureBreakMinutesKey] ?: 4) > 0),
                 exposureBreakMinutes = (preferences[exposureBreakMinutesKey] ?: 4)
                     .coerceIn(0, 180),
+                exposureSoundAlertEnabled = preferences[exposureSoundAlertEnabledKey] ?: false,
+                exposureSoundAlertBeeps = (preferences[exposureSoundAlertBeepsKey] ?: 1)
+                    .coerceIn(1, 3),
                 exposureSkinTypeExpanded = preferences[exposureSkinTypeExpandedKey] ?: true,
                 exposureSpfExpanded = preferences[exposureSpfExpandedKey] ?: true,
                 exposureCoverageExpanded = preferences[exposureCoverageExpandedKey] ?: true,
@@ -542,6 +561,30 @@ class SettingsDataStore(private val context: Context) {
             preferences[cloudCoverPercentKey] = conditions.clampedCloudCover
             preferences[cloudTypeKey] = conditions.cloudType.name
             preferences[groundSurfaceKey] = conditions.groundSurface.name
+            val humidity = conditions.manualHumidityPercent
+            if (humidity != null) {
+                preferences[manualHumidityPercentKey] = humidity.coerceIn(0, 100)
+            } else {
+                preferences.remove(manualHumidityPercentKey)
+            }
+            val tempC = conditions.manualTemperatureC
+            if (tempC != null && tempC.isFinite()) {
+                preferences[manualTemperatureCKey] = tempC.coerceIn(
+                    AtmosphericConditions.MIN_TEMPERATURE_C,
+                    AtmosphericConditions.MAX_TEMPERATURE_C,
+                )
+            } else {
+                preferences.remove(manualTemperatureCKey)
+            }
+            val ozoneDu = conditions.manualOzoneDu
+            if (ozoneDu != null && ozoneDu.isFinite()) {
+                preferences[manualOzoneDuKey] = ozoneDu.coerceIn(
+                    AtmosphericConditions.MIN_OZONE_DU,
+                    AtmosphericConditions.MAX_OZONE_DU,
+                )
+            } else {
+                preferences.remove(manualOzoneDuKey)
+            }
         }
     }
 
@@ -632,7 +675,7 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setExposureTimerIntervalMinutes(minutes: Int) {
         context.dataStore.edit { preferences ->
-            preferences[exposureTimerIntervalMinutesKey] = minutes.coerceIn(5, 60)
+            preferences[exposureTimerIntervalMinutesKey] = minutes.coerceIn(1, 120)
         }
     }
 
@@ -657,6 +700,18 @@ class SettingsDataStore(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences[exposureBreakMinutesKey] = clamped
             preferences[exposureBreakEnabledKey] = clamped > 0
+        }
+    }
+
+    suspend fun setExposureSoundAlertEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureSoundAlertEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setExposureSoundAlertBeeps(beeps: Int) {
+        context.dataStore.edit { preferences ->
+            preferences[exposureSoundAlertBeepsKey] = beeps.coerceIn(1, 3)
         }
     }
 
