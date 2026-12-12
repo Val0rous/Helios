@@ -1,6 +1,7 @@
 package com.ephemeris.helios.ui.screens
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -36,8 +37,11 @@ import com.ephemeris.helios.ui.composables.FloatingGpsButton
 import com.ephemeris.helios.ui.composables.InfoPager
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
+import com.ephemeris.helios.ui.composables.maps.FloatingCompassCalibrateButton
 import com.ephemeris.helios.ui.composables.maps.FullscreenAzimuthMap
+import com.ephemeris.helios.ui.composables.maps.FullscreenCompass3D
 import com.ephemeris.helios.ui.composables.maps.FullscreenShadeMap
+import com.ephemeris.helios.ui.composables.maps.rememberCompassSensorState
 import com.ephemeris.helios.ui.viewmodels.MapsViewModel
 import com.ephemeris.helios.utils.LocationStatus
 import com.ephemeris.helios.utils.MapType
@@ -59,6 +63,14 @@ fun Maps(
     val moonPhase = MoonPhaseAppearance.from(moon.metrics, ui.coordinates)
     val density = LocalDensity.current
     var topOverlayHeight by remember { mutableStateOf(0.dp) }
+    var useTrueNorth by remember { mutableStateOf(true) }
+    var showCompassCalibrationSheet by remember { mutableStateOf(false) }
+
+    val compassSensorState = if (selectedMapType == MapType.COMPASS) {
+        rememberCompassSensorState(location = ui.coordinates)
+    } else {
+        null
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -89,11 +101,21 @@ fun Maps(
             }
 
             MapType.COMPASS -> {
-                MapFeaturePlaceholder(
-                    iconRes = R.drawable.ic_explore_filled,
-                    title = stringResource(R.string.compass_3d),
-                    description = "Interactive 3D sky dome and live compass orientation for Sun and Moon paths.",
-                    topOverlayHeight = topOverlayHeight,
+                FullscreenCompass3D(
+                    location = ui.coordinates,
+                    currentSolarPosition = sun.position,
+                    currentLunarPosition = moon.position,
+                    solarEvents = sun.events,
+                    lunarEvents = moon.events,
+                    sunChartArrays = sun.chartArrays,
+                    moonChartArrays = moon.chartArrays,
+                    moonPhase = moonPhase,
+                    sensorState = compassSensorState!!,
+                    useTrueNorth = useTrueNorth,
+                    onToggleTrueNorth = { useTrueNorth = it },
+                    showCalibrationSheet = showCompassCalibrationSheet,
+                    onDismissCalibrationSheet = { showCompassCalibrationSheet = false },
+                    topContentPadding = topOverlayHeight,
                 )
             }
 
@@ -131,19 +153,32 @@ fun Maps(
                 },
         )
 
-        if (onLocationClick != null && onToggleTracking != null) {
-            FloatingGpsButton(
-                locationStatus = locationStatus,
-                isTracking = isTracking,
-                onClick = onLocationClick,
-                onLongClick = { onToggleTracking(!isTracking) },
+        if (compassSensorState != null || (onLocationClick != null && onToggleTracking != null)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(
                         end = 16.dp,
                         bottom = 12.dp + LocalBottomDockHeight.current,
                     ),
-            )
+            ) {
+                if (compassSensorState != null) {
+                    FloatingCompassCalibrateButton(
+                        accuracy = compassSensorState.accuracy,
+                        onClick = { showCompassCalibrationSheet = true },
+                    )
+                }
+                if (onLocationClick != null && onToggleTracking != null) {
+                    FloatingGpsButton(
+                        locationStatus = locationStatus,
+                        isTracking = isTracking,
+                        onClick = onLocationClick,
+                        onLongClick = { onToggleTracking(!isTracking) },
+                    )
+                }
+            }
         }
     }
 }
