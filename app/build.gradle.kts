@@ -125,6 +125,7 @@ dependencies {
     implementation(libs.play.integrity)
     implementation(libs.material.icons.extended)
     implementation(libs.bundles.mapbox)
+    implementation(libs.bundles.camerax)
     implementation(libs.okhttp)
     implementation(platform(libs.koin.bom))
     implementation(libs.koin.android)

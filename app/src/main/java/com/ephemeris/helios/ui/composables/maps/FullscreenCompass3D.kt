@@ -113,12 +113,12 @@ private val COMPASS_DIRECTIONS_16: List<Pair<Double, String>> = listOf(
     270.0 to "W", 292.5 to "WNW", 315.0 to "NW", 337.5 to "NNW",
 )
 
-private data class Compass3DHourlyMark(
+internal data class Compass3DHourlyMark(
     val hour: Int,
     val point: Vec3,
 )
 
-private data class Compass3DTrajectory(
+internal data class Compass3DTrajectory(
     val aboveSegments: List<List<Vec3>>,
     val belowSegments: List<List<Vec3>>,
     val hourlyMarks: List<Compass3DHourlyMark>,
@@ -131,7 +131,7 @@ private data class Compass3DDirectionLabel(
     val layout: TextLayoutResult,
 )
 
-private fun precompute3DTrajectory(
+internal fun precompute3DTrajectory(
     elevations: FloatArray?,
     azimuths: FloatArray?,
     horizonAlt: Float,
@@ -1058,12 +1058,15 @@ internal fun FloatingCompassCalibrateButton(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CompassCalibrationBottomSheet(
+internal fun CompassCalibrationBottomSheet(
     sensorState: CompassSensorState,
     useTrueNorth: Boolean,
     onToggleTrueNorth: (Boolean) -> Unit,
     onRecalibrate: () -> Unit,
     onDismiss: () -> Unit,
+    title: String = "Calibrate 3D Compass",
+    manualAzimuthOffsetDeg: Float = 0f,
+    onResetManualAzimuthOffset: (() -> Unit)? = null,
 ) {
     val locale = LocalLocale.current.platformLocale
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1096,7 +1099,7 @@ private fun CompassCalibrationBottomSheet(
                 )
                 Column {
                     Text(
-                        text = "Calibrate 3D Compass",
+                        text = title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1211,6 +1214,26 @@ private fun CompassCalibrationBottomSheet(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
+                    }
+
+                    if (onResetManualAzimuthOffset != null && abs(manualAzimuthOffsetDeg) >= 0.5f) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Manual AR alignment",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = String.format(locale, "%+.1f°", -manualAzimuthOffsetDeg),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
 
                     if (isFieldAnomalous) {

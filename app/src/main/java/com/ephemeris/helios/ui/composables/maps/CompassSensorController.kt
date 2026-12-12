@@ -58,6 +58,19 @@ internal class CompassSensorState {
     var hasReceivedReading by mutableStateOf(false)
         internal set
 
+    /**
+     * Quaternion-SLERP-smoothed 3×3 display-remapped Device→Magnetic-ENU rotation matrix
+     * for gimbal-lock-free 6-DOF AR sky projection (defaults to upright portrait facing North).
+     */
+    var rotationMatrix by mutableStateOf(
+        floatArrayOf(
+            1f, 0f, 0f,
+            0f, 0f, -1f,
+            0f, 1f, 0f,
+        ),
+    )
+        internal set
+
     internal var recalibrateTrigger by mutableIntStateOf(0)
 
     fun recalibrate() {
@@ -109,6 +122,7 @@ internal fun rememberCompassSensorState(
         var hasAccel = false
         var hasMag = false
         var initialized = false
+        var smoothedQuat = Quat.IDENTITY
 
         fun displayRotation(): Int {
             return try {
@@ -150,11 +164,14 @@ internal fun rememberCompassSensorState(
 
         fun applyRotationMatrix(rotMatrix: FloatArray) {
             remapForDisplay(rotMatrix, remappedRotMatrix)
+            val targetQuat = ArSkyMath.rotationMatrixToQuaternion(remappedRotMatrix)
             val reading = Compass3DMath.extractOrientationFromRotationMatrix(
                 r = remappedRotMatrix,
                 declinationDeg = state.declinationDeg,
             )
             if (!initialized || !state.hasReceivedReading) {
+                smoothedQuat = targetQuat
+                state.rotationMatrix = ArSkyMath.quaternionToRotationMatrix(smoothedQuat)
                 state.magneticAzimuthDeg = reading.magneticAzimuthDeg
                 state.trueAzimuthDeg = reading.trueAzimuthDeg
                 state.devicePitchUpDeg = reading.devicePitchUpDeg
@@ -164,6 +181,9 @@ internal fun rememberCompassSensorState(
             } else {
                 val azAlpha = 0.18f
                 val pitchAlpha = 0.14f
+                val arQuatAlpha = 0.24f
+                smoothedQuat = ArSkyMath.slerp(smoothedQuat, targetQuat, arQuatAlpha)
+                state.rotationMatrix = ArSkyMath.quaternionToRotationMatrix(smoothedQuat)
                 state.magneticAzimuthDeg = Compass3DMath.smoothAngleDeg(
                     state.magneticAzimuthDeg,
                     reading.magneticAzimuthDeg,

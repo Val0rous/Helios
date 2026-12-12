@@ -38,6 +38,7 @@ import com.ephemeris.helios.ui.composables.InfoPager
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.maps.FloatingCompassCalibrateButton
+import com.ephemeris.helios.ui.composables.maps.FullscreenArSkyView
 import com.ephemeris.helios.ui.composables.maps.FullscreenAzimuthMap
 import com.ephemeris.helios.ui.composables.maps.FullscreenCompass3D
 import com.ephemeris.helios.ui.composables.maps.FullscreenShadeMap
@@ -66,7 +67,8 @@ fun Maps(
     var useTrueNorth by remember { mutableStateOf(true) }
     var showCompassCalibrationSheet by remember { mutableStateOf(false) }
 
-    val compassSensorState = if (selectedMapType == MapType.COMPASS) {
+    val needsCompassSensor = selectedMapType == MapType.COMPASS || selectedMapType == MapType.AR_VIEW
+    val compassSensorState = if (needsCompassSensor) {
         rememberCompassSensorState(location = ui.coordinates)
     } else {
         null
@@ -120,11 +122,21 @@ fun Maps(
             }
 
             MapType.AR_VIEW -> {
-                MapFeaturePlaceholder(
-                    iconRes = R.drawable.ic_view_in_ar_filled,
-                    title = stringResource(R.string.ar_mode),
-                    description = "Live camera overlay projecting solar and lunar trajectories directly onto the sky.",
-                    topOverlayHeight = topOverlayHeight,
+                FullscreenArSkyView(
+                    location = ui.coordinates,
+                    currentSolarPosition = sun.position,
+                    currentLunarPosition = moon.position,
+                    solarEvents = sun.events,
+                    lunarEvents = moon.events,
+                    sunChartArrays = sun.chartArrays,
+                    moonChartArrays = moon.chartArrays,
+                    moonPhase = moonPhase,
+                    sensorState = compassSensorState!!,
+                    useTrueNorth = useTrueNorth,
+                    onToggleTrueNorth = { useTrueNorth = it },
+                    showCalibrationSheet = showCompassCalibrationSheet,
+                    onDismissCalibrationSheet = { showCompassCalibrationSheet = false },
+                    topContentPadding = topOverlayHeight,
                 )
             }
 

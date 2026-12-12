@@ -26,6 +26,7 @@ maps-utils = "7.0.0"
 mapbox = "11.22.0"
 koin-bom = "4.2.2"
 okhttp = "5.5.1"
+camerax = "1.7.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -70,6 +71,12 @@ mapbox-compose = { group = "com.mapbox.extension", name = "maps-compose-ndk27", 
 mapbox-core = { group = "com.mapbox.maps", name = "android-ndk27", version.ref = "mapbox" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 
+# CameraX (AR Mode)
+androidx-camera-core = { group = "androidx.camera", name = "camera-core", version.ref = "camerax" }
+androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camerax" }
+androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
+androidx-camera-compose = { group = "androidx.camera", name = "camera-compose", version.ref = "camerax" }
+
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
@@ -80,3 +87,4 @@ google-android-secrets = { id = "com.google.android.libraries.mapsplatform.secre
 navigation = ["androidx-navigation-compose", "androidx-navigation-runtime-ktx"]
 gpsmaps = ["play-services-location", "play-services-maps", "maps-compose", "maps-utils"]
 mapbox = ["mapbox-compose", "mapbox-core"]
+camerax = ["androidx-camera-core", "androidx-camera-camera2", "androidx-camera-lifecycle", "androidx-camera-compose"]
