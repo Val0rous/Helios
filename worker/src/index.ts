@@ -105,7 +105,7 @@ async function handleWeather(request: Request, url: URL, env: Env, ctx: Executio
   const ttlSeconds = Math.max(60, Math.min(3600, Number(env.WEATHER_CACHE_TTL_SECONDS) || 900));
 
   const cache = caches.default;
-  const cacheKey = new Request(`https://cache.helios.internal/v1/weather?q=${gridLat},${gridLon}`, {
+  const cacheKey = new Request(`${url.origin}/v1/weather?q=${gridLat},${gridLon}`, {
     method: "GET",
   });
 
