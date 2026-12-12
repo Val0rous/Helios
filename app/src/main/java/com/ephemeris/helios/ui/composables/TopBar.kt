@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -425,7 +426,7 @@ fun FloatingGpsButton(
         buttonSize = 52.dp,
         progressSize = 44.dp,
         shadowElevation = 6.dp,
-        tonalElevation = 3.dp,
+        tonalElevation = 0.dp,
         modifier = modifier,
     )
 }
@@ -471,27 +472,35 @@ private fun LocationStatusTonalIconButton(
             shape = CircleShape,
             color = containerColor,
             contentColor = contentColor,
+            border = if (shadowElevation > 0.dp) {
+                BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                )
+            } else {
+                null
+            },
             shadowElevation = shadowElevation,
             tonalElevation = tonalElevation,
-            modifier = Modifier
-                .size(buttonSize)
-                .clip(CircleShape)
-                .combinedClickable(
-                    role = Role.Button,
-                    onClick = onClick,
-                    onLongClickLabel = if (isTracking) {
-                        "Disable continuous tracking"
-                    } else {
-                        "Enable continuous tracking"
-                    },
-                    onLongClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongClick()
-                    },
-                ),
+            modifier = Modifier.size(buttonSize),
         ) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        role = Role.Button,
+                        onClick = onClick,
+                        onLongClickLabel = if (isTracking) {
+                            "Disable continuous tracking"
+                        } else {
+                            "Enable continuous tracking"
+                        },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
