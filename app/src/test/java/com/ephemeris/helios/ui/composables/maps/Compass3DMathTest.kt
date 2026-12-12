@@ -88,7 +88,7 @@ class Compass3DMathTest {
         }
 
         val testYaws = listOf(0.0, 45.0, 90.0, 180.0, 237.5, 352.0)
-        val testTilts = listOf(0.0, 25.0, 45.0, 75.0, 90.0, 115.0)
+        val testTilts = listOf(0.0, 25.0, 45.0, 75.0, 90.0, 115.0, 150.0)
         val declination = 4.5f
 
         for (yaw in testYaws) {
@@ -102,8 +102,37 @@ class Compass3DMathTest {
                 assertEquals("Magnetic azimuth drift at yaw=$yaw, tilt=$tilt", 0f, magDelta, 0.2f)
                 assertEquals("True azimuth drift at yaw=$yaw, tilt=$tilt", 0f, trueDelta, 0.2f)
                 assertEquals("Device tilt mismatch at yaw=$yaw, tilt=$tilt", tilt.toFloat(), reading.devicePitchUpDeg, 0.2f)
+                assertEquals("Camera pitch mismatch at tilt=$tilt", (90.0 - tilt).toFloat(), reading.cameraPitchDeg, 0.2f)
             }
         }
+    }
+
+    @Test
+    fun mapDeviceTiltToCameraPitch_coversTopDownHorizonAndBelowViews() {
+        assertEquals(90f, Compass3DMath.mapDeviceTiltToCameraPitch(0f), 1e-4f)
+        assertEquals(45f, Compass3DMath.mapDeviceTiltToCameraPitch(45f), 1e-4f)
+        assertEquals(0f, Compass3DMath.mapDeviceTiltToCameraPitch(90f), 1e-4f)
+        assertEquals(-45f, Compass3DMath.mapDeviceTiltToCameraPitch(135f), 1e-4f)
+        assertEquals(-90f, Compass3DMath.mapDeviceTiltToCameraPitch(180f), 1e-4f)
+    }
+
+    @Test
+    fun domeCamera_supportsExactTopDownAndBottomUpViewsWithoutSingularity() {
+        val topDown = Compass3DMath.DomeCamera(0f, 90f, 500f, 500f, 200f)
+        val northTop = topDown.projectSky(0.0, 0.0)
+        val eastTop = topDown.projectSky(90.0, 0.0)
+        val zenithTop = topDown.projectSky(0.0, 90.0)
+        assertEquals(500f, zenithTop.x, 1e-3f)
+        assertEquals(500f, zenithTop.y, 1e-3f)
+        assertTrue("North should be at top in top-down view", northTop.y < 500f)
+        assertTrue("East should be at right in top-down view", eastTop.x > 500f)
+
+        val bottomUp = Compass3DMath.DomeCamera(0f, -90f, 500f, 500f, 200f)
+        val nadirBottom = bottomUp.projectSky(0.0, -90.0)
+        val northBottom = bottomUp.projectSky(0.0, 0.0)
+        assertEquals(500f, nadirBottom.x, 1e-3f)
+        assertEquals(500f, nadirBottom.y, 1e-3f)
+        assertTrue("North should flip toward bottom when looking straight up from below", northBottom.y > 500f)
     }
 
     @Test

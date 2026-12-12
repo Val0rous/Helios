@@ -49,8 +49,8 @@ internal object Compass3DMath {
     )
 
     const val DEFAULT_CAMERA_DISTANCE = 3.55f
-    const val MIN_CAMERA_PITCH_DEG = -12f
-    const val MAX_CAMERA_PITCH_DEG = 86f
+    const val MIN_CAMERA_PITCH_DEG = -90f
+    const val MAX_CAMERA_PITCH_DEG = 90f
     const val DEFAULT_ORBIT_PITCH_DEG = 34f
 
     fun normalizeDegrees(deg: Float): Float {
@@ -201,8 +201,13 @@ internal object Compass3DMath {
         val magAz = normalizeDegrees(Math.toDegrees(atan2(fwdE.toDouble(), fwdN.toDouble())).toFloat())
         val trueAz = normalizeDegrees(magAz + declinationDeg)
 
-        // Signed tilt up from flat table: 0° = flat screen up, 90° = vertical facing user, >90° = tilted toward sky
-        val devicePitchUp = Math.toDegrees(atan2(r[7].toDouble(), r[8].toDouble())).toFloat()
+        // Signed tilt up from flat table:
+        // 0° = flat screen up, 90° = vertical facing user, 180° = inverted screen down facing sky.
+        // Unwrap (-180°, -90°) to (180°, 270°) so tilting past vertical overhead stays smoothly below horizon.
+        var devicePitchUp = Math.toDegrees(atan2(r[7].toDouble(), r[8].toDouble())).toFloat()
+        if (devicePitchUp < -90f) {
+            devicePitchUp += 360f
+        }
         val cameraPitch = mapDeviceTiltToCameraPitch(devicePitchUp)
 
         return CompassOrientationReading(
@@ -214,11 +219,13 @@ internal object Compass3DMath {
     }
 
     /**
-     * Maps physical phone tilt (`0°` flat on table → `90°` upright → `120°` tilted back skyward)
-     * into an ergonomic 3D sky-dome viewing elevation (`64°` high 3D overview → `18°` horizon view).
+     * Maps physical phone tilt directly onto the full 3D dome camera pitch (`-90°..+90°`):
+     * - `0°` (flat horizontal, screen up) → `+90°` (pure top-down view)
+     * - `45°` (angled in hand) → `+45°` (3D oblique dome view)
+     * - `90°` (vertical upright) → `0°` (edge-on horizon view)
+     * - `90°..180°` (tilted past vertical toward sky) → `0°..-90°` (views from below)
      */
     fun mapDeviceTiltToCameraPitch(devicePitchUpDeg: Float): Float {
-        val clampedTilt = devicePitchUpDeg.coerceIn(0f, 120f)
-        return (64f - clampedTilt * 0.48f).coerceIn(8f, 66f)
+        return (90f - devicePitchUpDeg).coerceIn(MIN_CAMERA_PITCH_DEG, MAX_CAMERA_PITCH_DEG)
     }
 }

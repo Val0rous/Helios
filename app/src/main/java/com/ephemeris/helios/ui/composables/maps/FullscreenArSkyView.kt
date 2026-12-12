@@ -62,7 +62,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -293,11 +292,10 @@ internal fun FullscreenArSkyView(
     val horizonRing = remember {
         List(121) { i -> Compass3DMath.skyToEnu(i * 3.0, 0.0, 1f) }
     }
-    val alt30Ring = remember {
-        List(73) { i -> Compass3DMath.skyToEnu(i * 5.0, 30.0, 1f) }
-    }
-    val alt60Ring = remember {
-        List(73) { i -> Compass3DMath.skyToEnu(i * 5.0, 60.0, 1f) }
+    val altitudeGuideRings = remember {
+        listOf(15.0, 30.0, 45.0, 60.0, 75.0).map { altDeg ->
+            altDeg to List(73) { i -> Compass3DMath.skyToEnu(i * 5.0, altDeg, 1f) }
+        }
     }
     val meridianArches = remember {
         listOf(0.0, 90.0, 180.0, 270.0).map { az ->
@@ -385,22 +383,16 @@ internal fun FullscreenArSkyView(
         }
     }
 
-    val alt30Layout = remember(textMeasurer, baseLabelStyle) {
-        textMeasurer.measure(
-            "30°",
-            baseLabelStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
-        )
-    }
-    val alt60Layout = remember(textMeasurer, baseLabelStyle) {
-        textMeasurer.measure(
-            "60°",
-            baseLabelStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
-        )
+    val altitudeLabelLayouts = remember(textMeasurer, baseLabelStyle) {
+        val style = baseLabelStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
+        listOf(15.0, 30.0, 45.0, 60.0, 75.0).associateWith { altDeg ->
+            textMeasurer.measure("${altDeg.toInt()}°", style)
+        }
     }
     val zenithLayout = remember(textMeasurer, baseLabelStyle) {
         textMeasurer.measure(
-            "Z",
-            baseLabelStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+            "90°",
+            baseLabelStyle.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
         )
     }
 
@@ -426,33 +418,6 @@ internal fun FullscreenArSkyView(
             )
         } else {
             ArSkyMath.defaultFov(w, h, zoomRatio)
-        }
-    }
-
-    val sunDropPoints = remember(currentSolarPosition.azimuth, currentSolarPosition.altitude) {
-        if (currentSolarPosition.altitude > 0.5) {
-            List(13) { step ->
-                Compass3DMath.skyToEnu(
-                    currentSolarPosition.azimuth,
-                    currentSolarPosition.altitude * (step / 12.0),
-                    1f,
-                )
-            }
-        } else {
-            emptyList()
-        }
-    }
-    val moonDropPoints = remember(currentLunarPosition.azimuth, currentLunarPosition.altitude) {
-        if (currentLunarPosition.altitude > 0.5) {
-            List(13) { step ->
-                Compass3DMath.skyToEnu(
-                    currentLunarPosition.azimuth,
-                    currentLunarPosition.altitude * (step / 12.0),
-                    1f,
-                )
-            }
-        } else {
-            emptyList()
         }
     }
 
@@ -559,9 +524,7 @@ internal fun FullscreenArSkyView(
             }
 
             // 2. Live 6-DOF AR Celestial Overlay Canvas
-            val dropLineEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 10f)) }
-            val belowPathEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 12f)) }
-            val skyGridDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 10f)) }
+            val polylinePath = remember { Path() }
             val arrowPath = remember { Path() }
 
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -586,60 +549,86 @@ internal fun FullscreenArSkyView(
                     points: List<Vec3>,
                     color: Color,
                     strokeWidthPx: Float,
-                    pathEffect: PathEffect? = null,
                     withOutline: Boolean = false,
                     outlineAlpha: Float = 0.65f,
                 ) {
                     if (points.size < 2) return
+                    polylinePath.reset()
+                    var hasPath = false
+                    var prevEndX = Float.NaN
+                    var prevEndY = Float.NaN
+
                     for (i in 0 until points.lastIndex) {
-                        val seg = projection.projectClippedSegment(points[i], points[i + 1]) ?: continue
-                        val start = Offset(seg.x0, seg.y0)
-                        val end = Offset(seg.x1, seg.y1)
-                        if (withOutline) {
-                            drawLine(
-                                color = Color.Black.copy(alpha = outlineAlpha),
-                                start = start,
-                                end = end,
-                                strokeWidth = strokeWidthPx + 2.4.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                pathEffect = pathEffect,
-                            )
+                        val seg = projection.projectClippedSegment(points[i], points[i + 1])
+                        if (seg == null) {
+                            prevEndX = Float.NaN
+                            prevEndY = Float.NaN
+                            continue
                         }
-                        drawLine(
-                            color = color,
-                            start = start,
-                            end = end,
-                            strokeWidth = strokeWidthPx,
-                            cap = StrokeCap.Round,
-                            pathEffect = pathEffect,
+                        val connected = !prevEndX.isNaN() &&
+                            abs(seg.x0 - prevEndX) < 1.5f &&
+                            abs(seg.y0 - prevEndY) < 1.5f
+                        if (!connected) {
+                            polylinePath.moveTo(seg.x0, seg.y0)
+                        }
+                        polylinePath.lineTo(seg.x1, seg.y1)
+                        prevEndX = seg.x1
+                        prevEndY = seg.y1
+                        hasPath = true
+                    }
+
+                    if (!hasPath) return
+                    if (withOutline) {
+                        drawPath(
+                            path = polylinePath,
+                            color = Color.Black.copy(alpha = outlineAlpha),
+                            style = Stroke(
+                                width = strokeWidthPx + 2.4.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            ),
                         )
                     }
+                    drawPath(
+                        path = polylinePath,
+                        color = color,
+                        style = Stroke(
+                            width = strokeWidthPx,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
                 }
 
-                // 2a. Subtle 3D Sky Dome Grid (30° & 60° altitude circles, cardinal meridians, Zenith)
-                val gridLineColor = Color.White.copy(alpha = 0.24f)
+                // 2a. Solid 3D Sky Dome Grid (15°, 30°, 45°, 60°, 75° altitude rings, cardinal meridians, 90° Zenith)
+                val majorGridColor = Color.White.copy(alpha = 0.28f)
+                val minorGridColor = Color.White.copy(alpha = 0.19f)
                 val meridianColor = Color.White.copy(alpha = 0.16f)
-                drawPolyline(alt30Ring, gridLineColor, 1.dp.toPx(), pathEffect = skyGridDashEffect)
-                drawPolyline(alt60Ring, gridLineColor, 1.dp.toPx(), pathEffect = skyGridDashEffect)
+                for ((altDeg, ringPoints) in altitudeGuideRings) {
+                    val isMajor = altDeg == 30.0 || altDeg == 60.0
+                    drawPolyline(
+                        points = ringPoints,
+                        color = if (isMajor) majorGridColor else minorGridColor,
+                        strokeWidthPx = if (isMajor) 1.15.dp.toPx() else 0.9.dp.toPx(),
+                    )
+                }
                 for (arch in meridianArches) {
                     drawPolyline(arch, meridianColor, 1.dp.toPx())
                 }
 
-                // 30° / 60° altitude labels along the four cardinal meridians
-                for (az in listOf(0.0, 90.0, 180.0, 270.0)) {
-                    projection.projectSky(az, 30.0)?.takeIf { it.isOnScreen }?.let { pt ->
-                        val topLeft = Offset(pt.x + 4.dp.toPx(), pt.y - alt30Layout.size.height * 0.5f)
-                        drawText(alt30Layout, color = AR_OUTLINE_COLOR, topLeft = topLeft, drawStyle = outlineStroke)
-                        drawText(alt30Layout, color = Color.White.copy(alpha = 0.72f), topLeft = topLeft, drawStyle = Fill)
-                    }
-                    projection.projectSky(az, 60.0)?.takeIf { it.isOnScreen }?.let { pt ->
-                        val topLeft = Offset(pt.x + 4.dp.toPx(), pt.y - alt60Layout.size.height * 0.5f)
-                        drawText(alt60Layout, color = AR_OUTLINE_COLOR, topLeft = topLeft, drawStyle = outlineStroke)
-                        drawText(alt60Layout, color = Color.White.copy(alpha = 0.72f), topLeft = topLeft, drawStyle = Fill)
+                // Altitude labels (15°, 30°, 45°, 60°, 75°) at every 45° azimuth so guides stay labeled in any direction
+                val labelAzimuths = listOf(0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0)
+                for (az in labelAzimuths) {
+                    for ((altDeg, layout) in altitudeLabelLayouts) {
+                        projection.projectSky(az, altDeg)?.takeIf { it.isOnScreen }?.let { pt ->
+                            val topLeft = Offset(pt.x + 4.dp.toPx(), pt.y - layout.size.height * 0.5f)
+                            drawText(layout, color = AR_OUTLINE_COLOR, topLeft = topLeft, drawStyle = outlineStroke)
+                            drawText(layout, color = Color.White.copy(alpha = 0.78f), topLeft = topLeft, drawStyle = Fill)
+                        }
                     }
                 }
 
-                // Zenith crosshair + "Z"
+                // Zenith crosshair + "90°/Z"
                 projection.project(Vec3(0f, 0f, 1f))?.takeIf { it.isOnScreen }?.let { zPt ->
                     val crossPx = 7.dp.toPx()
                     drawLine(AR_OUTLINE_COLOR, Offset(zPt.x - crossPx, zPt.y), Offset(zPt.x + crossPx, zPt.y), 3.dp.toPx())
@@ -704,25 +693,23 @@ internal fun FullscreenArSkyView(
                     }
                 }
 
-                // 2c. Below-Horizon Dashed Sun & Moon Trajectories
+                // 2c. Below-Horizon Solid Sun & Moon Trajectories (softer opacity to distinguish from above-horizon)
                 moonTrajectory?.belowSegments?.forEach { seg ->
                     drawPolyline(
                         points = seg,
-                        color = colors.moonPath.copy(alpha = 0.48f),
-                        strokeWidthPx = 2.dp.toPx(),
-                        pathEffect = belowPathEffect,
+                        color = colors.moonPath.copy(alpha = 0.50f),
+                        strokeWidthPx = 2.2.dp.toPx(),
                         withOutline = true,
-                        outlineAlpha = 0.35f,
+                        outlineAlpha = 0.38f,
                     )
                 }
                 sunTrajectory?.belowSegments?.forEach { seg ->
                     drawPolyline(
                         points = seg,
-                        color = colors.sunPath.copy(alpha = 0.48f),
-                        strokeWidthPx = 2.2.dp.toPx(),
-                        pathEffect = belowPathEffect,
+                        color = colors.sunPath.copy(alpha = 0.50f),
+                        strokeWidthPx = 2.4.dp.toPx(),
                         withOutline = true,
-                        outlineAlpha = 0.35f,
+                        outlineAlpha = 0.38f,
                     )
                 }
 
@@ -746,48 +733,12 @@ internal fun FullscreenArSkyView(
                     )
                 }
 
-                // 2e. Vertical Drop Lines from Live Sun & Moon down to Horizon
                 val sunVec = Compass3DMath.skyToEnu(currentSolarPosition.azimuth, currentSolarPosition.altitude, 1f)
                 val moonVec = Compass3DMath.skyToEnu(currentLunarPosition.azimuth, currentLunarPosition.altitude, 1f)
                 val isSunAbove = currentSolarPosition.altitude >= location.sunApparentHorizonAlt
                 val isMoonAbove = currentLunarPosition.altitude >= location.moonApparentHorizonAlt
 
-                if (isSunAbove) {
-                    val sunHorizonVec = Compass3DMath.skyToEnu(currentSolarPosition.azimuth, 0.0, 1f)
-                    if (sunDropPoints.size >= 2) {
-                        drawPolyline(
-                            points = sunDropPoints,
-                            color = colors.sunPath.copy(alpha = 0.78f),
-                            strokeWidthPx = 1.6.dp.toPx(),
-                            pathEffect = dropLineEffect,
-                            withOutline = true,
-                            outlineAlpha = 0.45f,
-                        )
-                    }
-                    projection.project(sunHorizonVec)?.takeIf { it.isOnScreen }?.let { pt ->
-                        drawCircle(AR_OUTLINE_COLOR, radius = 4.8.dp.toPx(), center = Offset(pt.x, pt.y))
-                        drawCircle(colors.sunPath, radius = 3.4.dp.toPx(), center = Offset(pt.x, pt.y))
-                    }
-                }
-                if (isMoonAbove) {
-                    val moonHorizonVec = Compass3DMath.skyToEnu(currentLunarPosition.azimuth, 0.0, 1f)
-                    if (moonDropPoints.size >= 2) {
-                        drawPolyline(
-                            points = moonDropPoints,
-                            color = colors.moonPath.copy(alpha = 0.78f),
-                            strokeWidthPx = 1.6.dp.toPx(),
-                            pathEffect = dropLineEffect,
-                            withOutline = true,
-                            outlineAlpha = 0.45f,
-                        )
-                    }
-                    projection.project(moonHorizonVec)?.takeIf { it.isOnScreen }?.let { pt ->
-                        drawCircle(AR_OUTLINE_COLOR, radius = 4.8.dp.toPx(), center = Offset(pt.x, pt.y))
-                        drawCircle(colors.moonPath, radius = 3.4.dp.toPx(), center = Offset(pt.x, pt.y))
-                    }
-                }
-
-                // 2f. Hourly Time Ticks & Collision-Culled Hour Labels
+                // 2e. Hourly Time Ticks & Collision-Culled Hour Labels
                 val dotOutlineR = 4.2.dp.toPx()
                 val dotFillR = 3.dp.toPx()
                 val labelGapPx = 3.dp.toPx()
@@ -911,10 +862,7 @@ internal fun FullscreenArSkyView(
                         color = accentColor.copy(alpha = 0.92f * alpha),
                         radius = badgeRadius,
                         center = center,
-                        style = Stroke(
-                            width = 2.dp.toPx(),
-                            pathEffect = if (isAbove) null else belowPathEffect,
-                        ),
+                        style = Stroke(width = 2.dp.toPx()),
                     )
 
                     // Directional pointer triangle on the outer rim facing the off-screen body

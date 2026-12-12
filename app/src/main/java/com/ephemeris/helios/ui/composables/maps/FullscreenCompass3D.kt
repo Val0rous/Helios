@@ -345,12 +345,17 @@ internal fun FullscreenCompass3D(
         baseLabelStyle.copy(
             fontSize = 9.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (isDarkTheme) Color.White.copy(alpha = 0.65f) else Color(0xFF263238).copy(alpha = 0.72f),
+            color = if (isDarkTheme) Color.White.copy(alpha = 0.72f) else Color(0xFF263238).copy(alpha = 0.78f),
         )
     }
-    val alt30Layout = remember(textMeasurer, altLabelStyle) { textMeasurer.measure("30°", altLabelStyle) }
-    val alt60Layout = remember(textMeasurer, altLabelStyle) { textMeasurer.measure("60°", altLabelStyle) }
-    val zenithLayout = remember(textMeasurer, altLabelStyle) { textMeasurer.measure("Z", altLabelStyle) }
+    val altitudeLabelLayouts = remember(textMeasurer, altLabelStyle) {
+        listOf(15.0, 30.0, 45.0, 60.0, 75.0).associateWith { altDeg ->
+            textMeasurer.measure("${altDeg.toInt()}°", altLabelStyle)
+        }
+    }
+    val zenithLayout = remember(textMeasurer, altLabelStyle) {
+        textMeasurer.measure("90°", altLabelStyle.copy(fontWeight = FontWeight.Bold))
+    }
 
     val sunDrawer = rememberChartIconDrawer(chartType = Charts.Sun.Daily.Elevation)
     val moonDrawer = rememberChartIconDrawer(
@@ -359,8 +364,7 @@ internal fun FullscreenCompass3D(
         applyMoonTilt = true,
     )
 
-    val dottedPathEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f) }
-    val dropLineEffect = remember { PathEffect.dashPathEffect(floatArrayOf(7f, 7f), 0f) }
+    val altitudeRingDotEffect = remember { PathEffect.dashPathEffect(floatArrayOf(2f, 8f), 0f) }
     val reusablePath = remember { Path() }
     val bandPath = remember { Path() }
 
@@ -393,8 +397,8 @@ internal fun FullscreenCompass3D(
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        manualYawDeg = Compass3DMath.normalizeDegrees(manualYawDeg - dragAmount.x * 0.34f)
-                        manualPitchDeg = (manualPitchDeg + dragAmount.y * 0.28f).coerceIn(
+                        manualYawDeg = Compass3DMath.normalizeDegrees(manualYawDeg - dragAmount.x * 0.38f)
+                        manualPitchDeg = (manualPitchDeg + dragAmount.y * 0.36f).coerceIn(
                             Compass3DMath.MIN_CAMERA_PITCH_DEG,
                             Compass3DMath.MAX_CAMERA_PITCH_DEG,
                         )
@@ -420,8 +424,12 @@ internal fun FullscreenCompass3D(
             val bottomPx = bottomDockHeight.toPx() + 14.dp.toPx()
             val visibleHeight = (size.height - topPx - bottomPx).coerceAtLeast(1f)
             val cx = size.width / 2f
-            // Shift center slightly downward when viewed at oblique tilt so upper sky dome is framed symmetrically
-            val tiltShiftFactor = ((60f - activePitchDeg).coerceIn(0f, 60f) / 60f) * 0.12f
+            // Gently frame the dome symmetrically across full +90° (top-down), 0° (horizon), and -90° (from below)
+            val tiltShiftFactor = if (activePitchDeg > 0f) {
+                sin(Math.toRadians(activePitchDeg.coerceIn(0f, 90f).toDouble() * 2.0)).toFloat() * 0.045f
+            } else {
+                0f
+            }
             val cy = topPx + visibleHeight * (0.50f + tiltShiftFactor)
 
             val maxRadiusPx = (min(size.width * 0.41f, visibleHeight * 0.43f)).coerceAtLeast(88.dp.toPx())
@@ -448,7 +456,6 @@ internal fun FullscreenCompass3D(
                 points: List<Vec3>,
                 color: Color,
                 strokeWidth: Float,
-                pathEffect: PathEffect? = null,
                 close: Boolean = false,
             ) {
                 if (points.size < 2) return
@@ -465,7 +472,6 @@ internal fun FullscreenCompass3D(
                         width = strokeWidth,
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round,
-                        pathEffect = pathEffect,
                     ),
                 )
             }
@@ -482,7 +488,12 @@ internal fun FullscreenCompass3D(
                 drawPath(path = reusablePath, color = color, style = Stroke(width = strokeWidth))
             }
 
-            fun drawAltitudeRing(altitudeDeg: Double, color: Color, strokeWidth: Float, pathEffect: PathEffect? = null) {
+            fun drawAltitudeRing(
+                altitudeDeg: Double,
+                color: Color,
+                strokeWidth: Float,
+                pathEffect: PathEffect? = null,
+            ) {
                 reusablePath.reset()
                 val steps = 96
                 for (i in 0..steps) {
@@ -494,7 +505,11 @@ internal fun FullscreenCompass3D(
                 drawPath(
                     path = reusablePath,
                     color = color,
-                    style = Stroke(width = strokeWidth, pathEffect = pathEffect),
+                    style = Stroke(
+                        width = strokeWidth,
+                        cap = if (pathEffect != null) StrokeCap.Round else StrokeCap.Butt,
+                        pathEffect = pathEffect,
+                    ),
                 )
             }
 
@@ -511,240 +526,13 @@ internal fun FullscreenCompass3D(
                 drawPath(path = reusablePath, color = color, style = Stroke(width = strokeWidth))
             }
 
-            // 1. Subtle Lower Nadir Grid (-30°) & Below-Horizon Night Paths (drawn UNDER the horizon disk for 3D depth)
-            val subGridColor = if (isDarkTheme) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.07f)
-            drawAltitudeRing(-30.0, subGridColor, 1.dp.toPx(), dottedPathEffect)
-
-            val nightStrokePx = 1.8.dp.toPx()
-            moonTrajectory?.belowSegments?.forEach { seg ->
-                draw3DPolyline(seg, Color.Gray.copy(alpha = 0.45f), nightStrokePx, dottedPathEffect)
-            }
-            sunTrajectory?.belowSegments?.forEach { seg ->
-                draw3DPolyline(seg, Color.Gray.copy(alpha = 0.5f), nightStrokePx, dottedPathEffect)
-            }
-
-            // 2. Translucent Horizon Ground Disk (clearly separates upper sky dome from lower night sphere)
-            reusablePath.reset()
-            for (i in 0..120) {
-                val p = camera.projectSky(i * 3.0, 0.0, bandInnerNorm)
-                if (i == 0) reusablePath.moveTo(p.x, p.y) else reusablePath.lineTo(p.x, p.y)
-            }
-            reusablePath.close()
-            val groundDiskColor = if (isDarkTheme) {
-                Color(0xFF14181F).copy(alpha = 0.58f)
-            } else {
-                Color(0xFFECEFF4).copy(alpha = 0.68f)
-            }
-            drawPath(path = reusablePath, color = groundDiskColor, style = Fill)
-
-            // 3. Translucent Dark 3D Compass Band (exact FullscreenAzimuthMap look)
-            bandPath.reset()
-            val ringSteps = 120
-            for (i in 0..ringSteps) {
-                val p = camera.projectSky(i * (360.0 / ringSteps), 0.0, bandOuterNorm)
-                if (i == 0) bandPath.moveTo(p.x, p.y) else bandPath.lineTo(p.x, p.y)
-            }
-            bandPath.close()
-            for (i in ringSteps downTo 0) {
-                val p = camera.projectSky(i * (360.0 / ringSteps), 0.0, bandInnerNorm)
-                if (i == ringSteps) bandPath.moveTo(p.x, p.y) else bandPath.lineTo(p.x, p.y)
-            }
-            bandPath.close()
-            val bandColor = Color(0xFF181C22).copy(alpha = if (isLightMode) 0.68f else 0.74f)
-            drawPath(path = bandPath, color = bandColor, style = Fill)
-
-            val innerRingColor = if (isLightMode) Color.Black.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.34f)
-            val outerRingColor = if (isLightMode) Color.Black.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.24f)
-            drawHorizonCircle(bandInnerNorm, innerRingColor, 1.3.dp.toPx())
-            drawHorizonCircle(bandOuterNorm, outerRingColor, 1.dp.toPx())
-
-            // 4. 32 Radial Compass Degree Ticks inside the Horizon Ring (exact Maps colors)
-            for (step in 0 until 32) {
-                val azDeg = step * 11.25
-                val isCardinal = step % 8 == 0
-                val isIntercardinal = !isCardinal && step % 4 == 0
-                val isSecondary16 = !isCardinal && !isIntercardinal && step % 2 == 0
-
-                val tickFrac = when {
-                    isCardinal -> 0.068f
-                    isIntercardinal -> 0.052f
-                    isSecondary16 -> 0.038f
-                    else -> 0.024f
-                }
-                val tickStrokePx = when {
-                    isCardinal -> 2.dp.toPx()
-                    isIntercardinal -> 1.6.dp.toPx()
-                    isSecondary16 -> 1.3.dp.toPx()
-                    else -> 1.dp.toPx()
-                }
-                val tickColor = when {
-                    isCardinal -> MaterialColors.Red400
-                    isIntercardinal -> MaterialColors.LightBlueA100
-                    isSecondary16 -> neutralTickColor
-                    else -> neutralTickColor.copy(alpha = 0.85f)
-                }
-
-                val pOuter = camera.projectSky(azDeg, 0.0, bandInnerNorm)
-                val pInner = camera.projectSky(azDeg, 0.0, bandInnerNorm - tickFrac)
-                drawLine(
-                    color = COMPASS_TICK_OUTLINE,
-                    start = Offset(pOuter.x, pOuter.y),
-                    end = Offset(pInner.x, pInner.y),
-                    strokeWidth = tickStrokePx + tickOutlineExtra,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = tickColor,
-                    start = Offset(pOuter.x, pOuter.y),
-                    end = Offset(pInner.x, pInner.y),
-                    strokeWidth = tickStrokePx,
-                    cap = StrokeCap.Round,
-                )
-            }
-
-            // 5. Horizon Rise/Set Radial Lines & Daylight Perimeter Arc
-            val riseSetStrokePx = 2.dp.toPx()
-            val sunriseEnd = solarEvents.sunriseAzimuth?.let { camera.projectSky(it, 0.0, 1f) }
-            val sunsetEnd = solarEvents.sunsetAzimuth?.let { camera.projectSky(it, 0.0, 1f) }
-            val moonriseEnd = lunarEvents.moonriseAzimuth?.let { camera.projectSky(it, 0.0, 1f) }
-            val moonsetEnd = lunarEvents.moonsetAzimuth?.let { camera.projectSky(it, 0.0, 1f) }
-
-            sunriseEnd?.let {
-                drawLine(COMPASS_SUNRISE_COLOR, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
-            }
-            sunsetEnd?.let {
-                drawLine(COMPASS_SUNSET_COLOR, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
-            }
-            moonriseEnd?.let {
-                drawLine(MaterialColors.Blue500, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
-            }
-            moonsetEnd?.let {
-                drawLine(MaterialColors.Blue700, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
-            }
-
-            sunTrajectory?.daylightPerimeterAzimuths?.takeIf { it.size >= 2 }?.let { arcAz ->
-                val arcPts = arcAz.map { Compass3DMath.skyToEnu(it, 0.0, 1f) }
-                draw3DPolyline(arcPts, Color.Black.copy(alpha = 0.45f), 4.dp.toPx())
-                draw3DPolyline(arcPts, colors.sunPath, 2.5.dp.toPx())
-            }
-
-            // 6. Current Sun & Moon Solid Horizon Azimuth Rays
-            val isSunAbove = currentSolarPosition.altitude >= location.sunApparentHorizonAlt
-            val isMoonAbove = currentLunarPosition.altitude >= location.moonApparentHorizonAlt
-            val sunHorizonProj = camera.projectSky(currentSolarPosition.azimuth, 0.0, 1f)
-            val moonHorizonProj = camera.projectSky(currentLunarPosition.azimuth, 0.0, 1f)
-
-            if (isSunAbove) {
-                drawLine(
-                    Color.Black.copy(alpha = 0.35f),
-                    centerOffset,
-                    Offset(sunHorizonProj.x, sunHorizonProj.y),
-                    strokeWidth = 4.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    colors.sunPath,
-                    centerOffset,
-                    Offset(sunHorizonProj.x, sunHorizonProj.y),
-                    strokeWidth = 2.6.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-            }
-            if (isMoonAbove) {
-                drawLine(
-                    Color.Black.copy(alpha = 0.35f),
-                    centerOffset,
-                    Offset(moonHorizonProj.x, moonHorizonProj.y),
-                    strokeWidth = 4.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    colors.moonPath,
-                    centerOffset,
-                    Offset(moonHorizonProj.x, moonHorizonProj.y),
-                    strokeWidth = 2.6.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-            }
-
-            // 7. 3D Sky Dome Wireframe (Altitude circles 30° & 60°, N-S & E-W Meridians, Zenith crosshair)
-            val domeGridColor = if (isDarkTheme) Color.White.copy(alpha = 0.16f) else Color(0xFF1F2937).copy(alpha = 0.16f)
-            val domeMeridianColor = if (isDarkTheme) Color.White.copy(alpha = 0.13f) else Color(0xFF1F2937).copy(alpha = 0.13f)
-            drawAltitudeRing(30.0, domeGridColor, 1.dp.toPx())
-            drawAltitudeRing(60.0, domeGridColor, 1.dp.toPx())
-            drawMeridianArch(0.0, domeMeridianColor, 1.dp.toPx())
-            drawMeridianArch(90.0, domeMeridianColor, 1.dp.toPx())
-
-            // Altitude labels on the right edge of the dome (30° and 60°) + Zenith Z
-            val rightAzDeg = Compass3DMath.normalizeDegrees(activeYawDeg + 90f).toDouble()
-            val p30 = camera.projectSky(rightAzDeg, 30.0, 1f)
-            val p60 = camera.projectSky(rightAzDeg, 60.0, 1f)
-            val pZenith = camera.project(Vec3(0f, 0f, 1f))
-            drawText(
-                textLayoutResult = alt30Layout,
-                topLeft = Offset(p30.x + 4.dp.toPx(), p30.y - alt30Layout.size.height / 2f),
-            )
-            drawText(
-                textLayoutResult = alt60Layout,
-                topLeft = Offset(p60.x + 4.dp.toPx(), p60.y - alt60Layout.size.height / 2f),
-            )
-            val zCrossPx = 4.dp.toPx()
-            drawLine(domeGridColor.copy(alpha = 0.5f), Offset(pZenith.x - zCrossPx, pZenith.y), Offset(pZenith.x + zCrossPx, pZenith.y), 1.2.dp.toPx())
-            drawLine(domeGridColor.copy(alpha = 0.5f), Offset(pZenith.x, pZenith.y - zCrossPx), Offset(pZenith.x, pZenith.y + zCrossPx), 1.2.dp.toPx())
-            drawText(
-                textLayoutResult = zenithLayout,
-                topLeft = Offset(pZenith.x - zenithLayout.size.width / 2f, pZenith.y - zenithLayout.size.height - 4.dp.toPx()),
-            )
-
-            // 8. 16-Point Compass Labels around the 3D Horizon Band
-            for (item in directionLabels) {
-                val pt = camera.projectSky(item.azimuthDeg, 0.0, bandCenterNorm)
-                val pPrev = camera.projectSky(item.azimuthDeg - 1.5, 0.0, bandCenterNorm)
-                val pNext = camera.projectSky(item.azimuthDeg + 1.5, 0.0, bandCenterNorm)
-                var angleDeg = (atan2(pNext.y - pPrev.y, pNext.x - pPrev.x) * 180.0 / PI).toFloat()
-                if (angleDeg > 90f) angleDeg -= 180f
-                if (angleDeg < -90f) angleDeg += 180f
-
-                val topLeft = Offset(
-                    x = -item.layout.size.width / 2f,
-                    y = -item.layout.size.height / 2f,
-                )
-                withTransform({
-                    translate(left = pt.x, top = pt.y)
-                    rotate(degrees = angleDeg, pivot = Offset.Zero)
-                }) {
-                    drawText(
-                        textLayoutResult = item.layout,
-                        color = COMPASS_TICK_OUTLINE,
-                        topLeft = topLeft,
-                        drawStyle = outlineStroke,
-                    )
-                    drawText(
-                        textLayoutResult = item.layout,
-                        color = item.color,
-                        topLeft = topLeft,
-                        drawStyle = Fill,
-                    )
-                }
-            }
-
-            // 9. Forward Facing Sightline / Lubber Pointer (top of horizon ring = active heading)
-            val lubberBase = camera.projectSky(activeYawDeg.toDouble(), 0.0, bandOuterNorm + 0.015f)
-            val lubberTip = camera.projectSky(activeYawDeg.toDouble(), 0.0, bandOuterNorm + 0.085f)
-            val lubberLeft = camera.projectSky(activeYawDeg.toDouble() - 3.2, 0.0, bandOuterNorm + 0.015f)
-            val lubberRight = camera.projectSky(activeYawDeg.toDouble() + 3.2, 0.0, bandOuterNorm + 0.015f)
-            reusablePath.reset()
-            reusablePath.moveTo(lubberTip.x, lubberTip.y)
-            reusablePath.lineTo(lubberLeft.x, lubberLeft.y)
-            reusablePath.lineTo(lubberRight.x, lubberRight.y)
-            reusablePath.close()
-            drawPath(reusablePath, COMPASS_TICK_OUTLINE, style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round))
-            drawPath(reusablePath, MaterialColors.Red400, style = Fill)
-            drawCircle(MaterialColors.Red400, radius = 2.dp.toPx(), center = Offset(lubberBase.x, lubberBase.y))
-
-            // 10. Above-Horizon 3D Sun & Moon Arcs (depth-cued stroke for crisp 3D depth)
-            val aboveStrokePx = 2.6.dp.toPx()
-            fun drawDepthCuedArc(segments: List<List<Vec3>>, baseColor: Color) {
+            fun drawDepthCuedArc(
+                segments: List<List<Vec3>>,
+                baseColor: Color,
+                baseStrokePx: Float,
+                minAlpha: Float,
+                maxAlpha: Float,
+            ) {
                 for (seg in segments) {
                     if (seg.size < 2) continue
                     for (i in 0 until seg.lastIndex) {
@@ -752,8 +540,8 @@ internal fun FullscreenCompass3D(
                         val p1 = camera.project(seg[i + 1])
                         val avgDepth = (p0.depth + p1.depth) * 0.5f // -1 near, +1 far
                         val depthFactor = ((1f - avgDepth) * 0.5f).coerceIn(0f, 1f)
-                        val alpha = 0.52f + 0.44f * depthFactor
-                        val width = aboveStrokePx * (0.78f + 0.36f * depthFactor)
+                        val alpha = minAlpha + (maxAlpha - minAlpha) * depthFactor
+                        val width = baseStrokePx * (0.78f + 0.36f * depthFactor)
                         drawLine(
                             color = baseColor.copy(alpha = alpha),
                             start = Offset(p0.x, p0.y),
@@ -765,102 +553,371 @@ internal fun FullscreenCompass3D(
                 }
             }
 
-            moonTrajectory?.let { drawDepthCuedArc(it.aboveSegments, colors.moonPath) }
-            sunTrajectory?.let { drawDepthCuedArc(it.aboveSegments, colors.sunPath) }
-
-            // 11. 3D Vertical Drop Lines from Current Sun & Moon down to Horizon Azimuth
+            val isSunAbove = currentSolarPosition.altitude >= location.sunApparentHorizonAlt
+            val isMoonAbove = currentLunarPosition.altitude >= location.moonApparentHorizonAlt
+            val sunHorizonProj = camera.projectSky(currentSolarPosition.azimuth, 0.0, 1f)
+            val moonHorizonProj = camera.projectSky(currentLunarPosition.azimuth, 0.0, 1f)
             val sunBodyProj = camera.projectSky(currentSolarPosition.azimuth, currentSolarPosition.altitude, 1f)
             val moonBodyProj = camera.projectSky(currentLunarPosition.azimuth, currentLunarPosition.altitude, 1f)
+            val sunriseEnd = solarEvents.sunriseAzimuth?.let { camera.projectSky(it, 0.0, 1f) }
+            val sunsetEnd = solarEvents.sunsetAzimuth?.let { camera.projectSky(it, 0.0, 1f) }
+            val moonriseEnd = lunarEvents.moonriseAzimuth?.let { camera.projectSky(it, 0.0, 1f) }
+            val moonsetEnd = lunarEvents.moonsetAzimuth?.let { camera.projectSky(it, 0.0, 1f) }
 
-            if (isSunAbove) {
-                drawLine(
-                    color = colors.sunPath.copy(alpha = 0.75f),
-                    start = Offset(sunBodyProj.x, sunBodyProj.y),
-                    end = Offset(sunHorizonProj.x, sunHorizonProj.y),
-                    strokeWidth = 1.6.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    pathEffect = dropLineEffect,
-                )
-            }
-            if (isMoonAbove) {
-                drawLine(
-                    color = colors.moonPath.copy(alpha = 0.75f),
-                    start = Offset(moonBodyProj.x, moonBodyProj.y),
-                    end = Offset(moonHorizonProj.x, moonHorizonProj.y),
-                    strokeWidth = 1.6.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    pathEffect = dropLineEffect,
-                )
-            }
+            fun drawBelowHorizonHemisphere(inFront: Boolean) {
+                val subGridAlpha = if (inFront) 0.14f else 0.08f
+                val subGridColor = if (isDarkTheme) {
+                    Color.White.copy(alpha = subGridAlpha)
+                } else {
+                    Color(0xFF1F2937).copy(alpha = subGridAlpha)
+                }
+                drawAltitudeRing(-30.0, subGridColor, 1.dp.toPx())
+                drawAltitudeRing(-60.0, subGridColor, 1.dp.toPx())
 
-            // 12. Hourly Time Ticks along Above-Horizon 3D Sun & Moon Arcs (collision-culled for clarity)
-            val hourDotRadiusPx = 2.6.dp.toPx()
-            val hourDotOutlineRadiusPx = 3.7.dp.toPx()
-            val hourLabelGapPx = 2.5.dp.toPx()
-            val minLabelDistPx = 22.dp.toPx()
-            val placedLabelCenters = ArrayList<Offset>(48)
-
-            fun draw3DHourlyMarks(marks: List<Compass3DHourlyMark>, fillColor: Color) {
-                for (mark in marks) {
-                    val p = camera.project(mark.point)
-                    val pt = Offset(p.x, p.y)
-                    val depthFactor = ((1f - p.depth) * 0.5f).coerceIn(0f, 1f)
-                    val alpha = 0.58f + 0.42f * depthFactor
-                    drawCircle(color = COMPASS_TICK_OUTLINE.copy(alpha = alpha), radius = hourDotOutlineRadiusPx, center = pt)
-                    drawCircle(color = fillColor.copy(alpha = alpha), radius = hourDotRadiusPx, center = pt)
-
-                    val layout = hourlyLayouts[mark.hour] ?: continue
-                    val labelCenter = Offset(pt.x, pt.y - hourDotOutlineRadiusPx - hourLabelGapPx - layout.size.height * 0.5f)
-                    val collides = placedLabelCenters.any { prev ->
-                        hypot(prev.x - labelCenter.x, prev.y - labelCenter.y) < minLabelDistPx
-                    }
-                    if (!collides) {
-                        placedLabelCenters.add(labelCenter)
-                        val topLeft = Offset(
-                            x = pt.x - layout.size.width / 2f,
-                            y = pt.y - hourDotOutlineRadiusPx - hourLabelGapPx - layout.size.height,
-                        )
-                        drawText(
-                            textLayoutResult = layout,
-                            color = COMPASS_TICK_OUTLINE.copy(alpha = alpha),
-                            topLeft = topLeft,
-                            drawStyle = outlineStroke,
-                        )
-                        drawText(
-                            textLayoutResult = layout,
-                            color = fillColor.copy(alpha = alpha),
-                            topLeft = topLeft,
-                            drawStyle = Fill,
-                        )
-                    }
+                val belowStrokePx = (if (inFront) 2.4.dp else 2.0.dp).toPx()
+                val minAlpha = if (inFront) 0.56f else 0.34f
+                val maxAlpha = if (inFront) 0.90f else 0.54f
+                moonTrajectory?.let {
+                    drawDepthCuedArc(it.belowSegments, colors.moonPath, belowStrokePx, minAlpha, maxAlpha)
+                }
+                sunTrajectory?.let {
+                    drawDepthCuedArc(it.belowSegments, colors.sunPath, belowStrokePx, minAlpha, maxAlpha)
                 }
             }
 
-            moonTrajectory?.let { draw3DHourlyMarks(it.hourlyMarks, COMPASS_MOON_TICK_FILL) }
-            sunTrajectory?.let { draw3DHourlyMarks(it.hourlyMarks, COMPASS_SUN_TICK_FILL) }
+            fun drawHorizonPlane() {
+                // Fade out the flat compass ring labels near edge-on 0° horizon view so they don't collapse on top of each other
+                val absPitch = abs(activePitchDeg)
+                val directionRingAlpha = ((absPitch - 1.5f) / 6f).coerceIn(0f, 1f)
 
-            // 13. Perimeter Rise/Set/Current Dots & Observer Center Dot
-            val edgeDotRadius = 3.8.dp.toPx()
-            val edgeDotOutline = 5.1.dp.toPx()
-            fun drawOutlinedDot(p: ProjectedPoint3D, fillColor: Color) {
-                val c = Offset(p.x, p.y)
-                drawCircle(color = COMPASS_TICK_OUTLINE, radius = edgeDotOutline, center = c)
-                drawCircle(color = fillColor, radius = edgeDotRadius, center = c)
+                // Translucent Horizon Ground Disk (clearly separates upper sky dome from lower night sphere)
+                reusablePath.reset()
+                for (i in 0..120) {
+                    val p = camera.projectSky(i * 3.0, 0.0, bandInnerNorm)
+                    if (i == 0) reusablePath.moveTo(p.x, p.y) else reusablePath.lineTo(p.x, p.y)
+                }
+                reusablePath.close()
+                val groundDiskColor = if (isDarkTheme) {
+                    Color(0xFF14181F).copy(alpha = 0.54f)
+                } else {
+                    Color(0xFFECEFF4).copy(alpha = 0.64f)
+                }
+                drawPath(path = reusablePath, color = groundDiskColor, style = Fill)
+
+                // Translucent Dark 3D Compass Band (exact FullscreenAzimuthMap look)
+                if (directionRingAlpha > 0.02f) {
+                    bandPath.reset()
+                    val ringSteps = 120
+                    for (i in 0..ringSteps) {
+                        val p = camera.projectSky(i * (360.0 / ringSteps), 0.0, bandOuterNorm)
+                        if (i == 0) bandPath.moveTo(p.x, p.y) else bandPath.lineTo(p.x, p.y)
+                    }
+                    bandPath.close()
+                    for (i in ringSteps downTo 0) {
+                        val p = camera.projectSky(i * (360.0 / ringSteps), 0.0, bandInnerNorm)
+                        if (i == ringSteps) bandPath.moveTo(p.x, p.y) else bandPath.lineTo(p.x, p.y)
+                    }
+                    bandPath.close()
+                    val bandColor = Color(0xFF181C22).copy(alpha = (if (isLightMode) 0.68f else 0.74f) * directionRingAlpha)
+                    drawPath(path = bandPath, color = bandColor, style = Fill)
+                }
+
+                // Crisp solid horizon circles
+                val innerRingColor = if (isLightMode) Color.Black.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.44f)
+                val outerRingColor = (if (isLightMode) Color.Black.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.26f))
+                    .copy(alpha = (if (isLightMode) 0.36f else 0.26f) * directionRingAlpha)
+                drawHorizonCircle(bandInnerNorm, innerRingColor, 1.5.dp.toPx())
+                if (directionRingAlpha > 0.02f) {
+                    drawHorizonCircle(bandOuterNorm, outerRingColor, 1.dp.toPx())
+                }
+
+                // 32 Radial Compass Degree Ticks inside the Horizon Ring
+                if (directionRingAlpha > 0.05f) {
+                    for (step in 0 until 32) {
+                        val azDeg = step * 11.25
+                        val isCardinal = step % 8 == 0
+                        val isIntercardinal = !isCardinal && step % 4 == 0
+                        val isSecondary16 = !isCardinal && !isIntercardinal && step % 2 == 0
+
+                        val tickFrac = when {
+                            isCardinal -> 0.068f
+                            isIntercardinal -> 0.052f
+                            isSecondary16 -> 0.038f
+                            else -> 0.024f
+                        }
+                        val tickStrokePx = when {
+                            isCardinal -> 2.dp.toPx()
+                            isIntercardinal -> 1.6.dp.toPx()
+                            isSecondary16 -> 1.3.dp.toPx()
+                            else -> 1.dp.toPx()
+                        }
+                        val tickColor = when {
+                            isCardinal -> MaterialColors.Red400
+                            isIntercardinal -> MaterialColors.LightBlueA100
+                            isSecondary16 -> neutralTickColor
+                            else -> neutralTickColor.copy(alpha = 0.85f)
+                        }
+
+                        val pOuter = camera.projectSky(azDeg, 0.0, bandInnerNorm)
+                        val pInner = camera.projectSky(azDeg, 0.0, bandInnerNorm - tickFrac)
+                        drawLine(
+                            color = COMPASS_TICK_OUTLINE.copy(alpha = COMPASS_TICK_OUTLINE.alpha * directionRingAlpha),
+                            start = Offset(pOuter.x, pOuter.y),
+                            end = Offset(pInner.x, pInner.y),
+                            strokeWidth = tickStrokePx + tickOutlineExtra,
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = tickColor.copy(alpha = tickColor.alpha * directionRingAlpha),
+                            start = Offset(pOuter.x, pOuter.y),
+                            end = Offset(pInner.x, pInner.y),
+                            strokeWidth = tickStrokePx,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+
+                // Horizon Rise/Set Radial Lines & Daylight Perimeter Arc
+                val riseSetStrokePx = 2.dp.toPx()
+                sunriseEnd?.let {
+                    drawLine(COMPASS_SUNRISE_COLOR, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
+                }
+                sunsetEnd?.let {
+                    drawLine(COMPASS_SUNSET_COLOR, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
+                }
+                moonriseEnd?.let {
+                    drawLine(MaterialColors.Blue500, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
+                }
+                moonsetEnd?.let {
+                    drawLine(MaterialColors.Blue700, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
+                }
+
+                sunTrajectory?.daylightPerimeterAzimuths?.takeIf { it.size >= 2 }?.let { arcAz ->
+                    val arcPts = arcAz.map { Compass3DMath.skyToEnu(it, 0.0, 1f) }
+                    draw3DPolyline(arcPts, Color.Black.copy(alpha = 0.45f), 4.dp.toPx())
+                    draw3DPolyline(arcPts, colors.sunPath, 2.5.dp.toPx())
+                }
+
+                // Current Sun & Moon Solid Horizon Azimuth Rays
+                if (isSunAbove) {
+                    drawLine(
+                        Color.Black.copy(alpha = 0.35f),
+                        centerOffset,
+                        Offset(sunHorizonProj.x, sunHorizonProj.y),
+                        strokeWidth = 4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        colors.sunPath,
+                        centerOffset,
+                        Offset(sunHorizonProj.x, sunHorizonProj.y),
+                        strokeWidth = 2.6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                if (isMoonAbove) {
+                    drawLine(
+                        Color.Black.copy(alpha = 0.35f),
+                        centerOffset,
+                        Offset(moonHorizonProj.x, moonHorizonProj.y),
+                        strokeWidth = 4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        colors.moonPath,
+                        centerOffset,
+                        Offset(moonHorizonProj.x, moonHorizonProj.y),
+                        strokeWidth = 2.6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+
+                // 16-Point Compass Labels around the 3D Horizon Band (temporarily hidden when edge-on at 0°)
+                if (directionRingAlpha > 0.05f) {
+                    for (item in directionLabels) {
+                        val pt = camera.projectSky(item.azimuthDeg, 0.0, bandCenterNorm)
+                        val pPrev = camera.projectSky(item.azimuthDeg - 1.5, 0.0, bandCenterNorm)
+                        val pNext = camera.projectSky(item.azimuthDeg + 1.5, 0.0, bandCenterNorm)
+                        var angleDeg = (atan2(pNext.y - pPrev.y, pNext.x - pPrev.x) * 180.0 / PI).toFloat()
+                        if (angleDeg > 90f) angleDeg -= 180f
+                        if (angleDeg < -90f) angleDeg += 180f
+
+                        val topLeft = Offset(
+                            x = -item.layout.size.width / 2f,
+                            y = -item.layout.size.height / 2f,
+                        )
+                        withTransform({
+                            translate(left = pt.x, top = pt.y)
+                            rotate(degrees = angleDeg, pivot = Offset.Zero)
+                        }) {
+                            drawText(
+                                textLayoutResult = item.layout,
+                                color = COMPASS_TICK_OUTLINE.copy(alpha = COMPASS_TICK_OUTLINE.alpha * directionRingAlpha),
+                                topLeft = topLeft,
+                                drawStyle = outlineStroke,
+                            )
+                            drawText(
+                                textLayoutResult = item.layout,
+                                color = item.color.copy(alpha = item.color.alpha * directionRingAlpha),
+                                topLeft = topLeft,
+                                drawStyle = Fill,
+                            )
+                        }
+                    }
+
+                    // Forward Facing Sightline / Lubber Pointer
+                    val lubberBase = camera.projectSky(activeYawDeg.toDouble(), 0.0, bandOuterNorm + 0.015f)
+                    val lubberTip = camera.projectSky(activeYawDeg.toDouble(), 0.0, bandOuterNorm + 0.085f)
+                    val lubberLeft = camera.projectSky(activeYawDeg.toDouble() - 3.2, 0.0, bandOuterNorm + 0.015f)
+                    val lubberRight = camera.projectSky(activeYawDeg.toDouble() + 3.2, 0.0, bandOuterNorm + 0.015f)
+                    reusablePath.reset()
+                    reusablePath.moveTo(lubberTip.x, lubberTip.y)
+                    reusablePath.lineTo(lubberLeft.x, lubberLeft.y)
+                    reusablePath.lineTo(lubberRight.x, lubberRight.y)
+                    reusablePath.close()
+                    drawPath(
+                        reusablePath,
+                        COMPASS_TICK_OUTLINE.copy(alpha = COMPASS_TICK_OUTLINE.alpha * directionRingAlpha),
+                        style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round),
+                    )
+                    drawPath(reusablePath, MaterialColors.Red400.copy(alpha = directionRingAlpha), style = Fill)
+                    drawCircle(
+                        MaterialColors.Red400.copy(alpha = directionRingAlpha),
+                        radius = 2.dp.toPx(),
+                        center = Offset(lubberBase.x, lubberBase.y),
+                    )
+                }
+
+                // Perimeter Rise/Set/Current Dots & Observer Center Dot
+                val edgeDotRadius = 3.8.dp.toPx()
+                val edgeDotOutline = 5.1.dp.toPx()
+                fun drawOutlinedDot(p: ProjectedPoint3D, fillColor: Color) {
+                    val c = Offset(p.x, p.y)
+                    drawCircle(color = COMPASS_TICK_OUTLINE, radius = edgeDotOutline, center = c)
+                    drawCircle(color = fillColor, radius = edgeDotRadius, center = c)
+                }
+
+                sunriseEnd?.let { drawOutlinedDot(it, COMPASS_SUNRISE_COLOR) }
+                sunsetEnd?.let { drawOutlinedDot(it, COMPASS_SUNSET_COLOR) }
+                moonriseEnd?.let { drawOutlinedDot(it, MaterialColors.Blue500) }
+                moonsetEnd?.let { drawOutlinedDot(it, MaterialColors.Blue700) }
+                drawOutlinedDot(sunHorizonProj, colors.sunPath)
+                drawOutlinedDot(moonHorizonProj, colors.moonPath)
+
+                val centerDotFill = if (isDarkTheme) Color.White else Color(0xFF212121)
+                val centerDotHalo = if (isDarkTheme) Color.Black.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.92f)
+                drawCircle(color = centerDotHalo, radius = 5.5.dp.toPx(), center = centerOffset)
+                drawCircle(color = centerDotFill, radius = 3.8.dp.toPx(), center = centerOffset)
             }
 
-            sunriseEnd?.let { drawOutlinedDot(it, COMPASS_SUNRISE_COLOR) }
-            sunsetEnd?.let { drawOutlinedDot(it, COMPASS_SUNSET_COLOR) }
-            moonriseEnd?.let { drawOutlinedDot(it, MaterialColors.Blue500) }
-            moonsetEnd?.let { drawOutlinedDot(it, MaterialColors.Blue700) }
-            drawOutlinedDot(sunHorizonProj, colors.sunPath)
-            drawOutlinedDot(moonHorizonProj, colors.moonPath)
+            fun drawAboveHorizonHemisphere(inFront: Boolean) {
+                val alphaScale = if (inFront) 1f else 0.58f
 
-            val centerDotFill = if (isDarkTheme) Color.White else Color(0xFF212121)
-            val centerDotHalo = if (isDarkTheme) Color.Black.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.92f)
-            drawCircle(color = centerDotHalo, radius = 5.5.dp.toPx(), center = centerOffset)
-            drawCircle(color = centerDotFill, radius = 3.8.dp.toPx(), center = centerOffset)
+                // 3D Sky Dome Wireframe (dotted 15°/30°/45°/60°/75° altitude rings, solid N-S & E-W Meridians, 90° Zenith)
+                val baseGrid = if (isDarkTheme) Color.White else Color(0xFF1F2937)
+                val majorGridColor = baseGrid.copy(alpha = 0.24f * alphaScale)
+                val minorGridColor = baseGrid.copy(alpha = 0.16f * alphaScale)
+                val domeMeridianColor = baseGrid.copy(alpha = 0.13f * alphaScale)
+                for (altDeg in listOf(15.0, 30.0, 45.0, 60.0, 75.0)) {
+                    val isMajor = altDeg == 30.0 || altDeg == 60.0
+                    drawAltitudeRing(
+                        altitudeDeg = altDeg,
+                        color = if (isMajor) majorGridColor else minorGridColor,
+                        strokeWidth = if (isMajor) 1.3.dp.toPx() else 1.05.dp.toPx(),
+                        pathEffect = altitudeRingDotEffect,
+                    )
+                }
+                drawMeridianArch(0.0, domeMeridianColor, 1.dp.toPx())
+                drawMeridianArch(90.0, domeMeridianColor, 1.dp.toPx())
 
-            // 14. Current Sun & Moon Icons sorted back-to-front by 3D depth
+                // Altitude guide labels at 15°, 30°, 45°, 60°, 75° along the right dome edge + 90°/Z at Zenith
+                val rightAzDeg = Compass3DMath.normalizeDegrees(activeYawDeg + 90f).toDouble()
+                for ((altDeg, layout) in altitudeLabelLayouts) {
+                    val pt = camera.projectSky(rightAzDeg, altDeg, 1f)
+                    drawText(
+                        textLayoutResult = layout,
+                        alpha = alphaScale,
+                        topLeft = Offset(pt.x + 4.dp.toPx(), pt.y - layout.size.height / 2f),
+                    )
+                }
+                val pZenith = camera.project(Vec3(0f, 0f, 1f))
+                val zCrossPx = 4.dp.toPx()
+                drawLine(baseGrid.copy(alpha = 0.45f * alphaScale), Offset(pZenith.x - zCrossPx, pZenith.y), Offset(pZenith.x + zCrossPx, pZenith.y), 1.2.dp.toPx())
+                drawLine(baseGrid.copy(alpha = 0.45f * alphaScale), Offset(pZenith.x, pZenith.y - zCrossPx), Offset(pZenith.x, pZenith.y + zCrossPx), 1.2.dp.toPx())
+                drawText(
+                    textLayoutResult = zenithLayout,
+                    alpha = alphaScale,
+                    topLeft = Offset(pZenith.x - zenithLayout.size.width / 2f, pZenith.y - zenithLayout.size.height - 4.dp.toPx()),
+                )
+
+                // Above-Horizon Solid 3D Sun & Moon Arcs (depth-cued for crisp 3D depth)
+                val aboveStrokePx = 2.6.dp.toPx()
+                moonTrajectory?.let {
+                    drawDepthCuedArc(it.aboveSegments, colors.moonPath, aboveStrokePx, 0.52f * alphaScale, 0.96f * alphaScale)
+                }
+                sunTrajectory?.let {
+                    drawDepthCuedArc(it.aboveSegments, colors.sunPath, aboveStrokePx, 0.52f * alphaScale, 0.96f * alphaScale)
+                }
+
+                // Hourly Time Ticks along Above-Horizon 3D Sun & Moon Arcs (collision-culled for clarity)
+                val hourDotRadiusPx = 2.6.dp.toPx()
+                val hourDotOutlineRadiusPx = 3.7.dp.toPx()
+                val hourLabelGapPx = 2.5.dp.toPx()
+                val minLabelDistPx = 22.dp.toPx()
+                val placedLabelCenters = ArrayList<Offset>(48)
+
+                fun draw3DHourlyMarks(marks: List<Compass3DHourlyMark>, fillColor: Color) {
+                    for (mark in marks) {
+                        val p = camera.project(mark.point)
+                        val pt = Offset(p.x, p.y)
+                        val depthFactor = ((1f - p.depth) * 0.5f).coerceIn(0f, 1f)
+                        val alpha = (0.58f + 0.42f * depthFactor) * alphaScale
+                        drawCircle(color = COMPASS_TICK_OUTLINE.copy(alpha = alpha), radius = hourDotOutlineRadiusPx, center = pt)
+                        drawCircle(color = fillColor.copy(alpha = alpha), radius = hourDotRadiusPx, center = pt)
+
+                        val layout = hourlyLayouts[mark.hour] ?: continue
+                        val labelCenter = Offset(pt.x, pt.y - hourDotOutlineRadiusPx - hourLabelGapPx - layout.size.height * 0.5f)
+                        val collides = placedLabelCenters.any { prev ->
+                            hypot(prev.x - labelCenter.x, prev.y - labelCenter.y) < minLabelDistPx
+                        }
+                        if (!collides) {
+                            placedLabelCenters.add(labelCenter)
+                            val topLeft = Offset(
+                                x = pt.x - layout.size.width / 2f,
+                                y = pt.y - hourDotOutlineRadiusPx - hourLabelGapPx - layout.size.height,
+                            )
+                            drawText(
+                                textLayoutResult = layout,
+                                color = COMPASS_TICK_OUTLINE.copy(alpha = alpha),
+                                topLeft = topLeft,
+                                drawStyle = outlineStroke,
+                            )
+                            drawText(
+                                textLayoutResult = layout,
+                                color = fillColor.copy(alpha = alpha),
+                                topLeft = topLeft,
+                                drawStyle = Fill,
+                            )
+                        }
+                    }
+                }
+
+                moonTrajectory?.let { draw3DHourlyMarks(it.hourlyMarks, COMPASS_MOON_TICK_FILL) }
+                sunTrajectory?.let { draw3DHourlyMarks(it.hourlyMarks, COMPASS_SUN_TICK_FILL) }
+            }
+
+            // Render back-to-front relative to the horizon plane so views from above, horizon, and below look naturally 3D
+            if (activePitchDeg >= 0f) {
+                drawBelowHorizonHemisphere(inFront = false)
+                drawHorizonPlane()
+                drawAboveHorizonHemisphere(inFront = true)
+            } else {
+                drawAboveHorizonHemisphere(inFront = false)
+                drawHorizonPlane()
+                drawBelowHorizonHemisphere(inFront = true)
+            }
+
+            // Current Sun & Moon Icons sorted back-to-front by 3D depth
             fun DrawScope.draw3DBodyIcon(
                 proj: ProjectedPoint3D,
                 isAbove: Boolean,

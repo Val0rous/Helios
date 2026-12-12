@@ -180,7 +180,7 @@ internal fun rememberCompassSensorState(
                 state.hasReceivedReading = true
             } else {
                 val azAlpha = 0.18f
-                val pitchAlpha = 0.14f
+                val pitchAlpha = 0.18f
                 val arQuatAlpha = 0.24f
                 smoothedQuat = ArSkyMath.slerp(smoothedQuat, targetQuat, arQuatAlpha)
                 state.rotationMatrix = ArSkyMath.quaternionToRotationMatrix(smoothedQuat)
