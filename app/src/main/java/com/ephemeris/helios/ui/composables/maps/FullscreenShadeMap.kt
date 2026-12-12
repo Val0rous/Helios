@@ -62,7 +62,8 @@ import com.mapbox.maps.extension.style.expressions.generated.Expression.Companio
 import com.mapbox.maps.extension.style.expressions.generated.Expression.Companion.get
 import com.mapbox.maps.extension.style.expressions.generated.Expression.Companion.literal
 import com.mapbox.maps.extension.style.layers.addLayer
-import com.mapbox.maps.extension.style.layers.generated.fillExtrusionLayer
+import com.mapbox.maps.extension.style.layers.customLayer
+import com.mapbox.maps.extension.style.layers.generated.fillLayer
 import com.mapbox.maps.extension.style.layers.generated.hillshadeLayer
 import com.mapbox.maps.extension.style.layers.generated.rasterLayer
 import com.mapbox.maps.extension.style.layers.properties.generated.ProjectionName
@@ -105,9 +106,11 @@ private const val TERRAIN_SHADOW_SOURCE_ID = "helios-terrain-shadow-source"
 private const val TERRAIN_SHADOW_LAYER_ID = "helios-terrain-shadow-layer"
 private const val BUILDING_SHADOW_SOURCE_ID = "helios-building-shadow-source"
 private const val BUILDING_SHADOW_LAYER_ID = "helios-building-shadow-layer"
+private const val BUILDING_SOURCE_KEEPALIVE_LAYER_ID = "helios-building-source-keepalive"
 private const val BUILDINGS_LAYER_ID = "3d-buildings"
 private const val AMBIENT_LIGHT_ID = "helios-ambient"
 private const val DIRECTIONAL_LIGHT_ID = "helios-sun"
+private const val TERRAIN_EXAGGERATION = 1.2
 
 @OptIn(MapboxExperimental::class)
 @Suppress("MapboxMapComposable")
@@ -207,6 +210,12 @@ fun FullscreenShadeMap(
     val engineScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     val terrainShadowProvider = remember(appCacheDir) { TerrainShadowTileProvider.getShared(appCacheDir) }
     val buildingShadowRenderer = remember { BuildingShadowRenderer() }
+    val buildingShadowLayerHost = remember(terrainShadowProvider) {
+        MapboxBuildingShadowLayerHost(
+            terrainShadowProvider = terrainShadowProvider,
+            terrainExaggeration = TERRAIN_EXAGGERATION,
+        )
+    }
     val activeTerrainTiles = remember { ConcurrentHashMap<CanonicalTileID, CustomRasterSourceTileStatus>() }
     val pendingTileJobs = remember { ConcurrentHashMap<CanonicalTileID, Job>() }
 
@@ -331,12 +340,21 @@ fun FullscreenShadeMap(
                 cachedBuildings = emptyList()
                 cachedBuildingBounds = null
                 buildingsVersion++
+                buildingShadowLayerHost.updateBuildings(
+                    buildings = emptyList(),
+                    originLng = cam.center.longitude(),
+                    originLat = cam.center.latitude(),
+                    version = buildingsVersion.toLong(),
+                )
+                mapView.mapboxMap.triggerRepaint()
             }
             return
         }
+        val originLng = cam.center.longitude()
+        val originLat = cam.center.latitude()
         val bounds = BuildingShadowMath.computeShadowOverlayBounds(
-            centerLng = cam.center.longitude(),
-            centerLat = cam.center.latitude(),
+            centerLng = originLng,
+            centerLat = originLat,
             zoom = cam.zoom,
         )
         queryBuildingsCancelable?.cancel()
@@ -354,6 +372,13 @@ fun FullscreenShadeMap(
                     cachedBuildings = parsed
                     cachedBuildingBounds = bounds
                     buildingsVersion++
+                    buildingShadowLayerHost.updateBuildings(
+                        buildings = parsed,
+                        originLng = originLng,
+                        originLat = originLat,
+                        version = buildingsVersion.toLong(),
+                    )
+                    mapView.mapboxMap.triggerRepaint()
                 }
             }
         }
@@ -369,8 +394,10 @@ fun FullscreenShadeMap(
         val lighting = ShadeMapLighting.evaluate(solar.altitude)
         val cameraZoom = mapView.mapboxMap.cameraState.zoom
 
-        // 1. Apply continuous sky + sun lighting (smooth grazing illumination all the way to horizon)
+        // 1. Apply continuous sky + sun lighting & update 3D shadow-mapped building layer uniforms
         applyLightingToStyle(style, solar, lighting, cameraZoom)
+        buildingShadowLayerHost.updateLighting(solar, lighting)
+        mapView.mapboxMap.triggerRepaint()
 
         // 2. Render unified building cast shadows across all daytime altitudes onto ImageSource beneath 3d-buildings
         val showCustomBuildingShadows =
@@ -385,6 +412,10 @@ fun FullscreenShadeMap(
                     sunAzimuthDeg = solar.azimuth,
                     sunAltitudeDeg = solar.altitude,
                     shadowColorArgb = lighting.buildingShadowColor.toArgb(),
+                    elevationSampler = { lng, lat ->
+                        mapView.mapboxMap.getElevation(Point.fromLngLat(lng, lat))
+                            ?: terrainShadowProvider.sampleCachedElevationMeters(lng, lat)?.times(TERRAIN_EXAGGERATION)
+                    },
                 )
                 style.getSourceAs<ImageSource>(BUILDING_SHADOW_SOURCE_ID)?.let { source ->
                     source.coordinates(bounds.toImageSourceCoordinates())
@@ -440,6 +471,7 @@ fun FullscreenShadeMap(
                     style.setStyleCustomRasterSourceTileData(TERRAIN_SHADOW_SOURCE_ID, tileData)
                     lastTerrainSunAz = solar.azimuth
                     lastTerrainSunAlt = solar.altitude
+                    mapView.mapboxMap.triggerRepaint()
                 }
             } else {
                 // Cold load / new sun quadrant: stream each tile progressively as soon as it finishes
@@ -457,6 +489,7 @@ fun FullscreenShadeMap(
                                     TERRAIN_SHADOW_SOURCE_ID,
                                     listOf(CustomRasterSourceTileData(tileId, image)),
                                 )
+                                mapView.mapboxMap.triggerRepaint()
                             }
                         }
                     }
@@ -542,7 +575,7 @@ fun FullscreenShadeMap(
                     )
                     style.setTerrain(
                         terrain(DEM_SOURCE_ID) {
-                            exaggeration(1.2)
+                            exaggeration(TERRAIN_EXAGGERATION)
                         },
                     )
 
@@ -654,21 +687,26 @@ fun FullscreenShadeMap(
                         },
                     )
 
-                    // 5. Opaque 3D Extruded Buildings (opacity = 1.0 avoids two-pass depth Z-fighting on roofs)
+                    // 5. Custom GLES 3.0 shadow-mapped 3D buildings (paints cast shadows directly
+                    //    onto vertical walls, setbacks, roofs, and pitched surfaces; R2/MapLibre-portable).
+                    //    Keep a near-zero-alpha 2D fill layer bound to composite/building from z13.5+
+                    //    so Mapbox always decodes extruded building features for querySourceFeatures.
+                    if (style.styleLayerExists(BUILDING_SOURCE_KEEPALIVE_LAYER_ID)) {
+                        style.removeStyleLayer(BUILDING_SOURCE_KEEPALIVE_LAYER_ID)
+                    }
+                    style.addLayer(
+                        fillLayer(BUILDING_SOURCE_KEEPALIVE_LAYER_ID, "composite") {
+                            sourceLayer("building")
+                            filter(eq(get("extrude"), literal("true")))
+                            minZoom(BuildingShadowMath.MIN_ZOOM_FOR_BUILDING_SHADOWS)
+                            fillOpacity(0.001)
+                        },
+                    )
                     if (style.styleLayerExists(BUILDINGS_LAYER_ID)) {
                         style.removeStyleLayer(BUILDINGS_LAYER_ID)
                     }
-                    style.addLayer(
-                        fillExtrusionLayer(BUILDINGS_LAYER_ID, "composite") {
-                            sourceLayer("building")
-                            filter(eq(get("extrude"), literal("true")))
-                            fillExtrusionHeight(get("height"))
-                            fillExtrusionBase(get("min_height"))
-                            fillExtrusionColor(initialLighting.buildingColorHex)
-                            fillExtrusionColorTransition(instantTransition)
-                            fillExtrusionOpacity(1.0)
-                        },
-                    )
+                    buildingShadowLayerHost.updateLighting(initialSolar, initialLighting)
+                    style.addLayer(customLayer(BUILDINGS_LAYER_ID, buildingShadowLayerHost))
 
                     // 6. Initialize named PBR lights ONCE (castShadows = false eliminates Mapbox CSM
                     //    19° terrain patchwork and roof shadow acne; updated in-place via setStyleLightProperty)
@@ -721,14 +759,6 @@ private fun applyLightingToStyle(
         "direction",
         Value.valueOf(listOf(Value.valueOf(solar.azimuth), Value.valueOf(polarAngle))),
     )
-
-    if (style.styleLayerExists(BUILDINGS_LAYER_ID)) {
-        style.setStyleLayerProperty(
-            BUILDINGS_LAYER_ID,
-            "fill-extrusion-color",
-            Value.valueOf(lighting.buildingColorHex),
-        )
-    }
 
     if (style.styleLayerExists(HILLSHADE_LAYER_ID)) {
         style.setStyleLayerProperty(

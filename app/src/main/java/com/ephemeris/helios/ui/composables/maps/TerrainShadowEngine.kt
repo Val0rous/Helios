@@ -23,12 +23,14 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -871,7 +873,79 @@ internal class TerrainShadowEngine(
     // 8 cached 256×256 CoarseHorizonFields ≈ 4 MB RAM — shared across all visible fine tiles
     private val coarseHorizonCache = object : LruCache<CoarseHorizonKey, CoarseHorizonField>(8) {}
     private val inFlightCoarse = ConcurrentHashMap<CoarseHorizonKey, CompletableDeferred<CoarseHorizonField?>>()
+    // 32 cached 128×128 terrain shadow masks ≈ 2 MB RAM — lets 3D building walls darken inside mountain shadows
+    private val shadowMaskCache = object : LruCache<DemTileKey, FloatArray>(32) {}
+    private val shadowVersionCounter = AtomicLong(0L)
     private val emptyTileBytes = ByteArray(tileSize * tileSize * 4)
+
+    val terrainShadowVersion: Long
+        get() = shadowVersionCounter.get()
+
+    /**
+     * Bilinearly samples terrain elevation (meters ASL, unexaggerated) from resident RAM DEM tiles
+     * at the sharpest cached zoom level, or returns `null` if no covering tile is cached yet.
+     */
+    fun sampleCachedElevationMeters(lng: Double, lat: Double): Double? {
+        val clampedLat = lat.coerceIn(-85.05112878, 85.05112878)
+        val normX = ((lng + 180.0) / 360.0).let { it - floor(it) }
+        val rad = Math.toRadians(clampedLat)
+        val normY = ((1.0 - ln(tan(PI / 4.0 + rad / 2.0)) / PI) * 0.5).coerceIn(0.0, 0.9999999)
+
+        for (z in 12 downTo 6) {
+            val n = (1 shl z).toDouble()
+            val tx = floor(normX * n).toInt().coerceIn(0, (1 shl z) - 1)
+            val ty = floor(normY * n).toInt().coerceIn(0, (1 shl z) - 1)
+            val tile = synchronized(demCache) { demCache.get(DemTileKey(z, tx, ty)) } ?: continue
+            val fx = ((normX * n - tx) * tileSize - 0.5).coerceIn(0.0, (tileSize - 1).toDouble())
+            val fy = ((normY * n - ty) * tileSize - 0.5).coerceIn(0.0, (tileSize - 1).toDouble())
+            val x0 = floor(fx).toInt()
+            val y0 = floor(fy).toInt()
+            val x1 = (x0 + 1).coerceAtMost(tileSize - 1)
+            val y1 = (y0 + 1).coerceAtMost(tileSize - 1)
+            val wx = fx - x0
+            val wy = fy - y0
+            val h00 = tile[y0 * tileSize + x0].toDouble()
+            val h10 = tile[y0 * tileSize + x1].toDouble()
+            val h01 = tile[y1 * tileSize + x0].toDouble()
+            val h11 = tile[y1 * tileSize + x1].toDouble()
+            return (h00 * (1.0 - wx) + h10 * wx) * (1.0 - wy) +
+                (h01 * (1.0 - wx) + h11 * wx) * wy
+        }
+        return null
+    }
+
+    /**
+     * Bilinearly samples the latest mountain/terrain cast-shadow intensity (`0f` sunlit .. `1f` shaded)
+     * from resident cached shadow masks at the sharpest available zoom level.
+     */
+    fun sampleCachedTerrainShadow(lng: Double, lat: Double): Float {
+        val clampedLat = lat.coerceIn(-85.05112878, 85.05112878)
+        val normX = ((lng + 180.0) / 360.0).let { it - floor(it) }
+        val rad = Math.toRadians(clampedLat)
+        val normY = ((1.0 - ln(tan(PI / 4.0 + rad / 2.0)) / PI) * 0.5).coerceIn(0.0, 0.9999999)
+
+        for (z in 12 downTo 6) {
+            val n = (1 shl z).toDouble()
+            val tx = floor(normX * n).toInt().coerceIn(0, (1 shl z) - 1)
+            val ty = floor(normY * n).toInt().coerceIn(0, (1 shl z) - 1)
+            val mask = synchronized(shadowMaskCache) { shadowMaskCache.get(DemTileKey(z, tx, ty)) } ?: continue
+            val fx = ((normX * n - tx) * tileSize - 0.5).coerceIn(0.0, (tileSize - 1).toDouble())
+            val fy = ((normY * n - ty) * tileSize - 0.5).coerceIn(0.0, (tileSize - 1).toDouble())
+            val x0 = floor(fx).toInt()
+            val y0 = floor(fy).toInt()
+            val x1 = (x0 + 1).coerceAtMost(tileSize - 1)
+            val y1 = (y0 + 1).coerceAtMost(tileSize - 1)
+            val wx = (fx - x0).toFloat()
+            val wy = (fy - y0).toFloat()
+            val s00 = mask[y0 * tileSize + x0].coerceIn(0f, 1f)
+            val s10 = mask[y0 * tileSize + x1].coerceIn(0f, 1f)
+            val s01 = mask[y1 * tileSize + x0].coerceIn(0f, 1f)
+            val s11 = mask[y1 * tileSize + x1].coerceIn(0f, 1f)
+            return (s00 * (1f - wx) + s10 * wx) * (1f - wy) +
+                (s01 * (1f - wx) + s11 * wx) * wy
+        }
+        return 0f
+    }
 
     /**
      * Returns true if all DEM tiles needed for `(z, x, y)` at `(sunAzimuthDeg, sunAltitudeDeg)`
@@ -996,6 +1070,10 @@ internal class TerrainShadowEngine(
                 applyEarthCurvature = true,
                 coarseSeed = coarseSeed,
             )
+            synchronized(shadowMaskCache) {
+                shadowMaskCache.put(DemTileKey(z, x, y), mask)
+            }
+            shadowVersionCounter.incrementAndGet()
             TerrainShadowMath.encodeMaskToPremultipliedRgba(mask, shadowColorArgb)
         }
     }
@@ -1289,6 +1367,15 @@ internal class TerrainShadowTileProvider(
     private val engine: TerrainShadowEngine,
 ) {
     private val tileSize = TerrainShadowMath.TILE_SIZE
+
+    val terrainShadowVersion: Long
+        get() = engine.terrainShadowVersion
+
+    fun sampleCachedElevationMeters(lng: Double, lat: Double): Double? =
+        engine.sampleCachedElevationMeters(lng, lat)
+
+    fun sampleCachedTerrainShadow(lng: Double, lat: Double): Float =
+        engine.sampleCachedTerrainShadow(lng, lat)
 
     fun isQuadrantWarmInRam(
         tileId: CanonicalTileID,

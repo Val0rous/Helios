@@ -35,6 +35,30 @@ internal data class GeoBounds(
     )
 }
 
+/**
+ * Roof geometry classification supporting flat extrusions (Mapbox composite) as well as OSM /
+ * Overture roof tags (`roof:shape`, `roof:height`, `roof:direction`) for self-hosted R2 planet
+ * PMTiles.
+ */
+internal enum class BuildingRoofShape {
+    FLAT,
+    GABLED,
+    HIPPED,
+    PYRAMIDAL,
+    SKILLION,
+    ;
+
+    companion object {
+        fun fromOsmTag(raw: String?): BuildingRoofShape = when (raw?.trim()?.lowercase()) {
+            "gabled", "gambrel", "half-hipped", "saltbox" -> GABLED
+            "hipped", "mansard" -> HIPPED
+            "pyramidal", "cone", "dome", "onion" -> PYRAMIDAL
+            "skillion", "lean_to", "lean-to" -> SKILLION
+            else -> FLAT
+        }
+    }
+}
+
 internal data class BuildingFootprint(
     val rings: List<List<GeoPoint>>,
     val heightMeters: Double,
@@ -43,6 +67,10 @@ internal data class BuildingFootprint(
     val maxLng: Double,
     val minLat: Double,
     val maxLat: Double,
+    val holesPerRing: List<List<List<GeoPoint>>> = emptyList(),
+    val roofShape: BuildingRoofShape = BuildingRoofShape.FLAT,
+    val roofHeightMeters: Double = 0.0,
+    val roofDirectionDeg: Double? = null,
 )
 
 internal data class ShadowGeoOffset(
@@ -101,7 +129,7 @@ internal object BuildingShadowMath {
         centerLat: Double,
         zoom: Double,
     ): GeoBounds {
-        val halfSpanMeters = (460.0 * 2.0.pow(16.0 - zoom)).coerceIn(180.0, 2_200.0)
+        val halfSpanMeters = (460.0 * 2.0.pow(16.0 - zoom)).coerceIn(75.0, 2_200.0)
         val cosLat = cos(Math.toRadians(centerLat)).coerceAtLeast(0.01)
         val dLat = halfSpanMeters / METERS_PER_DEGREE_LAT
         val dLng = halfSpanMeters / (METERS_PER_DEGREE_LAT * cosLat)
@@ -127,7 +155,7 @@ internal object BuildingShadowMath {
  * `ImageSource` placed directly beneath `"3d-buildings"`.
  */
 internal class BuildingShadowRenderer(
-    private val bitmapSize: Int = 1024,
+    private val bitmapSize: Int = 1536,
 ) {
     private val bitmap: Bitmap = Bitmap.createBitmap(bitmapSize, bitmapSize, Bitmap.Config.ARGB_8888)
     private val canvas: Canvas = Canvas(bitmap)
@@ -147,8 +175,22 @@ internal class BuildingShadowRenderer(
             val minHeight = (feature.getNumberProperty("min_height")?.toDouble() ?: 0.0)
                 .coerceIn(0.0, height - 0.1)
 
-            val rings = extractOuterRings(feature.geometry())
+            val (rings, holesPerRing) = extractRingsWithHoles(feature.geometry())
             if (rings.isEmpty()) continue
+
+            val roofShapeTag = feature.getStringProperty("roof:shape")
+                ?: feature.getStringProperty("roof_shape")
+            val roofShape = BuildingRoofShape.fromOsmTag(roofShapeTag)
+            val rawRoofHeight = (feature.getNumberProperty("roof:height")
+                ?: feature.getNumberProperty("roof_height"))?.toDouble()
+                ?: if (roofShape != BuildingRoofShape.FLAT) {
+                    (height - minHeight).coerceAtLeast(0.0).times(0.28).coerceIn(0.8, 6.0)
+                } else {
+                    0.0
+                }
+            val roofHeight = rawRoofHeight.coerceIn(0.0, ((height - minHeight) * 0.7).coerceAtLeast(0.0))
+            val roofDirection = (feature.getNumberProperty("roof:direction")
+                ?: feature.getNumberProperty("roof_direction"))?.toDouble()
 
             var minLng = Double.POSITIVE_INFINITY
             var maxLng = Double.NEGATIVE_INFINITY
@@ -172,6 +214,10 @@ internal class BuildingShadowRenderer(
                     maxLng = maxLng,
                     minLat = minLat,
                     maxLat = maxLat,
+                    holesPerRing = holesPerRing,
+                    roofShape = roofShape,
+                    roofHeightMeters = roofHeight,
+                    roofDirectionDeg = roofDirection,
                 ),
             )
         }
@@ -181,6 +227,10 @@ internal class BuildingShadowRenderer(
     /**
      * Renders the unified cast shadow silhouette of all [buildings] within [bounds] into the
      * internal reusable [Bitmap] and returns it.
+     *
+     * When [elevationSampler] is provided (returning exaggerated terrain elevation in meters,
+     * matching the 3D building mesh), each building's cast shadow length accounts for local
+     * terrain slope so the ground shadow edge meets neighboring 3D wall shadows seamlessly.
      */
     fun render(
         buildings: List<BuildingFootprint>,
@@ -188,6 +238,7 @@ internal class BuildingShadowRenderer(
         sunAzimuthDeg: Double,
         sunAltitudeDeg: Double,
         shadowColorArgb: Int,
+        elevationSampler: ((lng: Double, lat: Double) -> Double?)? = null,
     ): Bitmap {
         bitmap.eraseColor(Color.TRANSPARENT)
         if (buildings.isEmpty() || sunAltitudeDeg <= ShadeMapLighting.SHADOW_CUTOFF_ALTITUDE_DEG) {
@@ -214,17 +265,39 @@ internal class BuildingShadowRenderer(
             maxShadowMeters = Double.MAX_VALUE,
         )
         val unitLen = unitOffset.lengthMeters.coerceAtLeast(1e-9)
+        val tanAlt = 1.0 / unitLen
         val maxScale = BuildingShadowMath.MAX_SHADOW_LENGTH_METERS / unitLen
 
         fun toX(lng: Double): Float = ((lng - bounds.west) * scaleX).toFloat()
         fun toY(lat: Double): Float = ((northMerc - BuildingShadowMath.latToMercatorY(lat)) * scaleY).toFloat()
 
         for (b in buildings) {
-            val topScale = b.heightMeters.coerceAtMost(maxScale)
+            var slopeFactor = 1.0
+            if (elevationSampler != null) {
+                val cLng = (b.minLng + b.maxLng) * 0.5
+                val cLat = (b.minLat + b.maxLat) * 0.5
+                val baseTop = b.heightMeters.coerceAtMost(maxScale)
+                val flatDist = baseTop * unitLen
+                if (flatDist > 0.5) {
+                    val e0 = elevationSampler(cLng, cLat)
+                    val eTip = if (e0 != null && e0.isFinite()) {
+                        elevationSampler(cLng + unitOffset.dLng * baseTop, cLat + unitOffset.dLat * baseTop)
+                    } else {
+                        null
+                    }
+                    if (e0 != null && eTip != null && e0.isFinite() && eTip.isFinite()) {
+                        val slopeDown = (e0 - eTip) / flatDist
+                        val denom = (tanAlt - slopeDown).coerceAtLeast(tanAlt * 0.35)
+                        slopeFactor = (tanAlt / denom).coerceIn(0.3, 3.0)
+                    }
+                }
+            }
+
+            val topScale = (b.heightMeters * slopeFactor).coerceAtMost(maxScale)
             val topDLng = unitOffset.dLng * topScale
             val topDLat = unitOffset.dLat * topScale
 
-            val baseScale = b.minHeightMeters.coerceAtMost(maxScale)
+            val baseScale = (b.minHeightMeters * slopeFactor).coerceAtMost(maxScale)
             val baseDLng = unitOffset.dLng * baseScale
             val baseDLat = unitOffset.dLat * baseScale
 
@@ -278,18 +351,39 @@ internal class BuildingShadowRenderer(
         }
     }
 
-    private fun extractOuterRings(geometry: com.mapbox.geojson.Geometry?): List<List<GeoPoint>> {
+    private fun extractRingsWithHoles(
+        geometry: com.mapbox.geojson.Geometry?,
+    ): Pair<List<List<GeoPoint>>, List<List<List<GeoPoint>>>> {
         return when (geometry) {
             is Polygon -> {
-                val outer = geometry.coordinates().firstOrNull()?.toGeoPoints()
-                if (outer != null && outer.size >= 3) listOf(outer) else emptyList()
-            }
-            is MultiPolygon -> {
-                geometry.coordinates().mapNotNull { polyRings ->
-                    polyRings.firstOrNull()?.toGeoPoints()?.takeIf { it.size >= 3 }
+                val allRings = geometry.coordinates()
+                val outer = allRings.firstOrNull()?.toGeoPoints()
+                if (outer != null && outer.size >= 3) {
+                    val holes = allRings.drop(1).mapNotNull { ring ->
+                        ring.toGeoPoints().takeIf { it.size >= 3 }
+                    }
+                    listOf(outer) to listOf(holes)
+                } else {
+                    emptyList<List<GeoPoint>>() to emptyList()
                 }
             }
-            else -> emptyList()
+            is MultiPolygon -> {
+                val outers = ArrayList<List<GeoPoint>>()
+                val holesList = ArrayList<List<List<GeoPoint>>>()
+                for (polyRings in geometry.coordinates()) {
+                    val outer = polyRings.firstOrNull()?.toGeoPoints()
+                    if (outer != null && outer.size >= 3) {
+                        outers.add(outer)
+                        holesList.add(
+                            polyRings.drop(1).mapNotNull { ring ->
+                                ring.toGeoPoints().takeIf { it.size >= 3 }
+                            },
+                        )
+                    }
+                }
+                outers to holesList
+            }
+            else -> emptyList<List<GeoPoint>>() to emptyList()
         }
     }
 

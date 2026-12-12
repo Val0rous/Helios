@@ -560,4 +560,306 @@ class ShadeMapShadowEnginesTest {
         assertTrue(at5.dLng > at15.dLng)
         assertEquals(0.0, at5.dLat, 1e-9)
     }
+
+    // --- 3D Building Mesh & Shadow Mapping tests (R2 / MapLibre-portable core) ---
+
+    @Test
+    fun triangulator_handlesConcaveLShapeAndCourtyardHolePreservingArea() {
+        // Concave L-shape: 20×20 square minus 10×10 top-right notch -> exact area = 300 m²
+        val lX = doubleArrayOf(0.0, 20.0, 20.0, 10.0, 10.0, 0.0)
+        val lY = doubleArrayOf(0.0, 0.0, 10.0, 10.0, 20.0, 20.0)
+        val lTris = PolygonTriangulator2D.triangulate(lX, lY)
+        assertEquals(4 * 6, lTris.size) // 6-gon -> 4 triangles
+        assertEquals(300.0, totalTriangleArea(lTris), 1e-4)
+
+        // Square with courtyard hole: 20×20 outer (400 m²) minus 8×8 inner CW hole (64 m²) = 336 m²
+        val sqX = doubleArrayOf(0.0, 20.0, 20.0, 0.0)
+        val sqY = doubleArrayOf(0.0, 0.0, 20.0, 20.0)
+        val holeX = doubleArrayOf(6.0, 6.0, 14.0, 14.0) // CW
+        val holeY = doubleArrayOf(6.0, 14.0, 14.0, 6.0)
+        val courtyardTris = PolygonTriangulator2D.triangulate(sqX, sqY, listOf(holeX), listOf(holeY))
+        assertTrue("Courtyard triangulation must produce triangles", courtyardTris.isNotEmpty())
+        assertEquals(336.0, totalTriangleArea(courtyardTris), 1e-4)
+    }
+
+    @Test
+    fun buildingMeshBuilder_producesOutwardWallNormalsAndSlopedRoofNormals() {
+        val originLng = 12.0407
+        val originLat = 44.2227 // Forlì
+        val footprint = squareBuilding(
+            centerLng = originLng,
+            centerLat = originLat,
+            halfMeters = 10.0,
+            heightMeters = 12.0,
+            roofShape = BuildingRoofShape.GABLED,
+            roofHeightMeters = 4.0,
+        )
+
+        val mesh = BuildingMeshBuilder.build(
+            buildings = listOf(footprint),
+            originLng = originLng,
+            originLat = originLat,
+            elevationSampler = TerrainElevationSampler { _, _ -> 34.0 },
+        )
+        assertFalse("Mesh must not be empty", mesh.isEmpty)
+        assertEquals(34.0, mesh.originZ, 1e-4)
+        assertEquals(1f, mesh.resolvedElevationRatio, 1e-6f)
+
+        var horizontalWallVerts = 0
+        var slopedRoofVerts = 0
+        val v = mesh.vertices
+        for (i in 0 until mesh.vertexCount) {
+            val base = i * BuildingMesh3D.STRIDE_FLOATS
+            val nx = v[base + 3]
+            val ny = v[base + 4]
+            val nz = v[base + 5]
+            val isRoof = v[base + 7]
+            val nLen = kotlin.math.sqrt(nx * nx + ny * ny + nz * nz)
+            assertEquals("Every normal must be unit length", 1f, nLen, 1e-3f)
+            if (isRoof < 0.5f && abs(nz) < 1e-3f) {
+                horizontalWallVerts++
+            }
+            if (isRoof > 0.5f && nz > 0.1f && nz < 0.99f) {
+                slopedRoofVerts++
+            }
+        }
+        assertTrue("Expected vertical wall vertices", horizontalWallVerts >= 24)
+        assertTrue("Expected diagonal gabled roof vertices with tilted normals", slopedRoofVerts >= 12)
+    }
+
+    @Test
+    fun buildingMeshBuilder_addsHillsideSkirtWithoutFloatingOnSlopedTerrain() {
+        val originLng = 11.35
+        val originLat = 46.50
+        val footprint = squareBuilding(
+            centerLng = originLng,
+            centerLat = originLat,
+            halfMeters = 10.0,
+            heightMeters = 10.0,
+        )
+        // Steep terrain rising +8m across the building footprint (center at 108m, downhill at 100m)
+        val mesh = BuildingMeshBuilder.build(
+            buildings = listOf(footprint),
+            originLng = originLng,
+            originLat = originLat,
+            elevationSampler = TerrainElevationSampler { lng, _ ->
+                if (lng >= originLng) 108.0 else 100.0
+            },
+        )
+        // Roof sits at centerGround + height (108 + 10 - originZ), foundation extends below min ground (100 - 3.5 - originZ)
+        assertTrue("Roof must reach centerGround + height", mesh.maxZ >= (118.0 - mesh.originZ - 0.1).toFloat())
+        assertTrue("Foundation skirt must extend below minGround", mesh.minZ <= (96.6 - mesh.originZ).toFloat())
+    }
+
+    @Test
+    fun buildingMeshBuilder_anchorsRoofToCenterGroundSoCornerBumpsDoNotInflateHeight() {
+        val originLng = 11.35
+        val originLat = 46.50
+        val footprint = squareBuilding(
+            centerLng = originLng,
+            centerLat = originLat,
+            halfMeters = 10.0,
+            heightMeters = 10.0,
+        )
+        // Mild +1.5m DEM bump on one side while footprint center is at 100m
+        val mesh = BuildingMeshBuilder.build(
+            buildings = listOf(footprint),
+            originLng = originLng,
+            originLat = originLat,
+            elevationSampler = TerrainElevationSampler { lng, _ ->
+                if (lng > originLng + 1e-5) 101.5 else 100.0
+            },
+        )
+        // Roof stays anchored at centerGround + 10m (110m), not inflated to 111.5m
+        assertEquals(10.0f, mesh.maxZ, 0.05f)
+    }
+
+    @Test
+    fun mercatorModelMatrix_mapsLocalVerticesToExactWorldPixelsAtHighZoom() {
+        val originLng = 12.0407
+        val originLat = 44.2227
+        val testLng = 12.0462
+        val testLat = 44.2281
+        val zoom = 18.0
+
+        val (localX, localY) = ShadowProjectionMath.geoToLocalMeters(testLng, testLat, originLng, originLat)
+        val model = ShadowProjectionMath.computeMercatorModelMatrix(
+            originLng = originLng,
+            originLat = originLat,
+            originZ = 120.0,
+            cameraLat = originLat,
+            zoom = zoom,
+        )
+
+        // Transform local (localX, localY, 15.0) through model matrix
+        val worldX = model[0] * localX + model[4] * localY + model[8] * 15.0 + model[12]
+        val worldY = model[1] * localX + model[5] * localY + model[9] * 15.0 + model[13]
+        val worldZ = model[2] * localX + model[6] * localY + model[10] * 15.0 + model[14]
+
+        val worldSize = 512.0 * Math.pow(2.0, zoom)
+        val expectedWorldX = BuildingMeshBuilder.lngToNormMercatorX(testLng) * worldSize
+        val expectedWorldY = BuildingMeshBuilder.latToNormMercatorY(testLat) * worldSize
+
+        assertEquals(expectedWorldX, worldX, 1e-4)
+        assertEquals(expectedWorldY, worldY, 1e-4)
+        assertEquals(135.0, worldZ, 1e-6)
+    }
+
+    @Test
+    fun sunLightProjection_castsUpwindBuildingOntoDownwindNeighborWallAcrossAltitudes() {
+        // Tall building (25m) 15m EAST of a shorter neighbor (15m)
+        val originLng = 12.0407
+        val originLat = 44.2227
+        val metersPerDegLng = BuildingShadowMath.METERS_PER_DEGREE_LAT * kotlin.math.cos(Math.toRadians(originLat))
+        val eastCaster = squareBuilding(
+            centerLng = originLng + 15.0 / metersPerDegLng,
+            centerLat = originLat,
+            halfMeters = 5.0,
+            heightMeters = 25.0,
+        )
+        val westReceiver = squareBuilding(
+            centerLng = originLng - 5.0 / metersPerDegLng,
+            centerLat = originLat,
+            halfMeters = 5.0,
+            heightMeters = 15.0,
+        )
+        val mesh = BuildingMeshBuilder.build(
+            buildings = listOf(eastCaster, westReceiver),
+            originLng = originLng,
+            originLat = originLat,
+            elevationSampler = TerrainElevationSampler { _, _ -> 0.0 },
+        )
+
+        // Test both mid-morning (35°) and low grazing sun (3°) from due East (90°)
+        for (sunAlt in listOf(35.0, 3.0)) {
+            val proj = ShadowProjectionMath.computeSunLightVP(
+                mesh = mesh,
+                cameraLocalX = 0.0,
+                cameraLocalY = 0.0,
+                cameraZoom = 16.0,
+                sunAzimuthDeg = 90.0,
+                sunAltitudeDeg = sunAlt,
+                shadowMapSize = 2048,
+            )
+
+            // Sun ray traveling WEST from caster top (x=10, y=0, z=25) hits westReceiver's east wall (x=0, y=0)
+            // at height zWall = 25 - 10 * tan(sunAlt)
+            val wallHitZ = (25.0 - 10.0 * tan(Math.toRadians(sunAlt))).toFloat()
+            val casterNdc = transformPoint(proj.lightVP, 10f, 0f, 25f)
+            val wallNdc = transformPoint(proj.lightVP, 0f, 0f, wallHitZ)
+
+            // Same light-space XY texel, and caster depth MUST be strictly smaller (closer to sun) than wall depth
+            assertEquals("Caster & wall hit must align in light-space X at alt=$sunAlt", casterNdc[0], wallNdc[0], 1e-3f)
+            assertEquals("Caster & wall hit must align in light-space Y at alt=$sunAlt", casterNdc[1], wallNdc[1], 1e-3f)
+            assertTrue(
+                "Caster depth (${casterNdc[2]}) must be closer to sun than neighbor wall (${wallNdc[2]}) at alt=$sunAlt",
+                casterNdc[2] < wallNdc[2],
+            )
+            assertTrue("Wall hit must lie inside shadow frustum NDC [-1, 1]", wallNdc[0] in -1f..1f && wallNdc[1] in -1f..1f && wallNdc[2] in -1f..1f)
+        }
+    }
+
+    @Test
+    fun sunLightProjection_tightensFrustumAtHighZoomAndMaximizesVerticalWallResolution() {
+        val originLng = 12.0407
+        val originLat = 44.2227
+        val metersPerDegLng = BuildingShadowMath.METERS_PER_DEGREE_LAT * kotlin.math.cos(Math.toRadians(originLat))
+        // Spread buildings across a 400m neighborhood
+        val buildings = listOf(-180.0, 0.0, 180.0).map { dx ->
+            squareBuilding(
+                centerLng = originLng + dx / metersPerDegLng,
+                centerLat = originLat,
+                halfMeters = 10.0,
+                heightMeters = 12.0,
+            )
+        }
+        val mesh = BuildingMeshBuilder.build(
+            buildings = buildings,
+            originLng = originLng,
+            originLat = originLat,
+            elevationSampler = TerrainElevationSampler { _, _ -> 0.0 },
+        )
+
+        val projZ16 = ShadowProjectionMath.computeSunLightVP(
+            mesh = mesh,
+            cameraLocalX = 0.0,
+            cameraLocalY = 0.0,
+            cameraZoom = 16.0,
+            sunAzimuthDeg = 90.0,
+            sunAltitudeDeg = 15.0,
+            shadowMapSize = 4096,
+        )
+        val projZ185 = ShadowProjectionMath.computeSunLightVP(
+            mesh = mesh,
+            cameraLocalX = 0.0,
+            cameraLocalY = 0.0,
+            cameraZoom = 18.5,
+            sunAzimuthDeg = 90.0,
+            sunAltitudeDeg = 15.0,
+            shadowMapSize = 4096,
+        )
+
+        assertTrue(
+            "High zoom shadow texels (${projZ185.texelSizeMeters}m) must be < 5cm and much sharper than z16 (${projZ16.texelSizeMeters}m)",
+            projZ185.texelSizeMeters < 0.05f && projZ185.texelSizeMeters < projZ16.texelSizeMeters * 0.4f,
+        )
+        // Non-square frustum gives a 10m vertical wall a large vertical NDC span at 15° sun
+        val baseNdc = transformPoint(projZ185.lightVP, 0f, 0f, 0f)
+        val topNdc = transformPoint(projZ185.lightVP, 0f, 0f, 10f)
+        val wallVerticalTexels = abs(topNdc[1] - baseNdc[1]) * 0.5f * 4096f
+        assertTrue("10m wall should span > 400 vertical shadow texels at z18.5 (got $wallVerticalTexels)", wallVerticalTexels > 400f)
+    }
+
+    private fun squareBuilding(
+        centerLng: Double,
+        centerLat: Double,
+        halfMeters: Double,
+        heightMeters: Double,
+        roofShape: BuildingRoofShape = BuildingRoofShape.FLAT,
+        roofHeightMeters: Double = 0.0,
+    ): BuildingFootprint {
+        val dLat = halfMeters / BuildingShadowMath.METERS_PER_DEGREE_LAT
+        val dLng = halfMeters / (BuildingShadowMath.METERS_PER_DEGREE_LAT * kotlin.math.cos(Math.toRadians(centerLat)))
+        val ring = listOf(
+            GeoPoint(centerLng - dLng, centerLat - dLat),
+            GeoPoint(centerLng + dLng, centerLat - dLat),
+            GeoPoint(centerLng + dLng, centerLat + dLat),
+            GeoPoint(centerLng - dLng, centerLat + dLat),
+        )
+        return BuildingFootprint(
+            rings = listOf(ring),
+            heightMeters = heightMeters,
+            minHeightMeters = 0.0,
+            minLng = centerLng - dLng,
+            maxLng = centerLng + dLng,
+            minLat = centerLat - dLat,
+            maxLat = centerLat + dLat,
+            roofShape = roofShape,
+            roofHeightMeters = roofHeightMeters,
+        )
+    }
+
+    private fun totalTriangleArea(tris: DoubleArray): Double {
+        var area = 0.0
+        var i = 0
+        while (i + 5 < tris.size) {
+            val ax = tris[i]
+            val ay = tris[i + 1]
+            val bx = tris[i + 2]
+            val by = tris[i + 3]
+            val cx = tris[i + 4]
+            val cy = tris[i + 5]
+            area += 0.5 * abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
+            i += 6
+        }
+        return area
+    }
+
+    private fun transformPoint(m: FloatArray, x: Float, y: Float, z: Float): FloatArray {
+        val ox = m[0] * x + m[4] * y + m[8] * z + m[12]
+        val oy = m[1] * x + m[5] * y + m[9] * z + m[13]
+        val oz = m[2] * x + m[6] * y + m[10] * z + m[14]
+        val ow = m[3] * x + m[7] * y + m[11] * z + m[15]
+        return floatArrayOf(ox / ow, oy / ow, oz / ow)
+    }
 }
