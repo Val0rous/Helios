@@ -298,8 +298,9 @@ internal fun FullscreenArSkyView(
         }
     }
     val meridianArches = remember {
-        listOf(0.0, 90.0, 180.0, 270.0).map { az ->
-            List(19) { step -> Compass3DMath.skyToEnu(az, step * 5.0, 1f) }
+        listOf(0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0).map { az ->
+            val isCardinal = az.toInt() % 90 == 0
+            isCardinal to List(19) { step -> Compass3DMath.skyToEnu(az, step * 5.0, 1f) }
         }
     }
     val compassTicks = remember {
@@ -352,9 +353,17 @@ internal fun FullscreenArSkyView(
     }
 
     val hourlyLayouts = remember(textMeasurer, baseLabelStyle, is24Hour, context) {
-        val style = baseLabelStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        (0..23).associateWith { hour ->
-            textMeasurer.measure(formatHour(hour, is24Hour, context), style)
+        val style = baseLabelStyle.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+        (0..24).associateWith { hour ->
+            textMeasurer.measure(
+                text = formatHour(
+                    hour = hour,
+                    isShortFormat = true,
+                    context = context,
+                    is24HourOverride = is24Hour,
+                ),
+                style = style,
+            )
         }
     }
 
@@ -600,20 +609,25 @@ internal fun FullscreenArSkyView(
                     )
                 }
 
-                // 2a. Solid 3D Sky Dome Grid (15°, 30°, 45°, 60°, 75° altitude rings, cardinal meridians, 90° Zenith)
-                val majorGridColor = Color.White.copy(alpha = 0.28f)
-                val minorGridColor = Color.White.copy(alpha = 0.19f)
-                val meridianColor = Color.White.copy(alpha = 0.16f)
+                // 2a. Solid 3D Sky Dome Grid (15°, 30°, 45°, 60°, 75° altitude rings, N/NE/E/SE/S/SW/W/NW meridians, 90° Zenith)
+                val majorGridColor = Color.White.copy(alpha = 0.22f)
+                val minorGridColor = Color.White.copy(alpha = 0.14f)
+                val cardinalMeridianColor = Color.White.copy(alpha = 0.15f)
+                val intercardinalMeridianColor = Color.White.copy(alpha = 0.10f)
                 for ((altDeg, ringPoints) in altitudeGuideRings) {
                     val isMajor = altDeg == 30.0 || altDeg == 60.0
                     drawPolyline(
                         points = ringPoints,
                         color = if (isMajor) majorGridColor else minorGridColor,
-                        strokeWidthPx = if (isMajor) 1.15.dp.toPx() else 0.9.dp.toPx(),
+                        strokeWidthPx = if (isMajor) 1.05.dp.toPx() else 0.85.dp.toPx(),
                     )
                 }
-                for (arch in meridianArches) {
-                    drawPolyline(arch, meridianColor, 1.dp.toPx())
+                for ((isCardinal, arch) in meridianArches) {
+                    drawPolyline(
+                        points = arch,
+                        color = if (isCardinal) cardinalMeridianColor else intercardinalMeridianColor,
+                        strokeWidthPx = if (isCardinal) 0.95.dp.toPx() else 0.8.dp.toPx(),
+                    )
                 }
 
                 // Altitude labels (15°, 30°, 45°, 60°, 75°) at every 45° azimuth so guides stay labeled in any direction

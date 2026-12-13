@@ -93,12 +93,14 @@ import com.ephemeris.helios.utils.formatHour
 import com.ephemeris.helios.utils.location.Coordinates
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 // Colors matching FullscreenAzimuthMap so Maps & 3D Compass share one visual language
 private val COMPASS_SUNRISE_COLOR = Color(0xFFFFB300)
@@ -333,11 +335,19 @@ internal fun FullscreenCompass3D(
 
     val hourlyLayouts = remember(textMeasurer, baseLabelStyle, is24Hour, context) {
         val style = baseLabelStyle.copy(
-            fontSize = 10.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
         )
-        (0..23).associateWith { hour ->
-            textMeasurer.measure(formatHour(hour, is24Hour, context), style)
+        (0..24).associateWith { hour ->
+            textMeasurer.measure(
+                text = formatHour(
+                    hour = hour,
+                    isShortFormat = true,
+                    context = context,
+                    is24HourOverride = is24Hour,
+                ),
+                style = style,
+            )
         }
     }
 
@@ -364,7 +374,7 @@ internal fun FullscreenCompass3D(
         applyMoonTilt = true,
     )
 
-    val altitudeRingDotEffect = remember { PathEffect.dashPathEffect(floatArrayOf(2f, 8f), 0f) }
+    val belowOrbitDotEffect = remember { PathEffect.dashPathEffect(floatArrayOf(2.5f, 9f), 0f) }
     val reusablePath = remember { Path() }
     val bandPath = remember { Path() }
 
@@ -456,6 +466,7 @@ internal fun FullscreenCompass3D(
                 points: List<Vec3>,
                 color: Color,
                 strokeWidth: Float,
+                pathEffect: PathEffect? = null,
                 close: Boolean = false,
             ) {
                 if (points.size < 2) return
@@ -472,6 +483,7 @@ internal fun FullscreenCompass3D(
                         width = strokeWidth,
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round,
+                        pathEffect = pathEffect,
                     ),
                 )
             }
@@ -488,12 +500,7 @@ internal fun FullscreenCompass3D(
                 drawPath(path = reusablePath, color = color, style = Stroke(width = strokeWidth))
             }
 
-            fun drawAltitudeRing(
-                altitudeDeg: Double,
-                color: Color,
-                strokeWidth: Float,
-                pathEffect: PathEffect? = null,
-            ) {
+            fun drawAltitudeRing(altitudeDeg: Double, color: Color, strokeWidth: Float) {
                 reusablePath.reset()
                 val steps = 96
                 for (i in 0..steps) {
@@ -505,11 +512,7 @@ internal fun FullscreenCompass3D(
                 drawPath(
                     path = reusablePath,
                     color = color,
-                    style = Stroke(
-                        width = strokeWidth,
-                        cap = if (pathEffect != null) StrokeCap.Round else StrokeCap.Butt,
-                        pathEffect = pathEffect,
-                    ),
+                    style = Stroke(width = strokeWidth),
                 )
             }
 
@@ -524,6 +527,105 @@ internal fun FullscreenCompass3D(
                     if (i == 0) reusablePath.moveTo(p.x, p.y) else reusablePath.lineTo(p.x, p.y)
                 }
                 drawPath(path = reusablePath, color = color, style = Stroke(width = strokeWidth))
+            }
+
+            fun drawLowerMeridianArch(azimuthStartDeg: Double, color: Color, strokeWidth: Float) {
+                reusablePath.reset()
+                val steps = 60
+                for (i in 0..steps) {
+                    val t = i.toDouble() / steps
+                    val alt = if (t <= 0.5) -(t * 180.0) else -((1.0 - t) * 180.0)
+                    val az = if (t <= 0.5) azimuthStartDeg else (azimuthStartDeg + 180.0) % 360.0
+                    val p = camera.projectSky(az, alt, 1f)
+                    if (i == 0) reusablePath.moveTo(p.x, p.y) else reusablePath.lineTo(p.x, p.y)
+                }
+                drawPath(path = reusablePath, color = color, style = Stroke(width = strokeWidth))
+            }
+
+            // Analytical perspective silhouette fill for the lower hemisphere (z <= 0) so below-horizon space reads distinctly dimmer
+            fun drawLowerDomeTint(color: Color) {
+                val yawRad = Math.toRadians(activeYawDeg.toDouble())
+                val pitchRad = Math.toRadians(
+                    activePitchDeg.coerceIn(Compass3DMath.MIN_CAMERA_PITCH_DEG, Compass3DMath.MAX_CAMERA_PITCH_DEG).toDouble(),
+                )
+                val sinY = sin(yawRad).toFloat()
+                val cosY = cos(yawRad).toFloat()
+                val sinP = sin(pitchRad).toFloat()
+                val cosP = cos(pitchRad).toFloat()
+
+                val rx = cosY
+                val ry = -sinY
+                val ux = sinY * sinP
+                val uy = cosY * sinP
+                val uz = cosP
+                val lx = sinY * cosP
+                val ly = cosY * cosP
+                val lz = -sinP
+
+                val d = Compass3DMath.DEFAULT_CAMERA_DISTANCE
+                val cDist = 1f / d
+                val rLimb = sqrt(1f - cDist * cDist)
+
+                fun limbPoint(theta: Double): Vec3 {
+                    val c = cos(theta).toFloat()
+                    val s = sin(theta).toFloat()
+                    return Vec3(
+                        x = -cDist * lx + rLimb * (c * rx + s * ux),
+                        y = -cDist * ly + rLimb * (c * ry + s * uy),
+                        z = -cDist * lz + rLimb * (s * uz),
+                    )
+                }
+
+                reusablePath.reset()
+                val sinThreshold = if (cosP < 1e-4f) {
+                    if (sinP > 0f) -2f else 2f
+                } else {
+                    -sinP / (d * rLimb * cosP)
+                }
+
+                when {
+                    sinThreshold <= -1f -> return // Completely hidden behind horizon ground disk at pure top-down
+                    sinThreshold >= 1f -> {
+                        val steps = 96
+                        for (i in 0..steps) {
+                            val p = camera.project(limbPoint(i * (2.0 * PI / steps)))
+                            if (i == 0) reusablePath.moveTo(p.x, p.y) else reusablePath.lineTo(p.x, p.y)
+                        }
+                        reusablePath.close()
+                    }
+                    else -> {
+                        val alphaRad = asin(sinThreshold.toDouble())
+                        val thetaStart = PI - alphaRad
+                        val thetaEnd = 2.0 * PI + alphaRad
+                        val limbSteps = 64
+                        for (i in 0..limbSteps) {
+                            val theta = thetaStart + (thetaEnd - thetaStart) * (i.toDouble() / limbSteps)
+                            val p = camera.project(limbPoint(theta))
+                            if (i == 0) reusablePath.moveTo(p.x, p.y) else reusablePath.lineTo(p.x, p.y)
+                        }
+
+                        val pRight = limbPoint(thetaEnd)
+                        val pLeft = limbPoint(thetaStart)
+                        val azRight = Compass3DMath.normalizeDegrees(Math.toDegrees(atan2(pRight.x.toDouble(), pRight.y.toDouble())))
+                        val azLeft = Compass3DMath.normalizeDegrees(Math.toDegrees(atan2(pLeft.x.toDouble(), pLeft.y.toDouble())))
+
+                        // Close along front horizon arc (clockwise via yaw+180°) when above horizon,
+                        // or back horizon arc (counter-clockwise via yaw) when viewing from below.
+                        val sweepDeg = if (activePitchDeg >= 0f) {
+                            Compass3DMath.normalizeDegrees(azLeft - azRight)
+                        } else {
+                            -Compass3DMath.normalizeDegrees(azRight - azLeft)
+                        }
+                        val horizonSteps = 48
+                        for (i in 1..horizonSteps) {
+                            val az = Compass3DMath.normalizeDegrees(azRight + sweepDeg * (i.toDouble() / horizonSteps))
+                            val p = camera.projectSky(az, 0.0, 1f)
+                            reusablePath.lineTo(p.x, p.y)
+                        }
+                        reusablePath.close()
+                    }
+                }
+                drawPath(path = reusablePath, color = color, style = Fill)
             }
 
             fun drawDepthCuedArc(
@@ -565,23 +667,48 @@ internal fun FullscreenCompass3D(
             val moonsetEnd = lunarEvents.moonsetAzimuth?.let { camera.projectSky(it, 0.0, 1f) }
 
             fun drawBelowHorizonHemisphere(inFront: Boolean) {
-                val subGridAlpha = if (inFront) 0.14f else 0.08f
-                val subGridColor = if (isDarkTheme) {
-                    Color.White.copy(alpha = subGridAlpha)
+                // Dim shaded area over the lower hemisphere so below-horizon reads clearly darker than the upper sky dome
+                val lowerDomeTint = if (isDarkTheme) {
+                    Color.Black.copy(alpha = if (inFront) 0.28f else 0.22f)
                 } else {
-                    Color(0xFF1F2937).copy(alpha = subGridAlpha)
+                    Color(0xFF0F172A).copy(alpha = if (inFront) 0.16f else 0.12f)
                 }
-                drawAltitudeRing(-30.0, subGridColor, 1.dp.toPx())
-                drawAltitudeRing(-60.0, subGridColor, 1.dp.toPx())
+                drawLowerDomeTint(lowerDomeTint)
 
-                val belowStrokePx = (if (inFront) 2.4.dp else 2.0.dp).toPx()
-                val minAlpha = if (inFront) 0.56f else 0.34f
-                val maxAlpha = if (inFront) 0.90f else 0.54f
-                moonTrajectory?.let {
-                    drawDepthCuedArc(it.belowSegments, colors.moonPath, belowStrokePx, minAlpha, maxAlpha)
+                // Mirrored lower-hemisphere grid dome (-15°/-30°/-45°/-60°/-75°, N/NE/E/SE meridians, Nadir crosshair) — dimmer, no labels
+                val baseGrid = if (isDarkTheme) Color.White else Color(0xFF1F2937)
+                val dimScale = if (inFront) 0.68f else 0.48f
+                val majorGridColor = baseGrid.copy(alpha = 0.095f * dimScale)
+                val minorGridColor = baseGrid.copy(alpha = 0.065f * dimScale)
+                val cardinalMeridianColor = baseGrid.copy(alpha = 0.09f * dimScale)
+                val intercardinalMeridianColor = baseGrid.copy(alpha = 0.06f * dimScale)
+
+                for (altDeg in listOf(-15.0, -30.0, -45.0, -60.0, -75.0)) {
+                    val isMajor = altDeg == -30.0 || altDeg == -60.0
+                    drawAltitudeRing(
+                        altitudeDeg = altDeg,
+                        color = if (isMajor) majorGridColor else minorGridColor,
+                        strokeWidth = if (isMajor) 0.85.dp.toPx() else 0.7.dp.toPx(),
+                    )
                 }
-                sunTrajectory?.let {
-                    drawDepthCuedArc(it.belowSegments, colors.sunPath, belowStrokePx, minAlpha, maxAlpha)
+                drawLowerMeridianArch(0.0, cardinalMeridianColor, 0.85.dp.toPx())
+                drawLowerMeridianArch(90.0, cardinalMeridianColor, 0.85.dp.toPx())
+                drawLowerMeridianArch(45.0, intercardinalMeridianColor, 0.7.dp.toPx())
+                drawLowerMeridianArch(135.0, intercardinalMeridianColor, 0.7.dp.toPx())
+
+                val pNadir = camera.project(Vec3(0f, 0f, -1f))
+                val nCrossPx = 3.5.dp.toPx()
+                drawLine(baseGrid.copy(alpha = 0.25f * dimScale), Offset(pNadir.x - nCrossPx, pNadir.y), Offset(pNadir.x + nCrossPx, pNadir.y), 1.dp.toPx())
+                drawLine(baseGrid.copy(alpha = 0.25f * dimScale), Offset(pNadir.x, pNadir.y - nCrossPx), Offset(pNadir.x, pNadir.y + nCrossPx), 1.dp.toPx())
+
+                // Dotted Sun & Moon below-horizon orbits
+                val belowStrokePx = (if (inFront) 2.5.dp else 2.0.dp).toPx()
+                val belowAlpha = if (inFront) 0.78f else 0.48f
+                moonTrajectory?.belowSegments?.forEach { seg ->
+                    draw3DPolyline(seg, colors.moonPath.copy(alpha = belowAlpha), belowStrokePx, belowOrbitDotEffect)
+                }
+                sunTrajectory?.belowSegments?.forEach { seg ->
+                    draw3DPolyline(seg, colors.sunPath.copy(alpha = belowAlpha), belowStrokePx, belowOrbitDotEffect)
                 }
             }
 
@@ -813,24 +940,26 @@ internal fun FullscreenCompass3D(
             fun drawAboveHorizonHemisphere(inFront: Boolean) {
                 val alphaScale = if (inFront) 1f else 0.58f
 
-                // 3D Sky Dome Wireframe (dotted 15°/30°/45°/60°/75° altitude rings, solid N-S & E-W Meridians, 90° Zenith)
+                // Subtle solid 3D Sky Dome Wireframe (15°/30°/45°/60°/75° altitude rings, N-S, NE-SW, E-W, SE-NW meridians, 90° Zenith)
                 val baseGrid = if (isDarkTheme) Color.White else Color(0xFF1F2937)
-                val majorGridColor = baseGrid.copy(alpha = 0.24f * alphaScale)
-                val minorGridColor = baseGrid.copy(alpha = 0.16f * alphaScale)
-                val domeMeridianColor = baseGrid.copy(alpha = 0.13f * alphaScale)
+                val majorGridColor = baseGrid.copy(alpha = 0.095f * alphaScale)
+                val minorGridColor = baseGrid.copy(alpha = 0.065f * alphaScale)
+                val cardinalMeridianColor = baseGrid.copy(alpha = 0.09f * alphaScale)
+                val intercardinalMeridianColor = baseGrid.copy(alpha = 0.06f * alphaScale)
                 for (altDeg in listOf(15.0, 30.0, 45.0, 60.0, 75.0)) {
                     val isMajor = altDeg == 30.0 || altDeg == 60.0
                     drawAltitudeRing(
                         altitudeDeg = altDeg,
                         color = if (isMajor) majorGridColor else minorGridColor,
-                        strokeWidth = if (isMajor) 1.3.dp.toPx() else 1.05.dp.toPx(),
-                        pathEffect = altitudeRingDotEffect,
+                        strokeWidth = if (isMajor) 0.9.dp.toPx() else 0.75.dp.toPx(),
                     )
                 }
-                drawMeridianArch(0.0, domeMeridianColor, 1.dp.toPx())
-                drawMeridianArch(90.0, domeMeridianColor, 1.dp.toPx())
+                drawMeridianArch(0.0, cardinalMeridianColor, 0.9.dp.toPx())
+                drawMeridianArch(90.0, cardinalMeridianColor, 0.9.dp.toPx())
+                drawMeridianArch(45.0, intercardinalMeridianColor, 0.75.dp.toPx())
+                drawMeridianArch(135.0, intercardinalMeridianColor, 0.75.dp.toPx())
 
-                // Altitude guide labels at 15°, 30°, 45°, 60°, 75° along the right dome edge + 90°/Z at Zenith
+                // Altitude guide labels at 15°, 30°, 45°, 60°, 75° along the right dome edge + 90° at Zenith
                 val rightAzDeg = Compass3DMath.normalizeDegrees(activeYawDeg + 90f).toDouble()
                 for ((altDeg, layout) in altitudeLabelLayouts) {
                     val pt = camera.projectSky(rightAzDeg, altDeg, 1f)
