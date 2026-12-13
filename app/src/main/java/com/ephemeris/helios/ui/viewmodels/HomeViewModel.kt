@@ -15,6 +15,7 @@ import com.ephemeris.helios.utils.calc.ExposureEngine
 import com.ephemeris.helios.utils.calc.FitzpatrickSkinType
 import com.ephemeris.helios.utils.calc.LiveUpdatesData
 import com.ephemeris.helios.utils.calc.OutdoorActivity
+import com.ephemeris.helios.utils.calc.PhotoAstronomyEngine
 import com.ephemeris.helios.utils.calc.SpfOption
 import com.ephemeris.helios.utils.datastore.AppSettings
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
@@ -26,7 +27,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlin.math.roundToInt
 
 data class HomeUiState(
     val currentTime: ZonedDateTime,
@@ -34,6 +38,7 @@ data class HomeUiState(
     val coordinates: Coordinates,
     val sun: SunUiData,
     val moon: MoonUiData,
+    val photoSummary: HomePhotoSummary,
     val burnEstimate: BurnTimeEstimate,
     val skinType: FitzpatrickSkinType,
     val medMultiplier: Double,
@@ -60,6 +65,16 @@ private data class HomeBurnCacheKey(
     val activity: OutdoorActivity,
 )
 
+private data class HomePhotoAstronomyCacheKey(
+    val date: LocalDate,
+    val zoneId: ZoneId,
+    val latitude: Double,
+    val longitude: Double,
+    val altitude: Double,
+    val useHorizonDip: Boolean,
+    val moonIlluminationBucket: Int,
+)
+
 class HomeViewModel(
     locationRepository: LocationRepository,
     timeRepository: TimeRepository,
@@ -70,6 +85,8 @@ class HomeViewModel(
 
     @Volatile private var cachedBurnKey: HomeBurnCacheKey? = null
     @Volatile private var cachedBurnValue: BurnTimeEstimate? = null
+    @Volatile private var cachedPhotoKey: HomePhotoAstronomyCacheKey? = null
+    @Volatile private var cachedPhotoAstronomy: PhotoAstronomyEngine.DailyPhotoAstronomy? = null
 
     private val ephemerisFlow = combine(
         timeRepository.currentTime,
@@ -116,6 +133,50 @@ class HomeViewModel(
             daily = daily.moon,
         )
 
+        val moonMetrics = live.moon.metrics
+        val illumBucket = (moonMetrics.illuminationPercent / 5.0).roundToInt()
+        val photoKey = HomePhotoAstronomyCacheKey(
+            date = eph.time.toLocalDate(),
+            zoneId = eph.time.zone,
+            latitude = coords.latitude,
+            longitude = coords.longitude,
+            altitude = coords.altitude,
+            useHorizonDip = coords.useHorizonDip,
+            moonIlluminationBucket = illumBucket,
+        )
+        val baseAstronomy = if (photoKey == cachedPhotoKey && cachedPhotoAstronomy != null) {
+            cachedPhotoAstronomy!!
+        } else {
+            PhotoAstronomyEngine.calculateDaily(
+                date = eph.time.toLocalDate(),
+                zoneId = eph.time.zone,
+                coordinates = coords,
+                sunEvents = daily.sun.events,
+                sunChartArrays = daily.sun.chartArrays,
+                moonChartArrays = daily.moon.chartArrays,
+                moonDistanceKm = moonMetrics.distanceKm,
+                moonIlluminationPercent = moonMetrics.illuminationPercent,
+                moonPhase = moonMetrics.phase,
+            ).also {
+                cachedPhotoKey = photoKey
+                cachedPhotoAstronomy = it
+            }
+        }
+        val liveAstronomy = baseAstronomy.copy(
+            moonExtreme = PhotoAstronomyEngine.evaluateMoonExtreme(
+                distanceKm = moonMetrics.distanceKm,
+                illuminationPercent = moonMetrics.illuminationPercent,
+                phase = moonMetrics.phase,
+            ),
+        )
+        val photoSummary = buildHomePhotoSummary(
+            sun = sun,
+            moon = moon,
+            astronomy = liveAstronomy,
+            currentTime = eph.time,
+            atmosphericConditions = effectiveConditions,
+        )
+
         val minuteBucket = eph.time.toEpochSecond() / 60L
         val burnKey = HomeBurnCacheKey(
             minuteEpoch = minuteBucket,
@@ -150,6 +211,7 @@ class HomeViewModel(
             coordinates = coords,
             sun = sun,
             moon = moon,
+            photoSummary = photoSummary,
             burnEstimate = burnEstimate,
             skinType = settings.exposureSkinType,
             medMultiplier = settings.exposureMedMultiplier,

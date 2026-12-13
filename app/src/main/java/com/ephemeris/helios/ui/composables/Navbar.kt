@@ -129,12 +129,6 @@ object NavbarItems {
             filledIcon = R.drawable.ic_planet_filled,
             route = Routes.Space.route,
         ),
-        NavbarItem(
-            label = R.string.photo,
-            icon = R.drawable.ic_photo_camera,
-            filledIcon = R.drawable.ic_photo_camera_filled,
-            route = Routes.Photo.route,
-        ),
     )
 }
 

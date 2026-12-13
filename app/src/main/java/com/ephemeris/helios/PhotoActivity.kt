@@ -1,0 +1,270 @@
+package com.ephemeris.helios
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ephemeris.helios.ui.composables.ExposureTimerBar
+import com.ephemeris.helios.ui.composables.HeliosBottomDock
+import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
+import com.ephemeris.helios.ui.composables.SettingsBottomSheet
+import com.ephemeris.helios.ui.composables.TopBar
+import com.ephemeris.helios.ui.screens.Photo
+import com.ephemeris.helios.ui.theme.HeliosTheme
+import com.ephemeris.helios.ui.viewmodels.MainViewModel
+import com.ephemeris.helios.utils.LocalIs24HourFormat
+import com.ephemeris.helios.utils.LocationPermissionWrapper
+import com.ephemeris.helios.utils.charts.LocalTrajectoryCenterMode
+import org.koin.androidx.viewmodel.ext.android.viewModel
+
+class PhotoActivity : ComponentActivity() {
+    private val vm: MainViewModel by viewModel()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        setContent {
+            val coordinates by vm.coordinates.collectAsStateWithLifecycle()
+            val isDataStoreLoaded by vm.isDataStoreLoaded.collectAsStateWithLifecycle()
+            val locationStatus by vm.locationStatus.collectAsStateWithLifecycle()
+            val isTracking by vm.isContinuousGPSTrackingEnabled.collectAsStateWithLifecycle()
+            val currentTime by vm.currentTime.collectAsStateWithLifecycle()
+            val isAutoUpdateEnabled by vm.isAutoUpdateEnabled.collectAsStateWithLifecycle()
+            val isEphemerisReady by vm.isEphemerisReady.collectAsStateWithLifecycle()
+            val appSettings by vm.appSettings.collectAsStateWithLifecycle()
+            val effectiveAtmosphericConditions by vm.effectiveAtmosphericConditions.collectAsStateWithLifecycle()
+            val weatherState by vm.weatherState.collectAsStateWithLifecycle()
+            val isLiveWeatherApplied by vm.isLiveWeatherApplied.collectAsStateWithLifecycle()
+            val isLiveWeatherPausedByTimeMachine by vm.isLiveWeatherPausedByTimeMachine.collectAsStateWithLifecycle()
+            val liveHourlyCalibration by vm.liveHourlyCalibration.collectAsStateWithLifecycle()
+            val exposureBarState by vm.exposureBarState.collectAsStateWithLifecycle()
+
+            val coordinateFormat = appSettings.coordinateFormat
+            val customTimezoneId = appSettings.customTimezoneId
+            val atmosphericConditions = appSettings.atmosphericConditions
+            val context = LocalContext.current
+            val locale = LocalLocale.current.platformLocale
+            val resolvedUnits = remember(appSettings.unitSystem, appSettings.customUnits, locale) {
+                appSettings.resolvedUnits(locale)
+            }
+            val is24HourFormat = appSettings.timeFormat.is24Hour(context)
+            var showSettingsSheet by remember { mutableStateOf(false) }
+
+            val snackbarHostState = remember { SnackbarHostState() }
+
+            HeliosTheme {
+                var bottomDockHeight by remember { mutableStateOf(0.dp) }
+                CompositionLocalProvider(
+                    LocalIs24HourFormat provides is24HourFormat,
+                    LocalTrajectoryCenterMode provides appSettings.trajectoryCenterMode,
+                    LocalBottomDockHeight provides bottomDockHeight,
+                ) {
+                    LocationPermissionWrapper(
+                        snackbarHostState = snackbarHostState,
+                        onLocationRequestFailed = vm::onLocationRequestFailed,
+                    ) { requestOneOffLocation, startContinuousTracking, stopTracking ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.surfaceContainer),
+                        ) {
+                            Scaffold(
+                                topBar = {
+                                    TopBar(
+                                        currentTime = currentTime,
+                                        coordinates = coordinates,
+                                        locationStatus = locationStatus,
+                                        coordinateFormat = coordinateFormat,
+                                        onToggleCoordinateFormat = vm::toggleCoordinateFormat,
+                                        customTimezoneId = customTimezoneId,
+                                        onSelectCustomTimezone = vm::setCustomTimezoneId,
+                                        onSaveCoordinates = vm::saveCoordinates,
+                                        onLocationClick = {
+                                            vm.onLocationRequestStarted()
+                                            requestOneOffLocation()
+                                        },
+                                        isTracking = isTracking,
+                                        onToggleTracking = { enableTracking ->
+                                            vm.setContinuousTracking(enableTracking)
+                                            if (enableTracking) {
+                                                startContinuousTracking(10000L)
+                                            } else {
+                                                stopTracking()
+                                            }
+                                        },
+                                        atmosphericConditions = atmosphericConditions,
+                                        effectiveAtmosphericConditions = effectiveAtmosphericConditions,
+                                        onAtmosphericConditionsChange = vm::setAtmosphericConditions,
+                                        useLiveWeather = appSettings.useLiveWeather,
+                                        onUseLiveWeatherChange = vm::setUseLiveWeather,
+                                        weatherState = weatherState,
+                                        isLiveWeatherApplied = isLiveWeatherApplied,
+                                        isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
+                                        liveHourlyCalibration = liveHourlyCalibration,
+                                        isAutoUpdateEnabled = isAutoUpdateEnabled,
+                                        onRefreshWeather = vm::refreshWeather,
+                                        resolvedUnits = resolvedUnits,
+                                        onSettingsClick = { showSettingsSheet = true },
+                                        onBackClick = { finish() },
+                                        showLocationButton = false,
+                                    )
+                                },
+                                contentWindowInsets = WindowInsets.safeDrawing.only(
+                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                                ),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            ) { paddingValues ->
+                                if (!isDataStoreLoaded) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(paddingValues),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            CircularProgressIndicator()
+                                            Spacer(modifier = Modifier.height(16.dp))
+                                            Text("Reading saved data...")
+                                        }
+                                    }
+                                    return@Scaffold
+                                }
+
+                                if (coordinates == null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(paddingValues),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            CircularProgressIndicator()
+                                            Spacer(modifier = Modifier.height(16.dp))
+                                            Text("Waiting for GPS location...")
+                                        }
+                                    }
+                                    LaunchedEffect(Unit) {
+                                        requestOneOffLocation()
+                                    }
+                                    return@Scaffold
+                                }
+
+                                if (!isEphemerisReady) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(paddingValues),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            CircularProgressIndicator()
+                                            Spacer(modifier = Modifier.height(16.dp))
+                                            Text("Calculating Ephemeris...")
+                                        }
+                                    }
+                                    return@Scaffold
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(paddingValues),
+                                ) {
+                                    Photo()
+                                }
+                            }
+
+                            // Persistent floating dock: TimeMachine only (no bottom navbar)
+                            HeliosBottomDock(
+                                time = currentTime,
+                                coordinates = coordinates,
+                                isAutoUpdate = isAutoUpdateEnabled,
+                                onTimeChange = vm::setTime,
+                                onAutoUpdateChange = vm::setAutoUpdateEnabled,
+                                onResetToNow = vm::resetToNow,
+                                items = emptyList(),
+                                lightPhasePreferences = appSettings.lightPhasePreferences,
+                                aboveTimeMachine = {
+                                    AnimatedVisibility(
+                                        visible = exposureBarState.isActive,
+                                        enter = fadeIn(tween(180)) + expandVertically(
+                                            animationSpec = tween(200),
+                                            expandFrom = Alignment.Bottom,
+                                        ),
+                                        exit = fadeOut(tween(150)) + shrinkVertically(
+                                            animationSpec = tween(180),
+                                            shrinkTowards = Alignment.Bottom,
+                                        ),
+                                    ) {
+                                        ExposureTimerBar(
+                                            state = exposureBarState,
+                                            onTogglePlayPause = vm::toggleExposure,
+                                            onSkipNext = vm::skipExposureSegment,
+                                            onReset = vm::resetExposure,
+                                            onClick = {
+                                                startActivity(Intent(this@PhotoActivity, ExposureActivity::class.java))
+                                            },
+                                            modifier = Modifier.padding(bottom = 8.dp),
+                                        )
+                                    }
+                                },
+                                onDockHeightChange = { bottomDockHeight = it },
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                            )
+                        }
+
+                        SettingsBottomSheet(
+                            settings = appSettings,
+                            onSetUnitSystem = vm::setUnitSystem,
+                            onSetCustomUnits = vm::setCustomUnits,
+                            onSetUseHorizonDip = vm::setUseHorizonDip,
+                            onSetUseInstantaneousSemidiameter = vm::setUseInstantaneousSemidiameter,
+                            onSetCoordinateFormat = vm::setCoordinateFormat,
+                            onSetTimeFormat = vm::setTimeFormat,
+                            onSetTrajectoryCenterMode = vm::setTrajectoryCenterMode,
+                            onSetLightPhasePreferences = vm::setLightPhasePreferences,
+                            showBottomSheet = showSettingsSheet,
+                            onShowBottomSheetChange = { showSettingsSheet = it },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

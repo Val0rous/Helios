@@ -67,7 +67,6 @@ import com.ephemeris.helios.ui.composables.cards.MetricDetailPanel
 import com.ephemeris.helios.ui.composables.charts.MetricDetailType
 import com.ephemeris.helios.ui.screens.Home
 import com.ephemeris.helios.ui.screens.Moon
-import com.ephemeris.helios.ui.screens.Photo
 import com.ephemeris.helios.ui.screens.Space
 import com.ephemeris.helios.ui.screens.Sun
 import com.ephemeris.helios.ui.theme.HeliosTheme
@@ -288,6 +287,9 @@ class MainActivity : ComponentActivity() {
                                     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides childOwner) {
                                         when (NavbarItems.items[page].route) {
                                             Routes.Home.route -> Home(
+                                                onOpenPhoto = {
+                                                    startActivity(Intent(this@MainActivity, PhotoActivity::class.java))
+                                                },
                                                 onOpenExposure = {
                                                     startActivity(Intent(this@MainActivity, ExposureActivity::class.java))
                                                 },
@@ -299,7 +301,6 @@ class MainActivity : ComponentActivity() {
                                                 onOpenDetail = { activeDetail = it },
                                             )
                                             Routes.Space.route -> Space()
-                                            Routes.Photo.route -> Photo()
                                         }
                                     }
                                 }

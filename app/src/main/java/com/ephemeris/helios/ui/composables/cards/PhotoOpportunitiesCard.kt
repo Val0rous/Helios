@@ -703,9 +703,10 @@ fun PhotoOpportunitiesCard(
                                     fontFamily = GoogleSansFlexRounded,
                                     fontFeatureSettings = "tnum",
                                     fontSize = 11.5.sp,
+                                    lineHeight = 15.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 ),
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -1041,9 +1042,10 @@ private fun PhotoOpportunityRow(
                     text = item.subtitle,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 12.sp,
+                        lineHeight = 15.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
