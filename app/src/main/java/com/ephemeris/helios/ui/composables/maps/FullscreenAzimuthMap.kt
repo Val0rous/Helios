@@ -44,6 +44,9 @@ import androidx.compose.ui.unit.sp
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.cards.ChartArrays
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
+import com.ephemeris.helios.ui.composables.charts.buildEclipseContactMarkers
+import com.ephemeris.helios.ui.composables.charts.drawEclipsedMoonDisc
+import com.ephemeris.helios.ui.composables.charts.drawEclipsedSunDisc
 import com.ephemeris.helios.ui.composables.charts.rememberChartIconDrawer
 import com.ephemeris.helios.ui.theme.ColorSchemeVariant
 import com.ephemeris.helios.ui.theme.LocalCustomColors
@@ -51,10 +54,14 @@ import com.ephemeris.helios.ui.theme.MaterialColors
 import com.ephemeris.helios.ui.theme.rememberSeedColorScheme
 import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.LocalIs24HourFormat
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.LocalEclipseEvent
 import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.formatHour
 import com.ephemeris.helios.utils.location.Coordinates
+import java.time.LocalDate
+import java.time.ZoneOffset
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMapOptions
 import com.google.android.gms.maps.model.CameraPosition
@@ -227,6 +234,8 @@ fun FullscreenAzimuthMap(
     sunChartArrays: ChartArrays?,
     moonChartArrays: ChartArrays?,
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
+    eclipseToday: LocalEclipseEvent? = null,
+    liveEclipse: InstantEclipseState? = null,
     topContentPadding: Dp = 0.dp,
     onMapCenterSettled: (Coordinates) -> Unit,
 ) {
@@ -446,6 +455,18 @@ fun FullscreenAzimuthMap(
         chartType = Charts.Moon.Daily.Elevation,
         moonPhase = moonPhase,
     )
+
+    val eclipseMarkers = remember(eclipseToday) {
+        buildEclipseContactMarkers(eclipseToday, ZoneOffset.UTC, LocalDate.of(2000, 1, 1))
+            .filter { it.isAboveHorizon }
+    }
+    val eclipseMarkerLayouts = remember(eclipseMarkers, textMeasurer, baseLabelStyle) {
+        val style = baseLabelStyle.copy(
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        eclipseMarkers.associate { m -> m.label to textMeasurer.measure(m.label, style) }
+    }
 
     // Pre-allocated reusable Paths for the draw phase (zero per-frame allocations)
     val reusablePath = remember { Path() }
@@ -873,6 +894,66 @@ fun FullscreenAzimuthMap(
             moonTrajectory?.let { drawHourlyMarks(it.hourlyMarks, MOON_TICK_FILL_COLOR) }
             sunTrajectory?.let { drawHourlyMarks(it.hourlyMarks, SUN_TICK_FILL_COLOR) }
 
+            // 5b. Eclipse Contact Azimuth Rays & Sky-Dome Contact Markers (C1..C4 / P1..P4)
+            if (eclipseMarkers.isNotEmpty()) {
+                val isSolar = eclipseMarkers.first().isSolar
+                val accent = if (isSolar) Color(0xFFFFCA28) else Color(0xFFFF7043)
+                val peakCol = if (isSolar) Color(0xFFFFE082) else Color(0xFFFF5252)
+                val placedEclipseLabels = ArrayList<Offset>(eclipseMarkers.size)
+
+                for (marker in eclipseMarkers) {
+                    val edgePt = projectAzimuth(marker.azimuthDeg)
+                    val rayColor = if (marker.isPeak) peakCol else accent
+                    if (marker.isPeak || marker.label == "C1" || marker.label == "C4" || marker.label == "U1" || marker.label == "U4") {
+                        drawLine(
+                            color = rayColor.copy(alpha = if (marker.isPeak) 0.72f else 0.42f),
+                            start = centerOffset,
+                            end = edgePt,
+                            strokeWidth = if (marker.isPeak) 2.dp.toPx() else 1.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            pathEffect = if (marker.isPeak) null else dottedPathEffect,
+                        )
+                    }
+
+                    val distNorm = cos(Math.toRadians(marker.altitudeDeg))
+                    val u = azimuthToUnit(marker.azimuthDeg, distNorm)
+                    val pt = projectUnit(u.ux, u.uy)
+                    val rOuter = if (marker.isPeak) 5.4.dp.toPx() else 4.dp.toPx()
+                    val rInner = if (marker.isPeak) 3.8.dp.toPx() else 2.6.dp.toPx()
+                    drawCircle(color = TICK_OUTLINE_COLOR, radius = rOuter, center = pt)
+                    drawCircle(color = rayColor, radius = rInner, center = pt)
+
+                    val layout = eclipseMarkerLayouts[marker.label] ?: continue
+                    val showLabel = marker.isPeak || marker.label == "C1" || marker.label == "C4" ||
+                        marker.label == "U1" || marker.label == "U4"
+                    if (showLabel) {
+                        val labelCenter = Offset(pt.x, pt.y + rOuter + 2.dp.toPx() + layout.size.height / 2f)
+                        val collides = placedEclipseLabels.any { prev ->
+                            abs(prev.x - labelCenter.x) < 22.dp.toPx() && abs(prev.y - labelCenter.y) < 14.dp.toPx()
+                        }
+                        if (!collides || marker.isPeak) {
+                            placedEclipseLabels.add(labelCenter)
+                            val topLeft = Offset(
+                                x = pt.x - layout.size.width / 2f,
+                                y = pt.y + rOuter + 2.dp.toPx(),
+                            )
+                            drawText(
+                                textLayoutResult = layout,
+                                color = TICK_OUTLINE_COLOR,
+                                topLeft = topLeft,
+                                drawStyle = outlineStroke,
+                            )
+                            drawText(
+                                textLayoutResult = layout,
+                                color = rayColor,
+                                topLeft = topLeft,
+                                drawStyle = Fill,
+                            )
+                        }
+                    }
+                }
+            }
+
             // 6. 16-Point Compass Direction Labels (Silky-Smooth 120 FPS Rotation + Crisp Outline)
             for (item in compassDirectionItems) {
                 val pt = projectAzimuth(item.azimuthDeg, bandCenterRadiusPx)
@@ -953,17 +1034,49 @@ fun FullscreenAzimuthMap(
                 }
             }
 
-            drawBodyIcon(
-                azimuthDeg = currentLunarPosition.azimuth,
-                altitudeDeg = currentLunarPosition.altitude,
-                isAbove = isMoonAbove,
-                drawer = moonDrawer,
-            )
+            val activeSolarEclipse = liveEclipse as? InstantEclipseState.Solar
+            val activeLunarEclipse = liveEclipse as? InstantEclipseState.Lunar
+
+            if (activeSolarEclipse == null) {
+                val effectiveMoonDrawer: DrawScope.(Float, Boolean) -> Unit = if (activeLunarEclipse != null) {
+                    { iconSize, isBelow ->
+                        drawEclipsedMoonDisc(
+                            center = Offset(iconSize / 2f, iconSize / 2f),
+                            radiusPx = iconSize * 0.45f,
+                            lunarState = activeLunarEclipse,
+                            isDimmed = isBelow,
+                            drawBloodGlow = !isBelow,
+                        )
+                    }
+                } else {
+                    moonDrawer
+                }
+                drawBodyIcon(
+                    azimuthDeg = currentLunarPosition.azimuth,
+                    altitudeDeg = currentLunarPosition.altitude,
+                    isAbove = isMoonAbove,
+                    drawer = effectiveMoonDrawer,
+                )
+            }
+            val effectiveSunDrawer: DrawScope.(Float, Boolean) -> Unit = if (activeSolarEclipse != null) {
+                { iconSize, isBelow ->
+                    drawEclipsedSunDisc(
+                        center = Offset(iconSize / 2f, iconSize / 2f),
+                        radiusPx = iconSize * 0.45f,
+                        solarState = activeSolarEclipse,
+                        isDimmed = isBelow,
+                        skyBackingColor = Color(0xFF0E1320),
+                        drawCorona = !isBelow,
+                    )
+                }
+            } else {
+                sunDrawer
+            }
             drawBodyIcon(
                 azimuthDeg = currentSolarPosition.azimuth,
                 altitudeDeg = currentSolarPosition.altitude,
                 isAbove = isSunAbove,
-                drawer = sunDrawer,
+                drawer = effectiveSunDrawer,
             )
         }
     }

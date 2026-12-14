@@ -16,12 +16,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.remember
 import com.ephemeris.helios.ui.composables.charts.DailyComboChart
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.charts.PeriodElevationChart
 import com.ephemeris.helios.ui.composables.charts.PeriodTrajectoryChart
+import com.ephemeris.helios.ui.composables.charts.buildEclipseContactMarkers
 import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.calc.ChartTimeframe
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.LocalEclipseEvent
 import com.ephemeris.helios.utils.calc.MetricSeries
 import com.ephemeris.helios.utils.calc.PeriodTrajectoryData
 import com.ephemeris.helios.utils.calc.RiseSetEvent
@@ -53,7 +57,12 @@ fun DailyComboPathCard(
     sunRiseSetEvents: List<RiseSetEvent> = emptyList(),
     moonRiseSetEvents: List<RiseSetEvent> = emptyList(),
     isMoonUpAllDay: Boolean = false,
+    eclipseToday: LocalEclipseEvent? = null,
+    liveEclipse: InstantEclipseState? = null,
 ) {
+    val eclipseMarkers = remember(eclipseToday, currentTime.toLocalDate(), currentTime.zone) {
+        buildEclipseContactMarkers(eclipseToday, currentTime.zone, currentTime.toLocalDate())
+    }
     var selectedChartType by rememberSaveable { mutableStateOf(type) }
     var selectedTimeframe by rememberSaveable { mutableStateOf(ChartTimeframe.DAILY) }
     var isApparentElevation by rememberSaveable { mutableStateOf(IS_APPARENT_ELEVATION_DEFAULT) }
@@ -186,6 +195,8 @@ fun DailyComboPathCard(
                     coordinates = coordinates,
                     isApparentElevation = isApparentElevation,
                     moonPhase = moonPhaseAppearance,
+                    eclipseMarkers = eclipseMarkers,
+                    liveEclipse = liveEclipse,
                     modifier = clippedModifier.padding(vertical = 0.dp)
                 )
             }

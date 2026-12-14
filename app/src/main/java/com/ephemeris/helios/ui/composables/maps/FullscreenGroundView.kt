@@ -107,16 +107,22 @@ import com.ephemeris.helios.data.StreetImagerySourcePreference
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.cards.ChartArrays
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
+import com.ephemeris.helios.ui.composables.charts.buildEclipseContactMarkers
+import com.ephemeris.helios.ui.composables.charts.drawEclipsedMoonDisc
+import com.ephemeris.helios.ui.composables.charts.drawEclipsedSunDisc
 import com.ephemeris.helios.ui.composables.charts.rememberChartIconDrawer
 import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.ui.theme.MaterialColors
 import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.LocalIs24HourFormat
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.LocalEclipseEvent
 import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.PlanetaryEphemeris
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.formatHour
 import com.ephemeris.helios.utils.location.Coordinates
+import java.time.LocalDate
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMapOptions
 import com.google.android.gms.maps.model.CameraPosition
@@ -222,6 +228,8 @@ internal fun FullscreenGroundView(
     onMapCenterSettled: (Coordinates) -> Unit,
     modifier: Modifier = Modifier,
     topContentPadding: Dp = 0.dp,
+    eclipseToday: LocalEclipseEvent? = null,
+    liveEclipse: InstantEclipseState? = null,
 ) {
     val context = LocalContext.current
     val backendClient: HeliosBackendClient = koinInject()
@@ -669,6 +677,30 @@ internal fun FullscreenGroundView(
         )
     }
 
+    val eclipseMarkers = remember(eclipseToday) {
+        buildEclipseContactMarkers(eclipseToday, ZoneOffset.UTC, LocalDate.of(2000, 1, 1))
+            .filter { it.isAboveHorizon }
+    }
+    val eclipseMarkerLayouts = remember(eclipseMarkers, textMeasurer, baseLabelStyle) {
+        val style = baseLabelStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        eclipseMarkers.associate { m -> m.label to textMeasurer.measure(m.label, style) }
+    }
+
+    val solarEclipseDim = (liveEclipse as? InstantEclipseState.Solar)
+        ?.skyDimmingFactor
+        ?.toFloat()
+        ?.coerceIn(0f, 1f)
+        ?: 0f
+    val lunarEclipseDim = (liveEclipse as? InstantEclipseState.Lunar)?.let { lunar ->
+        val penDim = lunar.penumbralMagnitude.coerceIn(0.0, 1.0) * 0.20
+        (penDim + lunar.umbralObscuration.coerceIn(0.0, 1.0) * 0.80).toFloat().coerceIn(0f, 1f)
+    } ?: 0f
+    val bloodMoonIntensity = (liveEclipse as? InstantEclipseState.Lunar)
+        ?.bloodMoonIntensity
+        ?.toFloat()
+        ?.coerceIn(0f, 1f)
+        ?: 0f
+
     // Push frame camera & lighting state on every recomposition and trigger on-demand GL redraw
     val renderState = GroundViewRenderState(
         rWorld = rWorld,
@@ -686,6 +718,9 @@ internal fun FullscreenGroundView(
         enuToGalacticMat3 = enuToGalacticMat3,
         showMilkyWay = sourceMode == GroundViewSourceMode.TERRAIN_3D,
         showStreetPanorama = isShowingStreetPanorama,
+        solarEclipseDimming = solarEclipseDim,
+        lunarEclipseDimming = lunarEclipseDim,
+        bloodMoonIntensity = bloodMoonIntensity,
     )
     SideEffect {
         glRenderer.updateRenderState(renderState)
@@ -1296,8 +1331,13 @@ internal fun FullscreenGroundView(
                 }
             }
 
-            // 2f-bis. 5 Naked-Eye Planets (3D ground mode only, twilight/night sky & terrain-gated, no trails)
+            // 2f-bis. 5 Naked-Eye Planets (3D ground mode only, twilight/night & solar totality sky-gated, no trails)
             if (sourceMode == GroundViewSourceMode.TERRAIN_3D && planetMarkers.isNotEmpty()) {
+                val effectivePlanetSunAlt = if (solarEclipseDim > 0.05f) {
+                    currentSolarPosition.altitude - solarEclipseDim * (currentSolarPosition.altitude + 9.0).coerceAtLeast(0.0)
+                } else {
+                    currentSolarPosition.altitude
+                }
                 val placedPlanetLabels = ArrayList<Offset>(5)
                 for (marker in planetMarkers) {
                     val isOccluded = activeTerrainMesh?.isOccludedByTerrain(
@@ -1307,7 +1347,7 @@ internal fun FullscreenGroundView(
                     val visAlpha = GroundViewCameraMath.planetVisibilityAlpha(
                         planetAltitudeDeg = marker.altitudeDeg,
                         visualMagnitude = marker.visualMagnitude,
-                        sunAltitudeDeg = currentSolarPosition.altitude,
+                        sunAltitudeDeg = effectivePlanetSunAlt,
                         isOccludedByTerrain = isOccluded,
                     )
                     if (visAlpha <= 0.02f) continue
@@ -1433,8 +1473,101 @@ internal fun FullscreenGroundView(
                 }
             }
 
-            drawCelestialBody(moonVec, isMoonVisible, colors.moonPath, moonDrawer)
-            drawCelestialBody(sunVec, isSunVisible, colors.sunPath, sunDrawer)
+            // 2f-ter. Eclipse Contact Sky Markers (C1..C4 / P1..P4)
+            if (eclipseMarkers.isNotEmpty()) {
+                val isSolar = eclipseMarkers.first().isSolar
+                val accent = if (isSolar) Color(0xFFFFCA28) else Color(0xFFFF7043)
+                val peakCol = if (isSolar) Color(0xFFFFE082) else Color(0xFFFF5252)
+                val placedEclipseLabels = ArrayList<Offset>(eclipseMarkers.size)
+                for (marker in eclipseMarkers) {
+                    val pt = projection.projectSky(marker.azimuthDeg, marker.altitudeDeg) ?: continue
+                    if (!pt.isOnScreen) continue
+                    val occluded = occlusionMeshForPaths?.isOccludedByTerrain(
+                        marker.azimuthDeg,
+                        marker.altitudeDeg,
+                    ) ?: false
+                    val alpha = if (occluded) 0.52f else 1f
+                    val col = (if (marker.isPeak) peakCol else accent).copy(alpha = alpha)
+                    val c = Offset(pt.x, pt.y)
+                    val rOut = if (marker.isPeak) 5.8.dp.toPx() else 4.3.dp.toPx()
+                    val rIn = if (marker.isPeak) 4.1.dp.toPx() else 2.8.dp.toPx()
+                    drawCircle(GV_OUTLINE_COLOR.copy(alpha = alpha * 0.85f), radius = rOut, center = c)
+                    drawCircle(col, radius = rIn, center = c)
+
+                    val layout = eclipseMarkerLayouts[marker.label] ?: continue
+                    val labelCenter = Offset(pt.x, pt.y - rOut - 4.dp.toPx() - layout.size.height * 0.5f)
+                    val collides = placedEclipseLabels.any { prev ->
+                        hypot(prev.x - labelCenter.x, prev.y - labelCenter.y) < 26.dp.toPx()
+                    }
+                    if (!collides || marker.isPeak) {
+                        placedEclipseLabels.add(labelCenter)
+                        val topLeft = Offset(
+                            x = pt.x - layout.size.width * 0.5f,
+                            y = pt.y - rOut - 4.dp.toPx() - layout.size.height,
+                        )
+                        drawText(layout, color = GV_OUTLINE_COLOR.copy(alpha = alpha * 0.85f), topLeft = topLeft, drawStyle = outlineStroke)
+                        drawText(layout, color = col, topLeft = topLeft, drawStyle = Fill)
+                    }
+                }
+            }
+
+            val activeSolarEclipse = liveEclipse as? InstantEclipseState.Solar
+            val activeLunarEclipse = liveEclipse as? InstantEclipseState.Lunar
+
+            if (activeSolarEclipse == null) {
+                if (activeLunarEclipse != null) {
+                    val moonProj = projection.project(moonVec)
+                    if (moonProj != null && moonProj.x >= -80f && moonProj.x <= w + 80f && moonProj.y >= -80f && moonProj.y <= h + 80f) {
+                        val iconSizePx = (if (isMoonVisible) 36.dp else 22.dp).toPx()
+                        val c = Offset(moonProj.x, moonProj.y)
+                        val ringColor = if (activeLunarEclipse.bloodMoonIntensity > 0.15) Color(0xFFFF7043) else colors.moonPath
+                        drawCircle(
+                            color = ringColor.copy(alpha = if (isMoonVisible) 0.75f else 0.45f),
+                            radius = iconSizePx * 0.66f,
+                            center = c,
+                            style = Stroke(
+                                width = 1.4.dp.toPx(),
+                                pathEffect = if (isMoonVisible) null else occludedDashEffect,
+                            ),
+                        )
+                        drawEclipsedMoonDisc(
+                            center = c,
+                            radiusPx = iconSizePx * 0.52f,
+                            lunarState = activeLunarEclipse,
+                            isDimmed = !isMoonVisible,
+                            drawBloodGlow = isMoonVisible,
+                        )
+                    }
+                } else {
+                    drawCelestialBody(moonVec, isMoonVisible, colors.moonPath, moonDrawer)
+                }
+            }
+
+            if (activeSolarEclipse != null) {
+                val sunProj = projection.project(sunVec)
+                if (sunProj != null && sunProj.x >= -80f && sunProj.x <= w + 80f && sunProj.y >= -80f && sunProj.y <= h + 80f) {
+                    val iconSizePx = (if (isSunVisible) 38.dp else 24.dp).toPx()
+                    val c = Offset(sunProj.x, sunProj.y)
+                    if (!isSunVisible) {
+                        drawCircle(
+                            color = colors.sunPath.copy(alpha = 0.45f),
+                            radius = iconSizePx * 0.66f,
+                            center = c,
+                            style = Stroke(width = 1.2.dp.toPx(), pathEffect = occludedDashEffect),
+                        )
+                    }
+                    drawEclipsedSunDisc(
+                        center = c,
+                        radiusPx = iconSizePx * 0.54f,
+                        solarState = activeSolarEclipse,
+                        isDimmed = !isSunVisible,
+                        skyBackingColor = Color(0xFF0A1224),
+                        drawCorona = isSunVisible,
+                    )
+                }
+            } else {
+                drawCelestialBody(sunVec, isSunVisible, colors.sunPath, sunDrawer)
+            }
 
             // 2h. Off-Screen Directional Edge Pointers
             val safeLeft = sideSafePx

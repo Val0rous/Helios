@@ -38,6 +38,9 @@ internal class GroundViewRenderState(
     val enuToGalacticMat3: FloatArray = IDENTITY_MAT3,
     val showMilkyWay: Boolean = true,
     val showStreetPanorama: Boolean = false,
+    val solarEclipseDimming: Float = 0f,
+    val lunarEclipseDimming: Float = 0f,
+    val bloodMoonIntensity: Float = 0f,
 ) {
     companion object {
         val IDENTITY_MAT3 = floatArrayOf(
@@ -92,6 +95,9 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
     private var uSkyEnuToEcliptic = -1
     private var uSkyEnuToGalactic = -1
     private var uSkyShowMilkyWay = -1
+    private var uSkySolarEclipseDim = -1
+    private var uSkyLunarEclipseDim = -1
+    private var uSkyBloodMoon = -1
 
     // Street panorama shader program & uniforms
     private var panoProgram = 0
@@ -118,6 +124,9 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
     private var uTerrainMoonDir = -1
     private var uTerrainSunAlt = -1
     private var uTerrainMoonIllum = -1
+    private var uTerrainSolarEclipseDim = -1
+    private var uTerrainLunarEclipseDim = -1
+    private var uTerrainBloodMoon = -1
 
     // Terrain mesh GPU buffers
     private var terrainVao = 0
@@ -182,6 +191,9 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
             uSkyEnuToEcliptic = GLES30.glGetUniformLocation(skyProgram, "uEnuToEcliptic")
             uSkyEnuToGalactic = GLES30.glGetUniformLocation(skyProgram, "uEnuToGalactic")
             uSkyShowMilkyWay = GLES30.glGetUniformLocation(skyProgram, "uShowMilkyWay")
+            uSkySolarEclipseDim = GLES30.glGetUniformLocation(skyProgram, "uSolarEclipseDim")
+            uSkyLunarEclipseDim = GLES30.glGetUniformLocation(skyProgram, "uLunarEclipseDim")
+            uSkyBloodMoon = GLES30.glGetUniformLocation(skyProgram, "uBloodMoon")
         }
 
         if (panoProgram != 0) {
@@ -202,6 +214,9 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
             uTerrainMoonDir = GLES30.glGetUniformLocation(terrainProgram, "uMoonDir")
             uTerrainSunAlt = GLES30.glGetUniformLocation(terrainProgram, "uSunAltDeg")
             uTerrainMoonIllum = GLES30.glGetUniformLocation(terrainProgram, "uMoonIllum")
+            uTerrainSolarEclipseDim = GLES30.glGetUniformLocation(terrainProgram, "uSolarEclipseDim")
+            uTerrainLunarEclipseDim = GLES30.glGetUniformLocation(terrainProgram, "uLunarEclipseDim")
+            uTerrainBloodMoon = GLES30.glGetUniformLocation(terrainProgram, "uBloodMoon")
         }
 
         val vaos = IntArray(3)
@@ -298,6 +313,15 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
             if (uSkyShowMilkyWay >= 0) {
                 GLES30.glUniform1f(uSkyShowMilkyWay, if (state.showMilkyWay) 1f else 0f)
             }
+            if (uSkySolarEclipseDim >= 0) {
+                GLES30.glUniform1f(uSkySolarEclipseDim, state.solarEclipseDimming)
+            }
+            if (uSkyLunarEclipseDim >= 0) {
+                GLES30.glUniform1f(uSkyLunarEclipseDim, state.lunarEclipseDimming)
+            }
+            if (uSkyBloodMoon >= 0) {
+                GLES30.glUniform1f(uSkyBloodMoon, state.bloodMoonIntensity)
+            }
 
             GLES30.glBindVertexArray(skyVao)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
@@ -327,6 +351,15 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
             GLES30.glUniform3f(uTerrainMoonDir, moonX, moonY, moonZ)
             GLES30.glUniform1f(uTerrainSunAlt, state.sunAltitudeDeg.toFloat())
             GLES30.glUniform1f(uTerrainMoonIllum, state.moonIlluminationFraction)
+            if (uTerrainSolarEclipseDim >= 0) {
+                GLES30.glUniform1f(uTerrainSolarEclipseDim, state.solarEclipseDimming)
+            }
+            if (uTerrainLunarEclipseDim >= 0) {
+                GLES30.glUniform1f(uTerrainLunarEclipseDim, state.lunarEclipseDimming)
+            }
+            if (uTerrainBloodMoon >= 0) {
+                GLES30.glUniform1f(uTerrainBloodMoon, state.bloodMoonIntensity)
+            }
 
             if (uploadedIndexCount > 0) {
                 GLES30.glBindVertexArray(terrainVao)
@@ -583,7 +616,16 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
         // Shared atmospheric palette helper inlined into both sky & terrain shaders so distant
         // ridges dissolve seamlessly into the exact azimuth-dependent horizon sky color.
         private const val SHARED_SKY_GLSL = """
-            vec3 computeSkyColor(vec3 rayDir, vec3 sunDir, vec3 moonDir, float sunAltDeg, float moonIllum) {
+            vec3 computeSkyColor(
+                vec3 rayDir,
+                vec3 sunDir,
+                vec3 moonDir,
+                float sunAltDeg,
+                float moonIllum,
+                float solarEclipseDim,
+                float lunarEclipseDim,
+                float bloodMoon
+            ) {
                 float elev = clamp(rayDir.z, -0.35, 1.0);
                 float horizonFactor = pow(1.0 - clamp(elev, 0.0, 1.0), 2.8);
 
@@ -617,17 +659,32 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
                 // Directional solar scattering / sunset warm band
                 float sunAlign = max(dot(normalize(rayDir), normalize(sunDir)), 0.0);
                 float sunsetBand = (goldenW + twilightW * 0.85) * pow(sunAlign, 3.0) * pow(1.0 - clamp(elev, 0.0, 1.0), 1.6);
-                sky += vec3(0.98, 0.42, 0.16) * sunsetBand * 0.55;
+                sky += vec3(0.98, 0.42, 0.16) * sunsetBand * 0.55 * (1.0 - solarEclipseDim * 0.85);
 
-                // Subtle Mie solar aureole when sun is above -3°
+                // Subtle Mie solar aureole when sun is above -3° (suppressed in totality so corona shines)
                 float sunVis = smoothstep(-3.0, 2.0, sunAltDeg);
-                sky += mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.96, 0.86), dayW) * pow(sunAlign, 28.0) * sunVis * 0.45;
+                sky += mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.96, 0.86), dayW) *
+                    pow(sunAlign, 28.0) * sunVis * 0.45 * (1.0 - solarEclipseDim);
 
-                // Soft lunar halo at night when moon is up
+                // Solar eclipse twilight & 360° totality sunset ring around the entire horizon
+                if (solarEclipseDim > 0.001 && sunAltDeg > -6.0) {
+                    vec3 totZenith = vec3(0.024, 0.046, 0.118);
+                    vec3 totHorizon = vec3(0.360, 0.215, 0.165);
+                    float ringFactor = pow(1.0 - clamp(elev, 0.0, 1.0), 3.3);
+                    vec3 totSky = mix(totZenith, totHorizon, ringFactor);
+                    float eclipseMask = clamp(solarEclipseDim, 0.0, 1.0) * smoothstep(-6.0, 1.0, sunAltDeg);
+                    sky = mix(sky, totSky, eclipseMask);
+                }
+
+                // Soft lunar halo at night (dims during umbral eclipse & shifts coppery on Blood Moon)
                 float nightness = 1.0 - smoothstep(-8.0, 2.0, sunAltDeg);
                 float moonVis = smoothstep(-2.0, 5.0, degrees(asin(clamp(moonDir.z, -1.0, 1.0))));
                 float moonAlign = max(dot(normalize(rayDir), normalize(moonDir)), 0.0);
-                sky += vec3(0.42, 0.54, 0.78) * pow(moonAlign, 20.0) * nightness * moonVis * moonIllum * 0.24;
+                float silverMoonVis = clamp(1.0 - lunarEclipseDim, 0.0, 1.0);
+                sky += vec3(0.42, 0.54, 0.78) * pow(moonAlign, 20.0) * nightness * moonVis * moonIllum * silverMoonVis * 0.24;
+                if (bloodMoon > 0.02) {
+                    sky += vec3(0.62, 0.18, 0.09) * pow(moonAlign, 18.0) * nightness * moonVis * bloodMoon * 0.22;
+                }
 
                 // Soft darkened below-horizon backdrop
                 if (elev < 0.0) {
@@ -654,6 +711,9 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
             uniform mat3 uEnuToEcliptic;
             uniform mat3 uEnuToGalactic;
             uniform float uShowMilkyWay;
+            uniform float uSolarEclipseDim;
+            uniform float uLunarEclipseDim;
+            uniform float uBloodMoon;
 
             $SHARED_SKY_GLSL
 
@@ -707,7 +767,16 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
                     uCamUp * (vNdc.y * uTanHalfFov.y)
                 );
 
-                vec3 col = computeSkyColor(rayDir, uSunDir, uMoonDir, uSunAltDeg, uMoonIllum);
+                vec3 col = computeSkyColor(
+                    rayDir,
+                    uSunDir,
+                    uMoonDir,
+                    uSunAltDeg,
+                    uMoonIllum,
+                    uSolarEclipseDim,
+                    uLunarEclipseDim,
+                    uBloodMoon
+                );
 
                 // Realistic Milky Way band + Galactic Core + Great Rift (3D ground mode only, dark sky gated)
                 if (uShowMilkyWay > 0.5 && rayDir.z > 0.005) {
@@ -718,11 +787,12 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
                         if (abs(galLat) < 0.62) {
                             float galLon = atan(galDir.y, galDir.x);
 
-                            // Moon washout (bright moon above horizon naturally dims Milky Way contrast)
+                            // Moon washout (bright moon above horizon dims Milky Way; umbral lunar eclipse restores it!)
                             float moonAltDeg = degrees(asin(clamp(uMoonDir.z, -1.0, 1.0)));
                             float moonUp = smoothstep(-2.0, 8.0, moonAltDeg);
                             float moonAlign = max(dot(rayDir, normalize(uMoonDir)), 0.0);
-                            float moonWashout = 1.0 - moonUp * clamp(uMoonIllum, 0.0, 1.0) * (0.68 + 0.24 * pow(moonAlign, 4.0));
+                            float effectiveMoonIllum = clamp(uMoonIllum, 0.0, 1.0) * (1.0 - uLunarEclipseDim * 0.92);
+                            float moonWashout = 1.0 - moonUp * effectiveMoonIllum * (0.68 + 0.24 * pow(moonAlign, 4.0));
                             float horizonFade = smoothstep(0.01, 0.16, rayDir.z);
                             float mwVis = mwSunDark * clamp(moonWashout, 0.14, 1.0) * horizonFade;
 
@@ -774,8 +844,10 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
                     }
                 }
 
-                // Sidereal/ecliptic-locked procedural starfield rotating accurately with time & latitude
-                float starVisibility = (1.0 - smoothstep(-12.0, -3.5, uSunAltDeg)) * smoothstep(0.02, 0.20, rayDir.z);
+                // Sidereal/ecliptic-locked procedural starfield (also revealed during solar totality!)
+                float nightStarVis = 1.0 - smoothstep(-12.0, -3.5, uSunAltDeg);
+                float totalityStarVis = smoothstep(0.75, 1.0, uSolarEclipseDim) * 0.78;
+                float starVisibility = max(nightStarVis, totalityStarVis) * smoothstep(0.02, 0.20, rayDir.z);
                 if (starVisibility > 0.01) {
                     vec3 eclDir = normalize(uEnuToEcliptic * rayDir);
                     vec3 cell = floor(eclDir * 240.0);
@@ -834,6 +906,9 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
             uniform vec3 uMoonDir;
             uniform float uSunAltDeg;
             uniform float uMoonIllum;
+            uniform float uSolarEclipseDim;
+            uniform float uLunarEclipseDim;
+            uniform float uBloodMoon;
 
             $SHARED_SKY_GLSL
 
@@ -881,27 +956,31 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
                     albedo = mix(albedo, albedo * 0.62, contourStrength);
                 }
 
-                // Live Sun + Moon + Sky Hemisphere illumination
+                // Live Sun + Moon + Sky Hemisphere illumination (modulated by solar & lunar eclipses)
                 float dayW = smoothstep(-2.0, 12.0, uSunAltDeg);
                 float goldenW = smoothstep(-4.5, 1.5, uSunAltDeg) * (1.0 - smoothstep(4.0, 15.0, uSunAltDeg));
                 float sunVis = smoothstep(-3.0, 2.5, uSunAltDeg);
+                float solarRetain = 1.0 - clamp(uSolarEclipseDim, 0.0, 1.0) * 0.96;
 
                 vec3 sunCol = mix(vec3(1.0, 0.52, 0.22), vec3(1.0, 0.96, 0.90), dayW);
                 float ndl = max(dot(N, L), 0.0);
                 // Soft terrain wrap-diffuse preserves sculpted ridge detail in twilight
                 float wrapNdl = max((dot(N, L) + 0.18) / 1.18, 0.0);
-                vec3 directLight = sunCol * mix(wrapNdl, ndl, 0.68) * sunVis * mix(0.85, 1.18, dayW);
+                vec3 directLight = sunCol * mix(wrapNdl, ndl, 0.68) * sunVis * mix(0.85, 1.18, dayW) * solarRetain;
 
-                // Cool moonlight illumination on ridges at night
+                // Cool moonlight illumination on ridges at night (dims & shifts coppery during Blood Moon)
                 float nightness = 1.0 - smoothstep(-6.0, 3.0, uSunAltDeg);
                 float moonAlt = degrees(asin(clamp(Lm.z, -1.0, 1.0)));
                 float moonVis = smoothstep(-1.0, 6.0, moonAlt);
                 float ndm = max(dot(N, Lm), 0.0);
-                vec3 moonLight = vec3(0.40, 0.52, 0.76) * ndm * nightness * moonVis * (0.12 + 0.34 * uMoonIllum);
+                float moonRetain = 1.0 - clamp(uLunarEclipseDim, 0.0, 1.0) * 0.88;
+                vec3 moonCol = mix(vec3(0.40, 0.52, 0.76), vec3(0.58, 0.22, 0.14), clamp(uBloodMoon, 0.0, 1.0));
+                vec3 moonLight = moonCol * ndm * nightness * moonVis * (0.12 + 0.34 * uMoonIllum) * moonRetain;
 
                 // Hemisphere sky + ground ambient
                 vec3 skyAmb = mix(vec3(0.06, 0.09, 0.16), vec3(0.30, 0.42, 0.60), dayW);
                 skyAmb = mix(skyAmb, vec3(0.46, 0.32, 0.28), goldenW * 0.55);
+                skyAmb = mix(skyAmb, vec3(0.08, 0.10, 0.18), clamp(uSolarEclipseDim, 0.0, 1.0) * smoothstep(-6.0, 1.0, uSunAltDeg));
                 vec3 groundAmb = skyAmb * 0.38;
                 float hemi = clamp(N.z * 0.5 + 0.5, 0.0, 1.0);
                 vec3 ambient = mix(groundAmb, skyAmb, hemi) * mix(0.42, 0.52, dayW);
@@ -911,13 +990,22 @@ internal class GlGroundViewRenderer : GLSurfaceView.Renderer {
                 // Subtle specular sun/moon path sheen on ocean/lake water
                 if (isWater) {
                     vec3 H = normalize(L + V);
-                    float spec = pow(max(dot(N, H), 0.0), 64.0) * sunVis * 0.65;
+                    float spec = pow(max(dot(N, H), 0.0), 64.0) * sunVis * 0.65 * solarRetain;
                     lit += sunCol * spec;
                 }
 
                 // Azimuth-matched aerial perspective fog dissolving distant ridges into the horizon sky
                 vec3 horizonRay = normalize(vec3(rayDir.x, rayDir.y, max(rayDir.z, 0.015)));
-                vec3 fogColor = computeSkyColor(horizonRay, uSunDir, uMoonDir, uSunAltDeg, uMoonIllum);
+                vec3 fogColor = computeSkyColor(
+                    horizonRay,
+                    uSunDir,
+                    uMoonDir,
+                    uSunAltDeg,
+                    uMoonIllum,
+                    uSolarEclipseDim,
+                    uLunarEclipseDim,
+                    uBloodMoon
+                );
                 float fogAmount = 1.0 - exp(-pow(eyeDistM / 46000.0, 1.45));
                 fogAmount = clamp(fogAmount * 0.90, 0.0, 0.92);
 

@@ -9,6 +9,7 @@ import com.ephemeris.helios.data.MoonUiData
 import com.ephemeris.helios.data.TimeRepository
 import com.ephemeris.helios.data.WeatherRepository
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.calc.EclipseEphemeris
 import com.ephemeris.helios.utils.calc.LocalDayTimeline
 import com.ephemeris.helios.utils.calc.MoonLiveSnapshot
 import com.ephemeris.helios.utils.datastore.AppSettings
@@ -38,6 +39,8 @@ data class MoonUiState(
     val atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
     val unitSystem: MeasurementUnitSystem = MeasurementUnitSystem.SYSTEM,
     val customUnits: ResolvedUnits = ResolvedUnits.METRIC,
+    val lunarEclipseToday: EclipseEphemeris.LocalEclipseEvent.Lunar? = null,
+    val liveLunarEclipse: EclipseEphemeris.InstantEclipseState.Lunar? = null,
 )
 
 class MoonViewModel(
@@ -58,7 +61,16 @@ class MoonViewModel(
             weatherRepository.effectiveAtmosphericConditions,
         ) { settings, effectiveConditions -> settings to effectiveConditions },
     ) { time, coords, daily, live, (settings, effectiveConditions) ->
-        buildState(time, coords, daily?.moon, live?.moon, settings, effectiveConditions)
+        buildState(
+            time = time,
+            coords = coords,
+            moonDaily = daily?.moon,
+            moonLive = live?.moon,
+            eclipseToday = daily?.eclipseToday as? EclipseEphemeris.LocalEclipseEvent.Lunar,
+            liveEclipse = live?.eclipseState as? EclipseEphemeris.InstantEclipseState.Lunar,
+            settings = settings,
+            effectiveConditions = effectiveConditions,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -67,6 +79,8 @@ class MoonViewModel(
             coords = locationRepository.coordinates.value,
             moonDaily = ephemerisRepository.dailyData.value?.moon,
             moonLive = ephemerisRepository.liveUpdates.value?.moon,
+            eclipseToday = ephemerisRepository.dailyData.value?.eclipseToday as? EclipseEphemeris.LocalEclipseEvent.Lunar,
+            liveEclipse = ephemerisRepository.liveUpdates.value?.eclipseState as? EclipseEphemeris.InstantEclipseState.Lunar,
             settings = AppSettings(),
             effectiveConditions = weatherRepository.effectiveAtmosphericConditions.value,
         ),
@@ -119,6 +133,8 @@ class MoonViewModel(
         coords: Coordinates?,
         moonDaily: MoonDailyData?,
         moonLive: MoonLiveSnapshot?,
+        eclipseToday: EclipseEphemeris.LocalEclipseEvent.Lunar?,
+        liveEclipse: EclipseEphemeris.InstantEclipseState.Lunar?,
         settings: AppSettings,
         effectiveConditions: AtmosphericConditions,
     ): MoonUiState? {
@@ -137,6 +153,8 @@ class MoonViewModel(
             atmosphericConditions = effectiveConditions,
             unitSystem = settings.unitSystem,
             customUnits = settings.customUnits,
+            lunarEclipseToday = eclipseToday,
+            liveLunarEclipse = liveEclipse,
         )
     }
 }

@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.cards.DailyComboPathCard
+import com.ephemeris.helios.ui.composables.cards.HomeEclipseCard
 import com.ephemeris.helios.ui.composables.cards.formatDecimalHourRange
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
@@ -110,6 +111,8 @@ fun Home(
                 sunRiseSetEvents = sun.events.riseSetEvents,
                 moonRiseSetEvents = moon.events.riseSetEvents,
                 isMoonUpAllDay = moon.events.isMoonUpAllDay,
+                eclipseToday = ui.eclipseToday,
+                liveEclipse = ui.liveEclipse,
             )
         }
 
@@ -124,6 +127,16 @@ fun Home(
             HomeExposureWideTile(
                 ui = ui,
                 onClick = onOpenExposure,
+            )
+        }
+
+        item(key = "home_eclipse_card") {
+            HomeEclipseCard(
+                currentTime = ui.currentTime,
+                eclipseToday = ui.eclipseToday,
+                liveEclipse = ui.liveEclipse,
+                upcomingEclipses = ui.upcomingEclipses,
+                onJumpToInstant = viewModel::jumpToEclipseInstant,
             )
         }
     }

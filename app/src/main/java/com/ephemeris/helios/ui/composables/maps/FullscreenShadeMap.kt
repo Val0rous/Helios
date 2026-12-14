@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.data.MapboxTokenRepository
 import com.ephemeris.helios.data.MapboxTokenState
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
 import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.location.Coordinates
@@ -121,6 +122,7 @@ fun FullscreenShadeMap(
     currentSolarPosition: SolarEphemeris.SolarPosition,
     currentLunarPosition: LunarEphemeris.LunarPosition? = null,
     moonIlluminationFraction: Double = 0.0,
+    eclipseState: InstantEclipseState? = null,
     topContentPadding: Dp = 0.dp,
     onMapCenterSettled: (Coordinates) -> Unit,
     modifier: Modifier = Modifier,
@@ -206,6 +208,7 @@ fun FullscreenShadeMap(
     val latestSolarPosition by rememberUpdatedState(currentSolarPosition)
     val latestLunarPosition by rememberUpdatedState(currentLunarPosition)
     val latestMoonIllumination by rememberUpdatedState(moonIlluminationFraction)
+    val latestEclipseState by rememberUpdatedState(eclipseState)
     var isProgrammaticMove by remember { mutableStateOf(false) }
     var hasUserPanGesture by remember { mutableStateOf(false) }
     var wasPolar by remember { mutableStateOf(initialPolar) }
@@ -397,6 +400,7 @@ fun FullscreenShadeMap(
         currentSolarPosition,
         currentLunarPosition,
         moonIlluminationFraction,
+        eclipseState,
         styleReadyVersion,
         buildingsVersion,
     ) {
@@ -409,6 +413,7 @@ fun FullscreenShadeMap(
             solarPosition = solar,
             lunarPosition = currentLunarPosition,
             moonIlluminationFraction = moonIlluminationFraction,
+            eclipseState = eclipseState,
         )
         val activeAz = lighting.activeLightAzimuthDeg
         val activeAlt = lighting.activeLightAltitudeDeg
@@ -629,6 +634,7 @@ fun FullscreenShadeMap(
                         solarPosition = latestSolarPosition,
                         lunarPosition = latestLunarPosition,
                         moonIlluminationFraction = latestMoonIllumination,
+                        eclipseState = latestEclipseState,
                     )
                     val instantTransition = transitionOptions {
                         duration(0L)
@@ -695,6 +701,7 @@ fun FullscreenShadeMap(
                                         solarPosition = latestSolarPosition,
                                         lunarPosition = latestLunarPosition,
                                         moonIlluminationFraction = latestMoonIllumination,
+                                        eclipseState = latestEclipseState,
                                     )
                                     val effectiveAlt = if (lighting.terrainShadowOpacity > 0.005) {
                                         lighting.activeLightAltitudeDeg

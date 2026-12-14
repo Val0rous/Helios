@@ -52,12 +52,17 @@ import com.ephemeris.helios.utils.charts.getMinX
 import com.ephemeris.helios.utils.charts.getMinY
 import com.ephemeris.helios.utils.charts.getZeroYPixel
 import com.ephemeris.helios.utils.charts.interpolateYAtHour
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import com.ephemeris.helios.utils.LocalIs24HourFormat
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
 import com.ephemeris.helios.utils.charts.LocalTrajectoryCenterMode
 import com.ephemeris.helios.utils.charts.prepareXLabels
 import com.ephemeris.helios.utils.charts.prepareYLabels
 import com.ephemeris.helios.utils.charts.transformApparentElevation
 import com.ephemeris.helios.utils.location.Coordinates
+import kotlin.math.abs
 
 private class DailyChartStaticData(
     val isTrajectory: Boolean,
@@ -142,6 +147,8 @@ fun DailyChart(
     currentSecondaryAzimuth: Float = 0f,
     currentSecondaryAltitude: Float = 0f,
     secondaryChartType: Charts? = null,
+    eclipseMarkers: List<EclipseContactMarker> = emptyList(),
+    liveEclipse: InstantEclipseState? = null,
 ) {
     val hasSecondary = secondaryXValues != null &&
         secondaryYValues != null &&
@@ -274,6 +281,8 @@ fun DailyChart(
     val drawChartIconState = rememberUpdatedState(drawChartIcon)
     val drawSecondaryIconState = rememberUpdatedState(drawSecondaryIcon)
     val collapseFractionState = rememberUpdatedState(collapseFraction)
+    val liveEclipseState = rememberUpdatedState(liveEclipse)
+    val eclipseMarkersState = rememberUpdatedState(eclipseMarkers)
 
     // 3. Cache size-dependent Paths, bands, labels & gradient Brushes inside Modifier.drawWithCache
     val is24Hour = LocalIs24HourFormat.current
@@ -297,6 +306,7 @@ fun DailyChart(
         textMeasurer,
         context,
         is24Hour,
+        eclipseMarkers,
     ) {
         Modifier.drawWithCache {
             if (staticData == null) return@drawWithCache onDrawBehind { }
@@ -623,11 +633,164 @@ fun DailyChart(
                     drawElapsedTimePath(primaryCurvePath, colors, primaryStrokeChartType, currentXPx)
                 }
 
-                // 4. Horizon line & pre-measured legends
+                // 4. Horizon line, eclipse contact markers & pre-measured legends
                 val labelAlpha = (1f - collapse * 2.5f).coerceIn(0f, 1f)
                 val iconScale = 1f - 0.28f * collapse
 
                 drawHorizonLine(colorScheme, params, zeroYPixel)
+
+                val markers = eclipseMarkersState.value
+                if (markers.isNotEmpty()) {
+                    val isSolarEclipse = markers.first().isSolar
+                    val accentColor = if (isSolarEclipse) Color(0xFFFFB300) else Color(0xFFE5533D)
+                    val peakColor = if (isSolarEclipse) Color(0xFFFFD54F) else Color(0xFFFF7043)
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
+
+                    if (!staticData.isTrajectory) {
+                        val onDateMarkers = markers.mapNotNull { m ->
+                            m.elapsedHourOnDate?.let { hr -> m to mapX(hr) }
+                        }
+                        if (onDateMarkers.size >= 2) {
+                            val leftX = onDateMarkers.minOf { it.second }
+                            val rightX = onDateMarkers.maxOf { it.second }
+                            drawRect(
+                                color = accentColor.copy(alpha = 0.11f),
+                                topLeft = Offset(leftX, 0f),
+                                size = Size((rightX - leftX).coerceAtLeast(1f), params.height),
+                            )
+                            val coreXs = onDateMarkers.filter { it.first.isCoreContact && !it.first.isPeak }
+                            if (coreXs.size >= 2) {
+                                val coreLeft = coreXs.minOf { it.second }
+                                val coreRight = coreXs.maxOf { it.second }
+                                drawRect(
+                                    color = accentColor.copy(alpha = 0.16f),
+                                    topLeft = Offset(coreLeft, 0f),
+                                    size = Size((coreRight - coreLeft).coerceAtLeast(1f), params.height),
+                                )
+                            }
+                        }
+
+                        var lastLabelRightX = Float.NEGATIVE_INFINITY
+                        val minLabelGapPx = 3.dp.toPx()
+                        val contactLabelStyle = labelStyle.copy(
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = peakColor,
+                        )
+                        val curveYsForMarker = if (!isSolarEclipse && hasSecondary && staticData.drawSecondaryYValues != null) {
+                            staticData.drawSecondaryYValues
+                        } else {
+                            staticData.drawYValues
+                        }
+
+                        // Priority order for labels: Peak first, then outer/umbral contacts
+                        val labeledSet = buildSet {
+                            onDateMarkers.firstOrNull { it.first.isPeak }?.let { add(it.first.label) }
+                            onDateMarkers.firstOrNull()?.let { add(it.first.label) }
+                            onDateMarkers.lastOrNull()?.let { add(it.first.label) }
+                            onDateMarkers.filter { it.first.isCoreContact }.forEach { add(it.first.label) }
+                        }
+
+                        for ((marker, mx) in onDateMarkers) {
+                            val lineAlpha = when {
+                                marker.isPeak -> 0.80f
+                                marker.isCoreContact -> 0.55f
+                                marker.isAboveHorizon -> 0.42f
+                                else -> 0.24f
+                            }
+                            drawLine(
+                                color = (if (marker.isPeak) peakColor else accentColor).copy(alpha = lineAlpha),
+                                start = Offset(mx, topPaddingPx * 0.45f),
+                                end = Offset(mx, params.height - bottomPaddingPx * 0.45f),
+                                strokeWidth = if (marker.isPeak) 1.35.dp.toPx() else 0.9.dp.toPx(),
+                                pathEffect = if (marker.isPeak) null else dashEffect,
+                            )
+
+                            val hr = marker.elapsedHourOnDate ?: continue
+                            val yVal = interpolateYAtHour(curveYsForMarker, hr)
+                            if (!yVal.isNaN()) {
+                                val my = mapY(yVal)
+                                val dotR = if (marker.isPeak) 3.4.dp.toPx() else 2.2.dp.toPx()
+                                drawCircle(
+                                    color = if (marker.isPeak) peakColor else accentColor.copy(alpha = if (marker.isAboveHorizon) 0.95f else 0.45f),
+                                    radius = dotR,
+                                    center = Offset(mx, my),
+                                )
+                                if (marker.isPeak) {
+                                    drawCircle(
+                                        color = colorScheme.surface,
+                                        radius = dotR + 1.1.dp.toPx(),
+                                        center = Offset(mx, my),
+                                        style = Stroke(width = 1.dp.toPx()),
+                                    )
+                                }
+                            }
+
+                            if (labelAlpha > 0.1f && marker.label in labeledSet) {
+                                val measured = textMeasurer.measure(marker.label, contactLabelStyle)
+                                val lx = (mx - measured.size.width / 2f)
+                                    .coerceIn(2.dp.toPx(), (params.width - measured.size.width - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                                if (lx >= lastLabelRightX + minLabelGapPx || marker.isPeak) {
+                                    if (lx >= lastLabelRightX + minLabelGapPx) {
+                                        drawText(
+                                            textLayoutResult = measured,
+                                            topLeft = Offset(lx, 1.5.dp.toPx()),
+                                            alpha = labelAlpha * (if (marker.isAboveHorizon) 0.95f else 0.55f),
+                                        )
+                                        lastLabelRightX = lx + measured.size.width
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // Trajectory mode: plot above-horizon contact dots & compact labels on the arc
+                        val contactLabelStyle = labelStyle.copy(
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = peakColor,
+                        )
+                        val placedCenters = mutableListOf<Offset>()
+                        for (marker in markers) {
+                            if (!marker.isAboveHorizon) continue
+                            val az = marker.azimuthDeg.toFloat()
+                            val shiftedAz = if (staticData.shiftTrajectory) (az + 180f) % 360f else ((az % 360f) + 360f) % 360f
+                            val alt = marker.altitudeDeg.toFloat()
+                            val drawAlt = if (staticData.shouldTransform) transformApparentElevation(alt) else alt
+                            val mx = mapX(shiftedAz)
+                            val my = mapY(drawAlt)
+                            val dotR = if (marker.isPeak) 3.6.dp.toPx() else 2.3.dp.toPx()
+                            drawCircle(
+                                color = if (marker.isPeak) peakColor else accentColor,
+                                radius = dotR,
+                                center = Offset(mx, my),
+                            )
+                            if (marker.isPeak) {
+                                drawCircle(
+                                    color = colorScheme.surface,
+                                    radius = dotR + 1.1.dp.toPx(),
+                                    center = Offset(mx, my),
+                                    style = Stroke(width = 1.dp.toPx()),
+                                )
+                            }
+                            if (labelAlpha > 0.1f && (marker.isPeak || marker.label == "C1" || marker.label == "C4" || marker.label == "U1" || marker.label == "U4")) {
+                                val tooClose = placedCenters.any { abs(it.x - mx) < 20.dp.toPx() && abs(it.y - my) < 12.dp.toPx() }
+                                if (!tooClose) {
+                                    val measured = textMeasurer.measure(marker.label, contactLabelStyle)
+                                    val lx = (mx - measured.size.width / 2f)
+                                        .coerceIn(2.dp.toPx(), (params.width - measured.size.width - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                                    val ly = (my - measured.size.height - 4.dp.toPx()).coerceAtLeast(1.dp.toPx())
+                                    drawText(
+                                        textLayoutResult = measured,
+                                        topLeft = Offset(lx, ly),
+                                        alpha = labelAlpha * 0.95f,
+                                    )
+                                    placedCenters.add(Offset(mx, my))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (labelAlpha > 0.005f) {
                     if (preparedYLabels != null) {
                         drawPreparedYLabels(preparedYLabels, params.width, alpha = labelAlpha)
@@ -635,6 +798,52 @@ fun DailyChart(
                     if (preparedXLabels != null) {
                         drawPreparedXLabels(preparedXLabels, params.height, alpha = labelAlpha)
                     }
+                }
+
+                val currentLiveEclipse = liveEclipseState.value
+                val eclipsePrimaryDrawer: DrawScope.(Float, Boolean) -> Unit = when {
+                    currentLiveEclipse is InstantEclipseState.Solar && primaryIconChartType is Charts.Sun -> {
+                        { iconSize, isBelow ->
+                            drawEclipsedSunDisc(
+                                center = Offset(iconSize / 2f, iconSize / 2f),
+                                radiusPx = iconSize * 0.42f,
+                                solarState = currentLiveEclipse,
+                                isDimmed = isBelow,
+                                skyBackingColor = colorScheme.surface,
+                                drawCorona = !isBelow,
+                            )
+                        }
+                    }
+
+                    currentLiveEclipse is InstantEclipseState.Lunar && primaryIconChartType is Charts.Moon -> {
+                        { iconSize, isBelow ->
+                            drawEclipsedMoonDisc(
+                                center = Offset(iconSize / 2f, iconSize / 2f),
+                                radiusPx = iconSize * 0.42f,
+                                lunarState = currentLiveEclipse,
+                                isDimmed = isBelow,
+                                drawBloodGlow = !isBelow,
+                            )
+                        }
+                    }
+
+                    else -> drawChartIconState.value
+                }
+
+                val eclipseSecondaryDrawer: DrawScope.(Float, Boolean) -> Unit = when {
+                    currentLiveEclipse is InstantEclipseState.Lunar && secondaryIconChartType is Charts.Moon -> {
+                        { iconSize, isBelow ->
+                            drawEclipsedMoonDisc(
+                                center = Offset(iconSize / 2f, iconSize / 2f),
+                                radiusPx = iconSize * 0.42f,
+                                lunarState = currentLiveEclipse,
+                                isDimmed = isBelow,
+                                drawBloodGlow = !isBelow,
+                            )
+                        }
+                    }
+
+                    else -> drawSecondaryIconState.value
                 }
 
                 // 5. Secondary drop line & icon (behind primary)
@@ -647,7 +856,7 @@ fun DailyChart(
                         zeroYPixel = zeroYPixel,
                         chartType = secondaryIconChartType,
                         coordinates = coordinates,
-                        drawChartIcon = drawSecondaryIconState.value,
+                        drawChartIcon = eclipseSecondaryDrawer,
                         iconScale = iconScale,
                     )
                 }
@@ -661,7 +870,7 @@ fun DailyChart(
                     zeroYPixel = zeroYPixel,
                     chartType = primaryIconChartType,
                     coordinates = coordinates,
-                    drawChartIcon = drawChartIconState.value,
+                    drawChartIcon = eclipsePrimaryDrawer,
                     iconScale = iconScale,
                 )
             }

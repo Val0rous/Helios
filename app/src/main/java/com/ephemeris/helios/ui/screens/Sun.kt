@@ -59,6 +59,8 @@ fun Sun(
         phase = sun.phase,
         type = Charts.Sun.Daily.Elevation,
         chartArrays = sun.chartArrays,
+        eclipseToday = ui.solarEclipseToday,
+        liveEclipse = ui.liveSolarEclipse,
     ) {
         item {
             SmallCardRow(

@@ -187,6 +187,76 @@ class ShadeMapShadowEnginesTest {
         }
     }
 
+    @Test
+    fun shadeMapLighting_eclipseModulationDimsSolarTotalityAndSuppressesLunarShadows() {
+        val clearNoon = ShadeMapLighting.evaluate(
+            sunAltitudeDeg = 45.0,
+            sunAzimuthDeg = 180.0,
+            moonAltitudeDeg = 45.0,
+            moonAzimuthDeg = 180.0,
+            moonIlluminationFraction = 0.0,
+            eclipseState = null,
+        )
+        val totalSolarState = com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState.Solar(
+            phase = com.ephemeris.helios.utils.calc.EclipseEphemeris.SolarEclipsePhase.TOTAL,
+            magnitude = 1.03,
+            obscuration = 1.0,
+            separationInSolarRadii = 0.02,
+            moonToSunRadiusRatio = 1.03,
+            positionAngleDeg = 90.0,
+            zenithAngleDeg = 90.0,
+            skyDimmingFactor = 1.0,
+            isAboveHorizon = true,
+        )
+        val eclipsedNoon = ShadeMapLighting.evaluate(
+            sunAltitudeDeg = 45.0,
+            sunAzimuthDeg = 180.0,
+            moonAltitudeDeg = 45.0,
+            moonAzimuthDeg = 180.0,
+            moonIlluminationFraction = 0.0,
+            eclipseState = totalSolarState,
+        )
+        assertTrue("Solar totality must dramatically dim direct intensity", eclipsedNoon.directIntensity < clearNoon.directIntensity * 0.2)
+        assertEquals(0.0, eclipsedNoon.terrainShadowOpacity, 1e-6)
+        assertEquals(0.0, eclipsedNoon.customBuildingShadowOpacity, 1e-6)
+        assertTrue("Hillshade exaggeration must stay <= 0.45", eclipsedNoon.hillshadeExaggeration in 0.0..0.45)
+
+        // Total lunar eclipse (Blood Moon) must suppress Full Moon cast shadows
+        val clearFullMoon = ShadeMapLighting.evaluate(
+            sunAltitudeDeg = -20.0,
+            sunAzimuthDeg = 0.0,
+            moonAltitudeDeg = 40.0,
+            moonAzimuthDeg = 180.0,
+            moonIlluminationFraction = 1.0,
+            eclipseState = null,
+        )
+        val bloodMoonState = com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState.Lunar(
+            phase = com.ephemeris.helios.utils.calc.EclipseEphemeris.LunarEclipsePhase.TOTAL,
+            penumbralMagnitude = 2.2,
+            umbralMagnitude = 1.25,
+            umbralObscuration = 1.0,
+            shadowDistanceInLunarRadii = 0.3,
+            umbraRadiusInLunarRadii = 2.6,
+            penumbraRadiusInLunarRadii = 4.6,
+            shadowPositionAngleDeg = 110.0,
+            shadowZenithAngleDeg = 110.0,
+            bloodMoonIntensity = 1.0,
+            isAboveHorizon = true,
+        )
+        val eclipsedFullMoon = ShadeMapLighting.evaluate(
+            sunAltitudeDeg = -20.0,
+            sunAzimuthDeg = 0.0,
+            moonAltitudeDeg = 40.0,
+            moonAzimuthDeg = 180.0,
+            moonIlluminationFraction = 1.0,
+            eclipseState = bloodMoonState,
+        )
+        assertTrue(clearFullMoon.isLunarShadowActive)
+        assertFalse("Total lunar eclipse should suppress lunar cast shadows", eclipsedFullMoon.isLunarShadowActive)
+        assertEquals(0.0, eclipsedFullMoon.terrainShadowOpacity, 1e-6)
+        assertEquals(0.0, eclipsedFullMoon.customBuildingShadowOpacity, 1e-6)
+    }
+
     // --- TerrainShadowMath tests ---
 
     @Test

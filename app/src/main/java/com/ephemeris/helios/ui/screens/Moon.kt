@@ -53,6 +53,8 @@ fun Moon(
         type = Charts.Moon.Daily.Elevation,
         chartArrays = moon.chartArrays,
         moonPhase = moonPhase,
+        eclipseToday = ui.lunarEclipseToday,
+        liveEclipse = ui.liveLunarEclipse,
     ) {
         item {
             SmallCardRow(

@@ -37,6 +37,7 @@ data class LiveUpdatesData(
     val timestamp: ZonedDateTime,
     val sun: SunLiveSnapshot,
     val moon: MoonLiveSnapshot,
+    val eclipseState: EclipseEphemeris.InstantEclipseState? = null,
 ) {
     val currentSunPosition: SolarEphemeris.SolarPosition get() = sun.position
     val liveSunMetrics: SunMetrics.SunMetricsResult get() = sun.metrics
@@ -203,5 +204,6 @@ fun getLiveUpdates(
         timestamp = currentTime,
         sun = getSunLiveSnapshot(currentTime, coordinates, conditions, liveCalibration),
         moon = getMoonLiveSnapshot(currentTime, coordinates, conditions),
+        eclipseState = EclipseEphemeris.evaluateInstant(currentTime, coordinates),
     )
 }

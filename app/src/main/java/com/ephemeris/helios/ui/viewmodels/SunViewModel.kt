@@ -9,6 +9,7 @@ import com.ephemeris.helios.data.SunUiData
 import com.ephemeris.helios.data.TimeRepository
 import com.ephemeris.helios.data.WeatherRepository
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.calc.EclipseEphemeris
 import com.ephemeris.helios.utils.calc.LocalDayTimeline
 import com.ephemeris.helios.utils.calc.SunLiveSnapshot
 import com.ephemeris.helios.utils.datastore.AppSettings
@@ -39,6 +40,8 @@ data class SunUiState(
     val atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
     val unitSystem: MeasurementUnitSystem = MeasurementUnitSystem.SYSTEM,
     val customUnits: ResolvedUnits = ResolvedUnits.METRIC,
+    val solarEclipseToday: EclipseEphemeris.LocalEclipseEvent.Solar? = null,
+    val liveSolarEclipse: EclipseEphemeris.InstantEclipseState.Solar? = null,
 )
 
 class SunViewModel(
@@ -59,7 +62,16 @@ class SunViewModel(
             weatherRepository.effectiveAtmosphericConditions,
         ) { settings, effectiveConditions -> settings to effectiveConditions },
     ) { time, coords, daily, live, (settings, effectiveConditions) ->
-        buildState(time, coords, daily?.sun, live?.sun, settings, effectiveConditions)
+        buildState(
+            time = time,
+            coords = coords,
+            sunDaily = daily?.sun,
+            sunLive = live?.sun,
+            eclipseToday = daily?.eclipseToday as? EclipseEphemeris.LocalEclipseEvent.Solar,
+            liveEclipse = live?.eclipseState as? EclipseEphemeris.InstantEclipseState.Solar,
+            settings = settings,
+            effectiveConditions = effectiveConditions,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -68,6 +80,8 @@ class SunViewModel(
             coords = locationRepository.coordinates.value,
             sunDaily = ephemerisRepository.dailyData.value?.sun,
             sunLive = ephemerisRepository.liveUpdates.value?.sun,
+            eclipseToday = ephemerisRepository.dailyData.value?.eclipseToday as? EclipseEphemeris.LocalEclipseEvent.Solar,
+            liveEclipse = ephemerisRepository.liveUpdates.value?.eclipseState as? EclipseEphemeris.InstantEclipseState.Solar,
             settings = AppSettings(),
             effectiveConditions = weatherRepository.effectiveAtmosphericConditions.value,
         ),
@@ -130,6 +144,8 @@ class SunViewModel(
         coords: Coordinates?,
         sunDaily: SunDailyData?,
         sunLive: SunLiveSnapshot?,
+        eclipseToday: EclipseEphemeris.LocalEclipseEvent.Solar?,
+        liveEclipse: EclipseEphemeris.InstantEclipseState.Solar?,
         settings: AppSettings,
         effectiveConditions: AtmosphericConditions,
     ): SunUiState? {
@@ -149,6 +165,8 @@ class SunViewModel(
             atmosphericConditions = effectiveConditions,
             unitSystem = settings.unitSystem,
             customUnits = settings.customUnits,
+            solarEclipseToday = eclipseToday,
+            liveSolarEclipse = liveEclipse,
         )
     }
 }

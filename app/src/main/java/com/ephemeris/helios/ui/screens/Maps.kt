@@ -75,6 +75,8 @@ fun Maps(
                     sunChartArrays = sun.chartArrays,
                     moonChartArrays = moon.chartArrays,
                     moonPhase = moonPhase,
+                    eclipseToday = ui.eclipseToday,
+                    liveEclipse = ui.liveEclipse,
                     topContentPadding = topOverlayHeight,
                     onMapCenterSettled = viewModel::onMapCenterSettled,
                 )
@@ -86,6 +88,7 @@ fun Maps(
                     currentSolarPosition = sun.position,
                     currentLunarPosition = moon.position,
                     moonIlluminationFraction = moonPhase.illuminationFraction.toDouble(),
+                    eclipseState = ui.liveEclipse,
                     topContentPadding = topOverlayHeight,
                     onMapCenterSettled = viewModel::onMapCenterSettled,
                 )
@@ -126,6 +129,8 @@ fun Maps(
                     showCalibrationSheet = showCompassCalibrationSheet,
                     onDismissCalibrationSheet = { showCompassCalibrationSheet = false },
                     topContentPadding = topOverlayHeight,
+                    eclipseToday = ui.eclipseToday,
+                    liveEclipse = ui.liveEclipse,
                 )
             }
 
@@ -149,6 +154,8 @@ fun Maps(
                     onDismissCalibrationSheet = { showCompassCalibrationSheet = false },
                     onMapCenterSettled = viewModel::onMapCenterSettled,
                     topContentPadding = topOverlayHeight,
+                    eclipseToday = ui.eclipseToday,
+                    liveEclipse = ui.liveEclipse,
                 )
             }
         }

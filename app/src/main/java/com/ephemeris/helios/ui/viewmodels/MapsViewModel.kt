@@ -7,6 +7,7 @@ import com.ephemeris.helios.data.EphemerisRepository
 import com.ephemeris.helios.data.LocationRepository
 import com.ephemeris.helios.data.MoonUiData
 import com.ephemeris.helios.data.SunUiData
+import com.ephemeris.helios.utils.calc.EclipseEphemeris
 import com.ephemeris.helios.utils.calc.LiveUpdatesData
 import com.ephemeris.helios.utils.getSunPhase
 import com.ephemeris.helios.utils.location.Coordinates
@@ -19,6 +20,8 @@ data class MapsUiState(
     val coordinates: Coordinates,
     val sun: SunUiData,
     val moon: MoonUiData,
+    val eclipseToday: EclipseEphemeris.LocalEclipseEvent? = null,
+    val liveEclipse: EclipseEphemeris.InstantEclipseState? = null,
 )
 
 class MapsViewModel(
@@ -63,6 +66,8 @@ class MapsViewModel(
                 live = live.moon,
                 daily = daily.moon,
             ),
+            eclipseToday = daily.eclipseToday,
+            liveEclipse = live.eclipseState,
         )
     }
 }

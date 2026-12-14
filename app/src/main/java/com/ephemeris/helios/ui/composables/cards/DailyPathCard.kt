@@ -76,8 +76,11 @@ import com.ephemeris.helios.ui.composables.charts.DailyChart
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.charts.PeriodElevationChart
 import com.ephemeris.helios.ui.composables.charts.PeriodTrajectoryChart
+import com.ephemeris.helios.ui.composables.charts.buildEclipseContactMarkers
 import com.ephemeris.helios.utils.location.Coordinates
 import com.ephemeris.helios.utils.calc.ChartTimeframe
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.LocalEclipseEvent
 import com.ephemeris.helios.utils.calc.MetricSeries
 import com.ephemeris.helios.utils.calc.PeriodTrajectoryData
 import com.ephemeris.helios.utils.calc.SolarEphemeris
@@ -184,6 +187,8 @@ fun CollapsibleDailyPathScaffold(
     phase: String = "",
     liveTime: ZonedDateTime = currentTime,
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
+    eclipseToday: LocalEclipseEvent? = null,
+    liveEclipse: InstantEclipseState? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -568,6 +573,8 @@ fun CollapsibleDailyPathScaffold(
                             type = type,
                             chartArrays = chartArrays,
                             moonPhase = moonPhase,
+                            eclipseToday = eclipseToday,
+                            liveEclipse = liveEclipse,
                             selectedChartType = selectedChartType,
                             onSelectedChartTypeChange = { selectedChartType = it },
                             expandedChartHeight = expandedChartHeight,
@@ -822,6 +829,8 @@ fun DailyPathCard(
     phase: String = "",
     liveTime: ZonedDateTime = currentTime,
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
+    eclipseToday: LocalEclipseEvent? = null,
+    liveEclipse: InstantEclipseState? = null,
     selectedChartType: Charts? = null,
     onSelectedChartTypeChange: ((Charts) -> Unit)? = null,
     expandedChartHeight: Dp? = null,
@@ -839,6 +848,9 @@ fun DailyPathCard(
     val liveHour: Float = liveTime.toDecimalHour()
     val isMoon = type is Charts.Moon
     val isTrajectory = activeChartType.javaClass.simpleName.contains("Trajectory")
+    val eclipseMarkers = remember(eclipseToday, currentTime.toLocalDate(), currentTime.zone) {
+        buildEclipseContactMarkers(eclipseToday, currentTime.zone, currentTime.toLocalDate())
+    }
 
     val periodElevationSeries by produceState<MetricSeries?>(
         initialValue = null,
@@ -965,6 +977,8 @@ fun DailyPathCard(
                         coordinates = coordinates,
                         isApparentElevation = isApparentElevation,
                         moonPhase = moonPhase,
+                        eclipseMarkers = eclipseMarkers,
+                        liveEclipse = liveEclipse,
                         modifier = clippedChartModifier.padding(vertical = 0.dp),
                     )
                 }

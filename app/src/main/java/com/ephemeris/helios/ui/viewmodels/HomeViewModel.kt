@@ -11,6 +11,7 @@ import com.ephemeris.helios.data.TimeRepository
 import com.ephemeris.helios.data.WeatherRepository
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.BurnTimeEstimate
+import com.ephemeris.helios.utils.calc.EclipseEphemeris
 import com.ephemeris.helios.utils.calc.ExposureEngine
 import com.ephemeris.helios.utils.calc.FitzpatrickSkinType
 import com.ephemeris.helios.utils.calc.LiveUpdatesData
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -45,6 +47,9 @@ data class HomeUiState(
     val spf: SpfOption,
     val isLiveWeatherApplied: Boolean,
     val effectiveConditions: AtmosphericConditions,
+    val eclipseToday: EclipseEphemeris.LocalEclipseEvent? = null,
+    val liveEclipse: EclipseEphemeris.InstantEclipseState? = null,
+    val upcomingEclipses: List<EclipseEphemeris.LocalEclipseEvent> = emptyList(),
 )
 
 private data class HomeEphemerisBundle(
@@ -75,9 +80,16 @@ private data class HomePhotoAstronomyCacheKey(
     val moonIlluminationBucket: Int,
 )
 
+private data class HomeUpcomingEclipseCacheKey(
+    val date: LocalDate,
+    val zoneId: ZoneId,
+    val latBucket: Int,
+    val lngBucket: Int,
+)
+
 class HomeViewModel(
     locationRepository: LocationRepository,
-    timeRepository: TimeRepository,
+    private val timeRepository: TimeRepository,
     ephemerisRepository: EphemerisRepository,
     weatherRepository: WeatherRepository,
     settingsDataStore: SettingsDataStore,
@@ -87,6 +99,13 @@ class HomeViewModel(
     @Volatile private var cachedBurnValue: BurnTimeEstimate? = null
     @Volatile private var cachedPhotoKey: HomePhotoAstronomyCacheKey? = null
     @Volatile private var cachedPhotoAstronomy: PhotoAstronomyEngine.DailyPhotoAstronomy? = null
+    @Volatile private var cachedUpcomingEclipseKey: HomeUpcomingEclipseCacheKey? = null
+    @Volatile private var cachedUpcomingEclipses: List<EclipseEphemeris.LocalEclipseEvent> = emptyList()
+
+    fun jumpToEclipseInstant(instantUtc: Instant) {
+        val zone = timeRepository.currentZoneId.value
+        timeRepository.travelTo(instantUtc.atZone(zone))
+    }
 
     private val ephemerisFlow = combine(
         timeRepository.currentTime,
@@ -205,6 +224,27 @@ class HomeViewModel(
             }
         }
 
+        val upcomingKey = HomeUpcomingEclipseCacheKey(
+            date = eph.time.toLocalDate(),
+            zoneId = eph.time.zone,
+            latBucket = (coords.latitude * 20.0).roundToInt(),
+            lngBucket = (coords.longitude * 20.0).roundToInt(),
+        )
+        val upcomingEclipses = if (upcomingKey == cachedUpcomingEclipseKey && cachedUpcomingEclipses.isNotEmpty()) {
+            cachedUpcomingEclipses
+        } else {
+            EclipseEphemeris.findUpcomingEclipses(
+                fromTime = eph.time.toLocalDate().atStartOfDay(eph.time.zone),
+                coordinates = coords,
+                count = 4,
+                maxYearsAhead = 6,
+                filter = EclipseEphemeris.EclipseFilter.VISIBLE_LOCALLY,
+            ).also {
+                cachedUpcomingEclipseKey = upcomingKey
+                cachedUpcomingEclipses = it
+            }
+        }
+
         return HomeUiState(
             currentTime = eph.time,
             isAutoUpdateEnabled = eph.isAutoUpdate,
@@ -218,6 +258,9 @@ class HomeViewModel(
             spf = settings.exposureSpf,
             isLiveWeatherApplied = isLiveWeatherApplied,
             effectiveConditions = effectiveConditions,
+            eclipseToday = daily.eclipseToday,
+            liveEclipse = live.eclipseState,
+            upcomingEclipses = upcomingEclipses,
         )
     }
 }

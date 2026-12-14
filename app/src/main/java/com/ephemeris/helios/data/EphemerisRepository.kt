@@ -6,6 +6,7 @@ import com.ephemeris.helios.ui.composables.cards.generateMoonData
 import com.ephemeris.helios.ui.composables.cards.generateSunData
 import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.calc.EclipseEphemeris
 import com.ephemeris.helios.utils.calc.LiveHourlyCalibration
 import com.ephemeris.helios.utils.calc.LiveUpdatesData
 import com.ephemeris.helios.utils.calc.LunarEphemeris
@@ -73,6 +74,7 @@ data class MoonDailyData(
 data class DailyEphemerisBundle(
     val sun: SunDailyData,
     val moon: MoonDailyData,
+    val eclipseToday: EclipseEphemeris.LocalEclipseEvent? = null,
 )
 
 /**
@@ -362,9 +364,19 @@ class EphemerisRepository(
                                 )
                             }
 
+                            val eclipseDeferred = async {
+                                EclipseEphemeris.findEclipseOnDate(
+                                    date = localDate,
+                                    zoneId = targetTime.zone,
+                                    coordinates = coords,
+                                    includeNotLocallyVisible = true,
+                                )
+                            }
+
                             DailyEphemerisBundle(
                                 sun = sunDeferred.await(),
                                 moon = moonDeferred.await(),
+                                eclipseToday = eclipseDeferred.await(),
                             )
                         }
 

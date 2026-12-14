@@ -3,6 +3,7 @@ package com.ephemeris.helios.ui.composables.maps
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
 import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import kotlin.math.pow
@@ -247,6 +248,9 @@ internal object ShadeMapLighting {
     private val MOON_BUILDING_SHADOW_COLOR = Color(0xFF0A1126)
     private val MOON_HILLSHADE_SHADOW_COLOR = Color(0xFF0B1124)
     private val MOON_HILLSHADE_HIGHLIGHT_COLOR = Color(0xFF738EC4)
+    private val BLOOD_MOON_DIRECT_TINT = Color(0xFF9E4430)
+    private val BLOOD_MOON_AMBIENT_TINT = Color(0xFF3E242E)
+    private val BLOOD_MOON_BUILDING_TINT = Color(0xFF6B4C56)
 
     fun evaluate(altitudeDeg: Double): ShadeMapLightingState = evaluate(
         sunAltitudeDeg = altitudeDeg,
@@ -254,28 +258,32 @@ internal object ShadeMapLighting {
         moonAltitudeDeg = null,
         moonAzimuthDeg = null,
         moonIlluminationFraction = 0.0,
+        eclipseState = null,
     )
 
     fun evaluate(
         solarPosition: SolarEphemeris.SolarPosition,
         lunarPosition: LunarEphemeris.LunarPosition?,
         moonIlluminationFraction: Double,
+        eclipseState: InstantEclipseState? = null,
     ): ShadeMapLightingState = evaluate(
         sunAltitudeDeg = solarPosition.altitude,
         sunAzimuthDeg = solarPosition.azimuth,
         moonAltitudeDeg = lunarPosition?.altitude,
         moonAzimuthDeg = lunarPosition?.azimuth,
         moonIlluminationFraction = moonIlluminationFraction,
+        eclipseState = eclipseState,
     )
 
     /**
-     * Evaluates atmospheric lighting and active cast-shadow parameters from the Sun's position
-     * and (once twilight is dark enough) the Moon's position & illuminated fraction.
+     * Evaluates atmospheric lighting and active cast-shadow parameters from the Sun's position,
+     * the Moon's position & illuminated fraction, and any active solar/lunar [eclipseState].
      *
      * Lunar shadows only emerge when all three physical conditions hold:
      * 1. Sky darkness: Sun below [MOON_SHADOW_SUN_ONSET_DEG] (`-6°`, ramping to full contrast by `-12.5°`).
      * 2. Lunar brightness: illuminated disc fraction above [MOON_SHADOW_MIN_ILLUMINATION] (`20%`),
-     *    weighted by a mild opposition-surge curve from Quarter → Gibbous → Full Moon.
+     *    weighted by a mild opposition-surge curve from Quarter → Gibbous → Full Moon, and
+     *    attenuated during umbral lunar eclipses.
      * 3. Lunar elevation: Moon above the geometric horizon (`> 0°`), ramping to full clarity by `10°`
      *    to model horizon atmospheric extinction.
      */
@@ -285,8 +293,21 @@ internal object ShadeMapLighting {
         moonAltitudeDeg: Double?,
         moonAzimuthDeg: Double?,
         moonIlluminationFraction: Double,
+        eclipseState: InstantEclipseState? = null,
     ): ShadeMapLightingState {
         val kf = interpolateKeyframe(sunAltitudeDeg)
+        val solarEclipseDim = (eclipseState as? InstantEclipseState.Solar)
+            ?.skyDimmingFactor
+            ?.coerceIn(0.0, 1.0)
+            ?: 0.0
+        val lunarEclipseDim = (eclipseState as? InstantEclipseState.Lunar)?.let { lunar ->
+            val penDim = lunar.penumbralMagnitude.coerceIn(0.0, 1.0) * 0.20
+            (penDim + lunar.umbralObscuration.coerceIn(0.0, 1.0) * 0.80).coerceIn(0.0, 1.0)
+        } ?: 0.0
+        val bloodMoonIntensity = (eclipseState as? InstantEclipseState.Lunar)
+            ?.bloodMoonIntensity
+            ?.coerceIn(0.0, 1.0)
+            ?: 0.0
 
         // Permanently disable Mapbox's native CSM shadow maps (which clamp at ~15°, cause
         // 19° terrain cascade patchwork, and produce roof shadow-acne flickering). Our unified
@@ -309,7 +330,7 @@ internal object ShadeMapLighting {
         } else {
             0.0
         }
-        val moonPotential = phaseGate * moonAltGate
+        val moonPotential = phaseGate * moonAltGate * (1.0 - lunarEclipseDim).coerceIn(0.0, 1.0)
         val moonShadowStrength = skyDarknessGate * moonPotential
         val isLunarShadowActive = moonAltitudeDeg != null &&
             moonAzimuthDeg != null &&
@@ -326,6 +347,7 @@ internal object ShadeMapLighting {
             val moonAz = moonAzimuthDeg
             val moonColorT = smoothstep(0.0, 0.22, moonShadowStrength).toFloat()
             val moonTintT = moonShadowStrength.toFloat()
+            val bloodTint = (bloodMoonIntensity * 0.55).toFloat().coerceIn(0f, 0.65f)
 
             val highMoonTaper = smoothstep(15.0, 45.0, moonAlt)
             val peakLunarBuildingOpacity = lerpDouble(0.40, 0.34, highMoonTaper)
@@ -340,19 +362,24 @@ internal object ShadeMapLighting {
             val hillshadeExaggeration = (kf.hillshadeExaggeration * sunHandoffFade + 0.26 * moonShadowStrength)
                 .coerceIn(0.0, 0.45)
 
+            val directTarget = lerp(MOON_DIRECT_COLOR, BLOOD_MOON_DIRECT_TINT, bloodTint)
+            val ambientTarget = lerp(MOON_AMBIENT_COLOR, BLOOD_MOON_AMBIENT_TINT, bloodTint)
+            val buildingTarget = lerp(MOON_BUILDING_COLOR, BLOOD_MOON_BUILDING_TINT, bloodTint)
+            val highlightTarget = lerp(MOON_HILLSHADE_HIGHLIGHT_COLOR, BLOOD_MOON_DIRECT_TINT, bloodTint * 0.7f)
+
             return ShadeMapLightingState(
-                sunColor = lerp(kf.sunColor, MOON_DIRECT_COLOR, moonColorT),
+                sunColor = lerp(kf.sunColor, directTarget, moonColorT),
                 directIntensity = directIntensity,
-                ambientColor = lerp(kf.ambientColor, MOON_AMBIENT_COLOR, moonTintT),
+                ambientColor = lerp(kf.ambientColor, ambientTarget, moonTintT),
                 ambientIntensity = ambientIntensity,
-                buildingColor = lerp(kf.buildingColor, MOON_BUILDING_COLOR, moonTintT * 0.85f),
+                buildingColor = lerp(kf.buildingColor, buildingTarget, moonTintT * 0.85f),
                 terrainShadowColor = lerp(kf.terrainShadowColor, MOON_TERRAIN_SHADOW_COLOR, moonColorT),
                 terrainShadowOpacity = lunarTerrainOpacity,
                 buildingShadowColor = lerp(kf.buildingShadowColor, MOON_BUILDING_SHADOW_COLOR, moonColorT),
                 nativeBuildingShadowIntensity = nativeShadowIntensity,
                 customBuildingShadowOpacity = lunarBuildingOpacity,
                 hillshadeShadowColor = lerp(kf.hillshadeShadowColor, MOON_HILLSHADE_SHADOW_COLOR, moonColorT),
-                hillshadeHighlightColor = lerp(kf.hillshadeHighlightColor, MOON_HILLSHADE_HIGHLIGHT_COLOR, moonColorT),
+                hillshadeHighlightColor = lerp(kf.hillshadeHighlightColor, highlightTarget, moonColorT),
                 hillshadeExaggeration = hillshadeExaggeration,
                 activeLightAzimuthDeg = moonAz,
                 activeLightAltitudeDeg = moonAlt,
@@ -365,26 +392,69 @@ internal object ShadeMapLighting {
         val horizonGate = smoothstep(SHADOW_CUTOFF_ALTITUDE_DEG, 1.5, sunAltitudeDeg)
         val highSunTaper = smoothstep(15.0, 45.0, sunAltitudeDeg)
         val peakBuildingOpacity = lerpDouble(0.54, 0.46, highSunTaper)
-        val customBuildingShadowOpacity = peakBuildingOpacity * horizonGate
+        var customBuildingShadowOpacity = peakBuildingOpacity * horizonGate
 
         // Sync terrain shadow fade-out strictly to SHADOW_CUTOFF_ALTITUDE_DEG (-1.5°)
         val terrainHorizonGate = smoothstep(SHADOW_CUTOFF_ALTITUDE_DEG, 0.0, sunAltitudeDeg)
-        val terrainShadowOpacity = kf.terrainShadowOpacity * terrainHorizonGate
+        var terrainShadowOpacity = kf.terrainShadowOpacity * terrainHorizonGate
+
+        var outSunColor = kf.sunColor
+        var outDirectIntensity = kf.directIntensity * sunHandoffFade
+        var outAmbientColor = kf.ambientColor
+        var outAmbientIntensity = kf.ambientIntensity
+        var outBuildingColor = kf.buildingColor
+        var outTerrainShadowColor = kf.terrainShadowColor
+        var outBuildingShadowColor = kf.buildingShadowColor
+        var outHillshadeShadowColor = kf.hillshadeShadowColor
+        var outHillshadeHighlightColor = kf.hillshadeHighlightColor
+        var outHillshadeExaggeration = kf.hillshadeExaggeration * sunHandoffFade
+
+        // Solar eclipse twilight/totality modulation: dims direct light, fades cast shadows to 0 in
+        // totality, and cools ambient lighting toward deep nautical twilight while preserving 3D relief.
+        if (solarEclipseDim > 0.001 && sunAltitudeDeg > -6.0) {
+            val eclipseTwilightKf = interpolateKeyframe(-8.5)
+            val dimF = solarEclipseDim.toFloat()
+            val shadowRetention = (1.0 - solarEclipseDim.pow(1.15)).coerceIn(0.0, 1.0)
+            outSunColor = lerp(outSunColor, eclipseTwilightKf.sunColor, dimF * 0.90f)
+            outDirectIntensity = lerpDouble(outDirectIntensity, eclipseTwilightKf.directIntensity, solarEclipseDim)
+                .coerceIn(0.0, 1.0)
+            outAmbientColor = lerp(outAmbientColor, eclipseTwilightKf.ambientColor, dimF * 0.92f)
+            outAmbientIntensity = lerpDouble(outAmbientIntensity, eclipseTwilightKf.ambientIntensity, solarEclipseDim)
+                .coerceIn(0.0, 1.0)
+            outBuildingColor = lerp(outBuildingColor, eclipseTwilightKf.buildingColor, dimF * 0.88f)
+            outTerrainShadowColor = lerp(outTerrainShadowColor, eclipseTwilightKf.terrainShadowColor, dimF)
+            outBuildingShadowColor = lerp(outBuildingShadowColor, eclipseTwilightKf.buildingShadowColor, dimF)
+            outHillshadeShadowColor = lerp(outHillshadeShadowColor, eclipseTwilightKf.hillshadeShadowColor, dimF)
+            outHillshadeHighlightColor = lerp(outHillshadeHighlightColor, eclipseTwilightKf.hillshadeHighlightColor, dimF)
+            outHillshadeExaggeration = lerpDouble(
+                outHillshadeExaggeration,
+                eclipseTwilightKf.hillshadeExaggeration,
+                solarEclipseDim,
+            ).coerceIn(0.0, 0.45)
+            terrainShadowOpacity *= shadowRetention
+            customBuildingShadowOpacity *= shadowRetention
+        } else if (bloodMoonIntensity > 0.05 && skyDarknessGate > 0.05 && moonAltGate > 0.01) {
+            // Total Blood Moon: lunar cast shadows are suppressed, leaving a faint copper night wash
+            val bloodWash = (bloodMoonIntensity * skyDarknessGate * moonAltGate * 0.35).toFloat().coerceIn(0f, 0.40f)
+            outAmbientColor = lerp(outAmbientColor, BLOOD_MOON_AMBIENT_TINT, bloodWash)
+            outBuildingColor = lerp(outBuildingColor, BLOOD_MOON_BUILDING_TINT, bloodWash * 0.75f)
+            outHillshadeHighlightColor = lerp(outHillshadeHighlightColor, BLOOD_MOON_DIRECT_TINT, bloodWash * 0.55f)
+        }
 
         return ShadeMapLightingState(
-            sunColor = kf.sunColor,
-            directIntensity = kf.directIntensity * sunHandoffFade,
-            ambientColor = kf.ambientColor,
-            ambientIntensity = kf.ambientIntensity,
-            buildingColor = kf.buildingColor,
-            terrainShadowColor = kf.terrainShadowColor,
+            sunColor = outSunColor,
+            directIntensity = outDirectIntensity,
+            ambientColor = outAmbientColor,
+            ambientIntensity = outAmbientIntensity,
+            buildingColor = outBuildingColor,
+            terrainShadowColor = outTerrainShadowColor,
             terrainShadowOpacity = terrainShadowOpacity,
-            buildingShadowColor = kf.buildingShadowColor,
+            buildingShadowColor = outBuildingShadowColor,
             nativeBuildingShadowIntensity = nativeShadowIntensity,
             customBuildingShadowOpacity = customBuildingShadowOpacity,
-            hillshadeShadowColor = kf.hillshadeShadowColor,
-            hillshadeHighlightColor = kf.hillshadeHighlightColor,
-            hillshadeExaggeration = kf.hillshadeExaggeration * sunHandoffFade,
+            hillshadeShadowColor = outHillshadeShadowColor,
+            hillshadeHighlightColor = outHillshadeHighlightColor,
+            hillshadeExaggeration = outHillshadeExaggeration,
             activeLightAzimuthDeg = sunAzimuthDeg,
             activeLightAltitudeDeg = sunAltitudeDeg,
             isLunarShadowActive = false,

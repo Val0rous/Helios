@@ -3,6 +3,7 @@ package com.ephemeris.helios.ui.composables.charts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.ephemeris.helios.utils.Charts
+import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
 import com.ephemeris.helios.utils.charts.IS_APPARENT_ELEVATION_DEFAULT
 import com.ephemeris.helios.utils.location.Coordinates
 
@@ -26,6 +27,8 @@ fun DailyComboChart(
     isApparentElevation: Boolean = IS_APPARENT_ELEVATION_DEFAULT,
     liveHour: Float = currentHour,
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
+    eclipseMarkers: List<EclipseContactMarker> = emptyList(),
+    liveEclipse: InstantEclipseState? = null,
 ) {
     val secondaryChartType = if (chartType.javaClass.simpleName.contains("Trajectory")) {
         Charts.Moon.Daily.Trajectory
@@ -49,5 +52,7 @@ fun DailyComboChart(
         currentSecondaryAzimuth = currentMoonAzimuth,
         currentSecondaryAltitude = currentMoonAltitude,
         secondaryChartType = secondaryChartType,
+        eclipseMarkers = eclipseMarkers,
+        liveEclipse = liveEclipse,
     )
 }
