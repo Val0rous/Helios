@@ -1,7 +1,6 @@
 package com.ephemeris.helios.ui.composables.maps
 
 import androidx.compose.ui.graphics.toArgb
-import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CustomLayerHost
 import com.mapbox.maps.CustomLayerRenderParameters
@@ -59,14 +58,11 @@ internal class MapboxBuildingShadowLayerHost(
         )
     }
 
-    fun updateLighting(
-        solar: SolarEphemeris.SolarPosition,
-        lighting: ShadeMapLightingState,
-    ) {
+    fun updateLighting(lighting: ShadeMapLightingState) {
         latestLighting.set(
             BuildingLightingUniforms(
-                sunAzimuthDeg = solar.azimuth,
-                sunAltitudeDeg = solar.altitude,
+                sunAzimuthDeg = lighting.activeLightAzimuthDeg,
+                sunAltitudeDeg = lighting.activeLightAltitudeDeg,
                 sunColorArgb = lighting.sunColor.toArgb(),
                 directIntensity = lighting.directIntensity.toFloat(),
                 ambientColorArgb = lighting.ambientColor.toArgb(),

@@ -166,6 +166,7 @@ private data class GroundDirectionLabel(
 
 private data class GroundHorizonEventMarker(
     val azimuthDeg: Double,
+    val altitudeDeg: Double,
     val color: Color,
     val layout: TextLayoutResult,
 )
@@ -437,22 +438,42 @@ internal fun FullscreenGroundView(
     val latestEyeOffset by rememberUpdatedState(eyeEnuOffset)
     val latestVisualLatLng by rememberUpdatedState(visualLat to visualLng)
 
-    // Precompute Sun & Moon daily paths (terrain-occluded in 3D DEM mode, geometric horizon over street photos)
+    // Use the exact same apparent rise/set horizon thresholds as the rest of Helios
+    // (standard refraction + upper-limb semidiameter + optional horizon dip & instantaneous radius)
+    val sunHorizonAlt = location.sunApparentHorizonAlt(currentSolarPosition.distanceAu)
+    val moonHorizonAlt = location.moonApparentHorizonAlt(currentLunarPosition.distanceKm)
+    val sunSemiDiameterDeg = if (location.useInstantaneousSemidiameter) {
+        SolarEphemeris.calculateSemiDiameterDeg(currentSolarPosition.distanceAu)
+    } else {
+        SolarEphemeris.MEAN_SEMI_DIAMETER_DEG
+    }
+    val moonSemiDiameterDeg = if (location.useInstantaneousSemidiameter) {
+        LunarEphemeris.calculateSemiDiameterDeg(currentLunarPosition.distanceKm)
+    } else {
+        LunarEphemeris.MEAN_SEMI_DIAMETER_DEG
+    }
+
+    // Precompute Sun & Moon daily paths (terrain-occluded + refraction/semidiameter in 3D DEM mode,
+    // apparent horizon in Street View)
     val occlusionMeshForPaths = if (isShowingStreetPanorama) null else activeTerrainMesh
-    val sunTrajectory = remember(sunChartArrays, location.sunApparentHorizonAlt, occlusionMeshForPaths) {
+    val sunTrajectory = remember(sunChartArrays, sunHorizonAlt, sunSemiDiameterDeg, occlusionMeshForPaths) {
         GroundViewTerrainBuilder.buildTerrainOccludedTrajectory(
             elevations = sunChartArrays?.yDataSets?.get(Charts.Sun.Daily.Elevation),
             azimuths = sunChartArrays?.xDataSets?.get(Charts.Sun.Daily.Trajectory),
-            fallbackHorizonAltDeg = location.sunApparentHorizonAlt,
+            fallbackHorizonAltDeg = sunHorizonAlt,
             terrainMesh = occlusionMeshForPaths,
+            refractionHorizonDeg = SolarEphemeris.REFRACTION_HORIZON_DEG,
+            semiDiameterDeg = sunSemiDiameterDeg,
         )
     }
-    val moonTrajectory = remember(moonChartArrays, location.moonApparentHorizonAlt, occlusionMeshForPaths) {
+    val moonTrajectory = remember(moonChartArrays, moonHorizonAlt, moonSemiDiameterDeg, occlusionMeshForPaths) {
         GroundViewTerrainBuilder.buildTerrainOccludedTrajectory(
             elevations = moonChartArrays?.yDataSets?.get(Charts.Moon.Daily.Elevation),
             azimuths = moonChartArrays?.xDataSets?.get(Charts.Moon.Daily.Trajectory),
-            fallbackHorizonAltDeg = location.moonApparentHorizonAlt,
+            fallbackHorizonAltDeg = moonHorizonAlt,
             terrainMesh = occlusionMeshForPaths,
+            refractionHorizonDeg = LunarEphemeris.REFRACTION_HORIZON_DEG,
+            semiDiameterDeg = moonSemiDiameterDeg,
         )
     }
 
@@ -536,20 +557,22 @@ internal fun FullscreenGroundView(
         solarEvents.sunsetAzimuth,
         lunarEvents.moonriseAzimuth,
         lunarEvents.moonsetAzimuth,
+        sunHorizonAlt,
+        moonHorizonAlt,
     ) {
         val style = baseLabelStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
         buildList {
             solarEvents.sunriseAzimuth?.let {
-                add(GroundHorizonEventMarker(it, GV_SUNRISE_COLOR, textMeasurer.measure("Sunrise", style)))
+                add(GroundHorizonEventMarker(it, sunHorizonAlt, GV_SUNRISE_COLOR, textMeasurer.measure("Sunrise", style)))
             }
             solarEvents.sunsetAzimuth?.let {
-                add(GroundHorizonEventMarker(it, GV_SUNSET_COLOR, textMeasurer.measure("Sunset", style)))
+                add(GroundHorizonEventMarker(it, sunHorizonAlt, GV_SUNSET_COLOR, textMeasurer.measure("Sunset", style)))
             }
             lunarEvents.moonriseAzimuth?.let {
-                add(GroundHorizonEventMarker(it, MaterialColors.Blue500, textMeasurer.measure("Moonrise", style)))
+                add(GroundHorizonEventMarker(it, moonHorizonAlt, MaterialColors.Blue500, textMeasurer.measure("Moonrise", style)))
             }
             lunarEvents.moonsetAzimuth?.let {
-                add(GroundHorizonEventMarker(it, MaterialColors.Blue700, textMeasurer.measure("Moonset", style)))
+                add(GroundHorizonEventMarker(it, moonHorizonAlt, MaterialColors.Blue700, textMeasurer.measure("Moonset", style)))
             }
         }
     }
@@ -1247,12 +1270,12 @@ internal fun FullscreenGroundView(
             sunTrajectory?.let { drawHourlyMarks(it.hourlyMarks, GV_SUN_TICK_FILL, drawOccludedPass = true) }
             moonTrajectory?.let { drawHourlyMarks(it.hourlyMarks, GV_MOON_TICK_FILL, drawOccludedPass = true) }
 
-            // 2f. Horizon Rise/Set Event Markers
+            // 2f. Horizon Rise/Set Event Markers (placed at true apparent rise/set altitudes)
             val eventDotOutlineR = 5.4.dp.toPx()
             val eventDotFillR = 4.dp.toPx()
             val placedEventLabels = ArrayList<Offset>(4)
             for (marker in horizonEventMarkers) {
-                val pt = projection.projectSky(marker.azimuthDeg, 0.0) ?: continue
+                val pt = projection.projectSky(marker.azimuthDeg, marker.altitudeDeg) ?: continue
                 if (!pt.isOnScreen) continue
                 val c = Offset(pt.x, pt.y)
                 drawCircle(GV_OUTLINE_COLOR, radius = eventDotOutlineR, center = c)
@@ -1350,19 +1373,25 @@ internal fun FullscreenGroundView(
                 }
             }
 
-            // 2g. Current Sun & Moon Discs (vivid when above terrain ridge, dimmed when behind peaks)
+            // 2g. Current Sun & Moon Discs (vivid when above apparent horizon/ridge, dimmed when below)
             val sunVec = Compass3DMath.skyToEnu(currentSolarPosition.azimuth, currentSolarPosition.altitude, 1f)
             val moonVec = Compass3DMath.skyToEnu(currentLunarPosition.azimuth, currentLunarPosition.altitude, 1f)
-            val isSunVisible = if (occlusionMeshForPaths != null) {
-                !occlusionMeshForPaths.isOccludedByTerrain(currentSolarPosition.azimuth, currentSolarPosition.altitude)
-            } else {
-                currentSolarPosition.altitude >= location.sunApparentHorizonAlt
-            }
-            val isMoonVisible = if (occlusionMeshForPaths != null) {
-                !occlusionMeshForPaths.isOccludedByTerrain(currentLunarPosition.azimuth, currentLunarPosition.altitude)
-            } else {
-                currentLunarPosition.altitude >= location.moonApparentHorizonAlt
-            }
+            val sunVisibleThreshold = GroundViewCameraMath.apparentHorizonThresholdDeg(
+                azimuthDeg = currentSolarPosition.azimuth,
+                fallbackHorizonAltDeg = sunHorizonAlt,
+                terrainMesh = occlusionMeshForPaths,
+                refractionHorizonDeg = SolarEphemeris.REFRACTION_HORIZON_DEG,
+                semiDiameterDeg = sunSemiDiameterDeg,
+            )
+            val moonVisibleThreshold = GroundViewCameraMath.apparentHorizonThresholdDeg(
+                azimuthDeg = currentLunarPosition.azimuth,
+                fallbackHorizonAltDeg = moonHorizonAlt,
+                terrainMesh = occlusionMeshForPaths,
+                refractionHorizonDeg = LunarEphemeris.REFRACTION_HORIZON_DEG,
+                semiDiameterDeg = moonSemiDiameterDeg,
+            )
+            val isSunVisible = currentSolarPosition.altitude >= sunVisibleThreshold
+            val isMoonVisible = currentLunarPosition.altitude >= moonVisibleThreshold
 
             fun DrawScope.drawCelestialBody(
                 vec: Vec3,

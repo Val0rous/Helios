@@ -84,6 +84,8 @@ fun Maps(
                 FullscreenShadeMap(
                     location = ui.coordinates,
                     currentSolarPosition = sun.position,
+                    currentLunarPosition = moon.position,
+                    moonIlluminationFraction = moonPhase.illuminationFraction.toDouble(),
                     topContentPadding = topOverlayHeight,
                     onMapCenterSettled = viewModel::onMapCenterSettled,
                 )

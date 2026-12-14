@@ -1,6 +1,7 @@
 package com.ephemeris.helios.ui.composables.maps
 
 import com.ephemeris.helios.utils.calc.MilkyWayEphemeris
+import com.ephemeris.helios.utils.calc.SolarEphemeris
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -411,6 +412,48 @@ internal object GroundViewCameraMath {
         val altSmooth = altT * altT * (3.0 - 2.0 * altT)
 
         return (skySmooth * altSmooth).toFloat()
+    }
+
+    /**
+     * Standard atmospheric refraction (degrees) at apparent skyline elevation [apparentAltDeg],
+     * normalized so `apparentAltDeg <= 0°` matches [refractionHorizonDeg] (`0.567°` = 34').
+     */
+    fun atmosphericRefractionDeg(
+        apparentAltDeg: Double,
+        refractionHorizonDeg: Double = SolarEphemeris.REFRACTION_HORIZON_DEG,
+    ): Double {
+        if (refractionHorizonDeg <= 0.0) return 0.0
+        val h = apparentAltDeg.coerceIn(0.0, 89.9)
+        if (h <= 0.0) return refractionHorizonDeg
+        val r0 = 1.0 / (60.0 * tan(Math.toRadians(7.31 / 4.4)))
+        val rH = 1.0 / (60.0 * tan(Math.toRadians(h + 7.31 / (h + 4.4))))
+        return (refractionHorizonDeg * (rH / r0)).coerceAtLeast(0.0)
+    }
+
+    /**
+     * Effective rise/set center-altitude threshold (degrees) for a celestial body along
+     * [azimuthDeg], matching [SolarEphemeris] / [LunarEphemeris] apparent horizon thresholds
+     * (`-0.833°` Sun / `-0.825°` Moon, minus optional horizon dip & instantaneous semidiameter)
+     * in Street View and across open terrain, while applying altitude-dependent refraction +
+     * angular semidiameter across elevated 3D mountain ridges.
+     */
+    fun apparentHorizonThresholdDeg(
+        azimuthDeg: Double,
+        fallbackHorizonAltDeg: Double,
+        terrainMesh: GroundViewTerrainMesh?,
+        refractionHorizonDeg: Double = 0.0,
+        semiDiameterDeg: Double = 0.0,
+    ): Double {
+        if (terrainMesh == null) return fallbackHorizonAltDeg
+        val terrainAlt = terrainMesh.sampleHorizonAltDeg(azimuthDeg)
+        val offsetDeg = atmosphericRefractionDeg(terrainAlt, refractionHorizonDeg) + semiDiameterDeg
+        return if (terrainAlt > 0.0) {
+            terrainAlt - offsetDeg
+        } else if (offsetDeg > 0.0) {
+            min(fallbackHorizonAltDeg, terrainAlt - offsetDeg)
+        } else {
+            terrainAlt
+        }
     }
 }
 
@@ -1028,6 +1071,8 @@ internal object GroundViewTerrainBuilder {
         azimuths: FloatArray?,
         fallbackHorizonAltDeg: Double,
         terrainMesh: GroundViewTerrainMesh?,
+        refractionHorizonDeg: Double = 0.0,
+        semiDiameterDeg: Double = 0.0,
         radius: Float = 1f,
     ): GroundViewTrajectory3D? {
         if (elevations == null || azimuths == null) return null
@@ -1038,8 +1083,13 @@ internal object GroundViewTerrainBuilder {
         val occludedSegments = mutableListOf<List<Vec3>>()
         val hourlyMarks = mutableListOf<GroundViewHourlyMark>()
 
-        fun horizonAt(azDeg: Double): Double =
-            terrainMesh?.sampleHorizonAltDeg(azDeg) ?: fallbackHorizonAltDeg
+        fun horizonAt(azDeg: Double): Double = GroundViewCameraMath.apparentHorizonThresholdDeg(
+            azimuthDeg = azDeg,
+            fallbackHorizonAltDeg = fallbackHorizonAltDeg,
+            terrainMesh = terrainMesh,
+            refractionHorizonDeg = refractionHorizonDeg,
+            semiDiameterDeg = semiDiameterDeg,
+        )
 
         var currentSeg = mutableListOf<Vec3>()
         var currentVisible = elevations[0].toDouble() >= horizonAt(azimuths[0].toDouble())

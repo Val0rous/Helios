@@ -87,6 +87,106 @@ class ShadeMapShadowEnginesTest {
         }
     }
 
+    @Test
+    fun lighting_enablesMoonShadowsOnlyWhenDarkEnoughAndScalesGraduallyWithPhaseAndAltitude() {
+        // 1. Daytime and civil twilight: even a high Full Moon MUST NOT cast lunar shadows
+        val daytime = ShadeMapLighting.evaluate(
+            sunAltitudeDeg = 20.0,
+            sunAzimuthDeg = 180.0,
+            moonAltitudeDeg = 40.0,
+            moonAzimuthDeg = 90.0,
+            moonIlluminationFraction = 1.0,
+        )
+        assertFalse(daytime.isLunarShadowActive)
+        assertEquals(180.0, daytime.activeLightAzimuthDeg, 1e-6)
+
+        val civilTwilight = ShadeMapLighting.evaluate(
+            sunAltitudeDeg = -4.0,
+            sunAzimuthDeg = 280.0,
+            moonAltitudeDeg = 40.0,
+            moonAzimuthDeg = 90.0,
+            moonIlluminationFraction = 1.0,
+        )
+        assertFalse(civilTwilight.isLunarShadowActive)
+        assertEquals(0.0, civilTwilight.terrainShadowOpacity, 1e-6)
+        assertEquals(0.0, civilTwilight.customBuildingShadowOpacity, 1e-6)
+
+        // 2. Deep night: New Moon / thin crescent or Moon below horizon casts NO shadows
+        val newMoonNight = ShadeMapLighting.evaluate(
+            sunAltitudeDeg = -18.0,
+            sunAzimuthDeg = 0.0,
+            moonAltitudeDeg = 45.0,
+            moonAzimuthDeg = 140.0,
+            moonIlluminationFraction = 0.15,
+        )
+        assertFalse(newMoonNight.isLunarShadowActive)
+        assertEquals(0.0, newMoonNight.terrainShadowOpacity, 1e-6)
+        assertEquals(0.0, newMoonNight.customBuildingShadowOpacity, 1e-6)
+
+        val moonBelowHorizon = ShadeMapLighting.evaluate(
+            sunAltitudeDeg = -18.0,
+            sunAzimuthDeg = 0.0,
+            moonAltitudeDeg = -1.0,
+            moonAzimuthDeg = 140.0,
+            moonIlluminationFraction = 1.0,
+        )
+        assertFalse(moonBelowHorizon.isLunarShadowActive)
+        assertEquals(0.0, moonBelowHorizon.terrainShadowOpacity, 1e-6)
+
+        // 3. Gradual emergence as sky darkens (nautical -> astronomical twilight) with Full Moon
+        val nauticalTwilight = ShadeMapLighting.evaluate(
+            sunAltitudeDeg = -8.5,
+            sunAzimuthDeg = 290.0,
+            moonAltitudeDeg = 35.0,
+            moonAzimuthDeg = 125.0,
+            moonIlluminationFraction = 1.0,
+        )
+        val fullMoonNight = ShadeMapLighting.evaluate(
+            sunAltitudeDeg = -18.0,
+            sunAzimuthDeg = 0.0,
+            moonAltitudeDeg = 35.0,
+            moonAzimuthDeg = 125.0,
+            moonIlluminationFraction = 1.0,
+        )
+        assertTrue(nauticalTwilight.isLunarShadowActive)
+        assertTrue(fullMoonNight.isLunarShadowActive)
+        assertEquals(125.0, fullMoonNight.activeLightAzimuthDeg, 1e-6)
+        assertEquals(35.0, fullMoonNight.activeLightAltitudeDeg, 1e-6)
+        assertTrue(
+            "Full astronomical night should have stronger lunar shadows than mid-nautical twilight",
+            fullMoonNight.terrainShadowOpacity > nauticalTwilight.terrainShadowOpacity * 1.5,
+        )
+        assertTrue(
+            "Full Moon shadows should be clearly visible yet softer than daytime Sun",
+            fullMoonNight.terrainShadowOpacity in 0.30..0.42 &&
+                fullMoonNight.customBuildingShadowOpacity in 0.30..0.42,
+        )
+
+        // 4. Phase monotonicity: Quarter < Gibbous < Full Moon
+        val quarterMoon = ShadeMapLighting.evaluate(-18.0, 0.0, 35.0, 125.0, 0.50)
+        val gibbousMoon = ShadeMapLighting.evaluate(-18.0, 0.0, 35.0, 125.0, 0.75)
+        assertTrue(quarterMoon.isLunarShadowActive)
+        assertTrue(quarterMoon.terrainShadowOpacity < gibbousMoon.terrainShadowOpacity)
+        assertTrue(gibbousMoon.terrainShadowOpacity < fullMoonNight.terrainShadowOpacity)
+
+        // 5. Lunar horizon extinction: low 2° Moon casts much softer shadow than high 35° Moon
+        val lowMoon = ShadeMapLighting.evaluate(-18.0, 0.0, 2.0, 125.0, 1.0)
+        assertTrue(lowMoon.isLunarShadowActive)
+        assertTrue(lowMoon.terrainShadowOpacity < fullMoonNight.terrainShadowOpacity * 0.25)
+
+        // 6. Smooth handoff across -6° onset & Mapbox spec bounds across full sweep
+        var prevDirect = ShadeMapLighting.evaluate(-2.0, 270.0, 35.0, 120.0, 1.0).directIntensity
+        for (tenths in -21 downTo -180) {
+            val sunAlt = tenths / 10.0
+            val s = ShadeMapLighting.evaluate(sunAlt, 270.0, 35.0, 120.0, 1.0)
+            assertTrue("Smooth direct intensity at sunAlt=$sunAlt°", abs(s.directIntensity - prevDirect) < 0.05)
+            assertTrue("hillshade <= 0.46 at sunAlt=$sunAlt°", s.hillshadeExaggeration in 0.0..0.46)
+            assertTrue("directIntensity in [0,1] at sunAlt=$sunAlt°", s.directIntensity in 0.0..1.0)
+            assertTrue("ambientIntensity in [0,1] at sunAlt=$sunAlt°", s.ambientIntensity in 0.0..1.0)
+            prevDirect = s.directIntensity
+        }
+    }
+
     // --- TerrainShadowMath tests ---
 
     @Test

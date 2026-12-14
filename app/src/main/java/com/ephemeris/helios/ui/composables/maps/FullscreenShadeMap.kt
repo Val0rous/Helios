@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.data.MapboxTokenRepository
 import com.ephemeris.helios.data.MapboxTokenState
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
+import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.location.Coordinates
 import com.google.android.gms.maps.model.LatLng
@@ -118,6 +119,8 @@ private const val TERRAIN_EXAGGERATION = 1.2
 fun FullscreenShadeMap(
     location: Coordinates,
     currentSolarPosition: SolarEphemeris.SolarPosition,
+    currentLunarPosition: LunarEphemeris.LunarPosition? = null,
+    moonIlluminationFraction: Double = 0.0,
     topContentPadding: Dp = 0.dp,
     onMapCenterSettled: (Coordinates) -> Unit,
     modifier: Modifier = Modifier,
@@ -201,6 +204,8 @@ fun FullscreenShadeMap(
 
     val latestLocation by rememberUpdatedState(location)
     val latestSolarPosition by rememberUpdatedState(currentSolarPosition)
+    val latestLunarPosition by rememberUpdatedState(currentLunarPosition)
+    val latestMoonIllumination by rememberUpdatedState(moonIlluminationFraction)
     var isProgrammaticMove by remember { mutableStateOf(false) }
     var hasUserPanGesture by remember { mutableStateOf(false) }
     var wasPolar by remember { mutableStateOf(initialPolar) }
@@ -226,8 +231,10 @@ fun FullscreenShadeMap(
     var cachedBuildings by remember { mutableStateOf<List<BuildingFootprint>>(emptyList()) }
     var cachedBuildingBounds by remember { mutableStateOf<GeoBounds?>(null) }
     var buildingsVersion by remember { mutableIntStateOf(0) }
-    var lastTerrainSunAz by remember { mutableDoubleStateOf(Double.NaN) }
-    var lastTerrainSunAlt by remember { mutableDoubleStateOf(Double.NaN) }
+    var lastTerrainLightAz by remember { mutableDoubleStateOf(Double.NaN) }
+    var lastTerrainLightAlt by remember { mutableDoubleStateOf(Double.NaN) }
+    var lastTerrainWasLunar by remember { mutableStateOf(false) }
+    var lastTerrainHadShadow by remember { mutableStateOf(false) }
     var mapIdleCancelable by remember { mutableStateOf<Cancelable?>(null) }
     var queryBuildingsCancelable by remember { mutableStateOf<Cancelable?>(null) }
 
@@ -384,22 +391,35 @@ fun FullscreenShadeMap(
         }
     }
 
-    // Real-time ephemeris & shadow update pipeline (unified across light & dark modes)
-    LaunchedEffect(currentSolarPosition, styleReadyVersion, buildingsVersion) {
+    // Real-time ephemeris & shadow update pipeline (unified across light & dark modes,
+    // automatically switching to cool silvery moonlight shadows when sky darkness & lunar phase allow)
+    LaunchedEffect(
+        currentSolarPosition,
+        currentLunarPosition,
+        moonIlluminationFraction,
+        styleReadyVersion,
+        buildingsVersion,
+    ) {
         val mapView = mapViewRef ?: return@LaunchedEffect
         val style = mapView.mapboxMap.style ?: return@LaunchedEffect
         if (!style.isValid()) return@LaunchedEffect
 
         val solar = currentSolarPosition
-        val lighting = ShadeMapLighting.evaluate(solar.altitude)
+        val lighting = ShadeMapLighting.evaluate(
+            solarPosition = solar,
+            lunarPosition = currentLunarPosition,
+            moonIlluminationFraction = moonIlluminationFraction,
+        )
+        val activeAz = lighting.activeLightAzimuthDeg
+        val activeAlt = lighting.activeLightAltitudeDeg
         val cameraZoom = mapView.mapboxMap.cameraState.zoom
 
-        // 1. Apply continuous sky + sun lighting & update 3D shadow-mapped building layer uniforms
-        applyLightingToStyle(style, solar, lighting, cameraZoom)
-        buildingShadowLayerHost.updateLighting(solar, lighting)
+        // 1. Apply continuous sky + active light (Sun or Moon) & update 3D shadow-mapped building layer uniforms
+        applyLightingToStyle(style, lighting, cameraZoom)
+        buildingShadowLayerHost.updateLighting(lighting)
         mapView.mapboxMap.triggerRepaint()
 
-        // 2. Render unified building cast shadows across all daytime altitudes onto ImageSource beneath 3d-buildings
+        // 2. Render unified building cast shadows across daytime sun & dark moonlit nights onto ImageSource beneath 3d-buildings
         val showCustomBuildingShadows =
             lighting.customBuildingShadowOpacity > 0.005 &&
                 cameraZoom >= BuildingShadowMath.MIN_ZOOM_FOR_BUILDING_SHADOWS
@@ -409,8 +429,8 @@ fun FullscreenShadeMap(
                 val renderedBitmap = buildingShadowRenderer.render(
                     buildings = cachedBuildings,
                     bounds = bounds,
-                    sunAzimuthDeg = solar.azimuth,
-                    sunAltitudeDeg = solar.altitude,
+                    sunAzimuthDeg = activeAz,
+                    sunAltitudeDeg = activeAlt,
                     shadowColorArgb = lighting.buildingShadowColor.toArgb(),
                     elevationSampler = { lng, lat ->
                         mapView.mapboxMap.getElevation(Point.fromLngLat(lng, lat))
@@ -425,8 +445,8 @@ fun FullscreenShadeMap(
                 val emptyBitmap = buildingShadowRenderer.render(
                     buildings = emptyList(),
                     bounds = bounds,
-                    sunAzimuthDeg = solar.azimuth,
-                    sunAltitudeDeg = solar.altitude,
+                    sunAzimuthDeg = activeAz,
+                    sunAltitudeDeg = activeAlt,
                     shadowColorArgb = lighting.buildingShadowColor.toArgb(),
                 )
                 style.getSourceAs<ImageSource>(BUILDING_SHADOW_SOURCE_ID)?.updateImage(emptyBitmap)
@@ -435,9 +455,13 @@ fun FullscreenShadeMap(
 
         // 3. Recompute active REQUIRED terrain cast-shadow tiles only (skip off-screen OPTIONAL
         //    tiles and skip completely when zoomed out into Globe/polar overview).
-        val sunMovedEnough = lastTerrainSunAz.isNaN() ||
-            abs(solar.azimuth - lastTerrainSunAz) >= 0.08 ||
-            abs(solar.altitude - lastTerrainSunAlt) >= 0.05
+        val hasTerrainShadow = lighting.terrainShadowOpacity > 0.005
+        val sourceSwitched = lastTerrainWasLunar != lighting.isLunarShadowActive
+        val lightMovedEnough = lastTerrainLightAz.isNaN() ||
+            sourceSwitched ||
+            (hasTerrainShadow != lastTerrainHadShadow) ||
+            abs(activeAz - lastTerrainLightAz) >= 0.08 ||
+            abs(activeAlt - lastTerrainLightAlt) >= 0.05
         val requiredTiles = if (cameraZoom < 6.0 || PolarProjectionMath.isPolarLatitude(latestLocation.latitude)) {
             emptyList()
         } else {
@@ -447,55 +471,98 @@ fun FullscreenShadeMap(
                 .map { it.key }
                 .toList()
         }
-        if (sunMovedEnough && requiredTiles.isNotEmpty()) {
+        if (lightMovedEnough && requiredTiles.isNotEmpty()) {
             val shadowColorArgb = lighting.terrainShadowColor.toArgb()
-            val allWarmInRam = requiredTiles.all { tileId ->
-                terrainShadowProvider.isQuadrantWarmInRam(tileId, solar.azimuth, solar.altitude)
-            }
-            if (allWarmInRam) {
-                // Fast tear-free atomic batch when DEM quadrants are already hot in RAM
-                val tileData = withContext(Dispatchers.Default) {
-                    requiredTiles.map { tileId ->
-                        async {
-                            val image = terrainShadowProvider.renderShadowTile(
-                                tileId = tileId,
-                                sunAzimuthDeg = solar.azimuth,
-                                sunAltitudeDeg = solar.altitude,
-                                shadowColorArgb = shadowColorArgb,
-                            )
-                            CustomRasterSourceTileData(tileId, image)
-                        }
-                    }.awaitAll()
+            if (!hasTerrainShadow) {
+                val clearAlt = ShadeMapLighting.SHADOW_CUTOFF_ALTITUDE_DEG - 1.0
+                val emptyData = requiredTiles.map { tileId ->
+                    val image = terrainShadowProvider.renderShadowTile(
+                        tileId = tileId,
+                        sunAzimuthDeg = activeAz,
+                        sunAltitudeDeg = clearAlt,
+                        shadowColorArgb = shadowColorArgb,
+                    )
+                    CustomRasterSourceTileData(tileId, image)
                 }
-                if (style.isValid() && tileData.isNotEmpty()) {
-                    style.setStyleCustomRasterSourceTileData(TERRAIN_SHADOW_SOURCE_ID, tileData)
-                    lastTerrainSunAz = solar.azimuth
-                    lastTerrainSunAlt = solar.altitude
+                if (style.isValid() && emptyData.isNotEmpty()) {
+                    style.setStyleCustomRasterSourceTileData(TERRAIN_SHADOW_SOURCE_ID, emptyData)
+                    lastTerrainLightAz = activeAz
+                    lastTerrainLightAlt = activeAlt
+                    lastTerrainWasLunar = lighting.isLunarShadowActive
+                    lastTerrainHadShadow = false
                     mapView.mapboxMap.triggerRepaint()
                 }
             } else {
-                // Cold load / new sun quadrant: stream each tile progressively as soon as it finishes
-                coroutineScope {
-                    for (tileId in requiredTiles) {
-                        launch {
-                            val image = terrainShadowProvider.renderShadowTile(
-                                tileId = tileId,
-                                sunAzimuthDeg = solar.azimuth,
-                                sunAltitudeDeg = solar.altitude,
-                                shadowColorArgb = shadowColorArgb,
-                            )
-                            if (style.isValid() && activeTerrainTiles[tileId] == CustomRasterSourceTileStatus.REQUIRED) {
-                                style.setStyleCustomRasterSourceTileData(
-                                    TERRAIN_SHADOW_SOURCE_ID,
-                                    listOf(CustomRasterSourceTileData(tileId, image)),
+                val allWarmInRam = requiredTiles.all { tileId ->
+                    terrainShadowProvider.isQuadrantWarmInRam(tileId, activeAz, activeAlt)
+                }
+                if (allWarmInRam) {
+                    // Fast tear-free atomic batch when DEM quadrants are already hot in RAM
+                    val tileData = withContext(Dispatchers.Default) {
+                        requiredTiles.map { tileId ->
+                            async {
+                                val image = terrainShadowProvider.renderShadowTile(
+                                    tileId = tileId,
+                                    sunAzimuthDeg = activeAz,
+                                    sunAltitudeDeg = activeAlt,
+                                    shadowColorArgb = shadowColorArgb,
                                 )
-                                mapView.mapboxMap.triggerRepaint()
+                                CustomRasterSourceTileData(tileId, image)
+                            }
+                        }.awaitAll()
+                    }
+                    if (style.isValid() && tileData.isNotEmpty()) {
+                        style.setStyleCustomRasterSourceTileData(TERRAIN_SHADOW_SOURCE_ID, tileData)
+                        lastTerrainLightAz = activeAz
+                        lastTerrainLightAlt = activeAlt
+                        lastTerrainWasLunar = lighting.isLunarShadowActive
+                        lastTerrainHadShadow = true
+                        mapView.mapboxMap.triggerRepaint()
+                    }
+                } else {
+                    // Avoid briefly flashing stale solar/lunar shadows while a new quadrant streams in
+                    if (sourceSwitched && lastTerrainHadShadow) {
+                        val clearAlt = ShadeMapLighting.SHADOW_CUTOFF_ALTITUDE_DEG - 1.0
+                        val clearedData = requiredTiles.map { tileId ->
+                            CustomRasterSourceTileData(
+                                tileId,
+                                terrainShadowProvider.renderShadowTile(
+                                    tileId = tileId,
+                                    sunAzimuthDeg = activeAz,
+                                    sunAltitudeDeg = clearAlt,
+                                    shadowColorArgb = shadowColorArgb,
+                                ),
+                            )
+                        }
+                        if (style.isValid() && clearedData.isNotEmpty()) {
+                            style.setStyleCustomRasterSourceTileData(TERRAIN_SHADOW_SOURCE_ID, clearedData)
+                        }
+                    }
+                    // Cold load / new light quadrant: stream each tile progressively as soon as it finishes
+                    coroutineScope {
+                        for (tileId in requiredTiles) {
+                            launch {
+                                val image = terrainShadowProvider.renderShadowTile(
+                                    tileId = tileId,
+                                    sunAzimuthDeg = activeAz,
+                                    sunAltitudeDeg = activeAlt,
+                                    shadowColorArgb = shadowColorArgb,
+                                )
+                                if (style.isValid() && activeTerrainTiles[tileId] == CustomRasterSourceTileStatus.REQUIRED) {
+                                    style.setStyleCustomRasterSourceTileData(
+                                        TERRAIN_SHADOW_SOURCE_ID,
+                                        listOf(CustomRasterSourceTileData(tileId, image)),
+                                    )
+                                    mapView.mapboxMap.triggerRepaint()
+                                }
                             }
                         }
                     }
+                    lastTerrainLightAz = activeAz
+                    lastTerrainLightAlt = activeAlt
+                    lastTerrainWasLunar = lighting.isLunarShadowActive
+                    lastTerrainHadShadow = true
                 }
-                lastTerrainSunAz = solar.azimuth
-                lastTerrainSunAlt = solar.altitude
             }
         }
     }
@@ -558,8 +625,11 @@ fun FullscreenShadeMap(
                         style,
                         PolarProjectionMath.isNearPolarLatitude(latestLocation.latitude),
                     )
-                    val initialSolar = latestSolarPosition
-                    val initialLighting = ShadeMapLighting.evaluate(initialSolar.altitude)
+                    val initialLighting = ShadeMapLighting.evaluate(
+                        solarPosition = latestSolarPosition,
+                        lunarPosition = latestLunarPosition,
+                        moonIlluminationFraction = latestMoonIllumination,
+                    )
                     val instantTransition = transitionOptions {
                         duration(0L)
                         delay(0L)
@@ -591,7 +661,7 @@ fun FullscreenShadeMap(
                             hillshadeShadowColorTransition(instantTransition)
                             hillshadeHighlightColor(initialLighting.hillshadeHighlightColorHex)
                             hillshadeHighlightColorTransition(instantTransition)
-                            hillshadeIlluminationDirection(initialSolar.azimuth)
+                            hillshadeIlluminationDirection(initialLighting.activeLightAzimuthDeg)
                         },
                     )
 
@@ -621,12 +691,20 @@ fun FullscreenShadeMap(
                                 }
                                 pendingTileJobs.remove(tileId)?.cancel()
                                 val job = engineScope.launch {
-                                    val solar = latestSolarPosition
-                                    val lighting = ShadeMapLighting.evaluate(solar.altitude)
+                                    val lighting = ShadeMapLighting.evaluate(
+                                        solarPosition = latestSolarPosition,
+                                        lunarPosition = latestLunarPosition,
+                                        moonIlluminationFraction = latestMoonIllumination,
+                                    )
+                                    val effectiveAlt = if (lighting.terrainShadowOpacity > 0.005) {
+                                        lighting.activeLightAltitudeDeg
+                                    } else {
+                                        ShadeMapLighting.SHADOW_CUTOFF_ALTITUDE_DEG - 1.0
+                                    }
                                     val image = terrainShadowProvider.renderShadowTile(
                                         tileId = tileId,
-                                        sunAzimuthDeg = solar.azimuth,
-                                        sunAltitudeDeg = solar.altitude,
+                                        sunAzimuthDeg = lighting.activeLightAzimuthDeg,
+                                        sunAltitudeDeg = effectiveAlt,
                                         shadowColorArgb = lighting.terrainShadowColor.toArgb(),
                                     )
                                     if (style.isValid() && activeTerrainTiles[tileId] == CustomRasterSourceTileStatus.REQUIRED) {
@@ -673,8 +751,8 @@ fun FullscreenShadeMap(
                         buildingShadowRenderer.render(
                             buildings = emptyList(),
                             bounds = initialBounds,
-                            sunAzimuthDeg = initialSolar.azimuth,
-                            sunAltitudeDeg = initialSolar.altitude,
+                            sunAzimuthDeg = initialLighting.activeLightAzimuthDeg,
+                            sunAltitudeDeg = initialLighting.activeLightAltitudeDeg,
                             shadowColorArgb = initialLighting.buildingShadowColor.toArgb(),
                         ),
                     )
@@ -705,12 +783,13 @@ fun FullscreenShadeMap(
                     if (style.styleLayerExists(BUILDINGS_LAYER_ID)) {
                         style.removeStyleLayer(BUILDINGS_LAYER_ID)
                     }
-                    buildingShadowLayerHost.updateLighting(initialSolar, initialLighting)
+                    buildingShadowLayerHost.updateLighting(initialLighting)
                     style.addLayer(customLayer(BUILDINGS_LAYER_ID, buildingShadowLayerHost))
 
                     // 6. Initialize named PBR lights ONCE (castShadows = false eliminates Mapbox CSM
                     //    19° terrain patchwork and roof shadow acne; updated in-place via setStyleLightProperty)
-                    val initialPolar = (90.0 - initialSolar.altitude.coerceAtLeast(1.0)).coerceIn(0.0, 89.0)
+                    val initialPolar = (90.0 - initialLighting.activeLightAltitudeDeg.coerceAtLeast(1.0))
+                        .coerceIn(0.0, 89.0)
                     style.setLight(
                         ambientLight(AMBIENT_LIGHT_ID) {
                             color(initialLighting.ambientColorArgb)
@@ -721,7 +800,7 @@ fun FullscreenShadeMap(
                         directionalLight(DIRECTIONAL_LIGHT_ID) {
                             color(initialLighting.sunColorArgb)
                             colorTransition(instantTransition)
-                            direction(listOf(initialSolar.azimuth, initialPolar))
+                            direction(listOf(initialLighting.activeLightAzimuthDeg, initialPolar))
                             directionTransition(instantTransition)
                             intensity(initialLighting.directIntensity)
                             intensityTransition(instantTransition)
@@ -730,9 +809,11 @@ fun FullscreenShadeMap(
                         },
                     )
 
-                    applyLightingToStyle(style, initialSolar, initialLighting, initialCam.zoom)
-                    lastTerrainSunAz = Double.NaN
-                    lastTerrainSunAlt = Double.NaN
+                    applyLightingToStyle(style, initialLighting, initialCam.zoom)
+                    lastTerrainLightAz = Double.NaN
+                    lastTerrainLightAlt = Double.NaN
+                    lastTerrainWasLunar = false
+                    lastTerrainHadShadow = false
                     styleReadyVersion++
                     refreshBuildingFootprints(mapView)
                 }
@@ -743,11 +824,11 @@ fun FullscreenShadeMap(
 
 private fun applyLightingToStyle(
     style: Style,
-    solar: SolarEphemeris.SolarPosition,
     lighting: ShadeMapLightingState,
     cameraZoom: Double,
 ) {
-    val polarAngle = (90.0 - solar.altitude.coerceAtLeast(1.0)).coerceIn(0.0, 89.0)
+    val activeAz = lighting.activeLightAzimuthDeg
+    val polarAngle = (90.0 - lighting.activeLightAltitudeDeg.coerceAtLeast(1.0)).coerceIn(0.0, 89.0)
 
     // Update named PBR light properties in place (zero shader/light teardown during scrubbing)
     style.setStyleLightProperty(AMBIENT_LIGHT_ID, "color", Value.valueOf(lighting.ambientColorHex))
@@ -757,14 +838,14 @@ private fun applyLightingToStyle(
     style.setStyleLightProperty(
         DIRECTIONAL_LIGHT_ID,
         "direction",
-        Value.valueOf(listOf(Value.valueOf(solar.azimuth), Value.valueOf(polarAngle))),
+        Value.valueOf(listOf(Value.valueOf(activeAz), Value.valueOf(polarAngle))),
     )
 
     if (style.styleLayerExists(HILLSHADE_LAYER_ID)) {
         style.setStyleLayerProperty(
             HILLSHADE_LAYER_ID,
             "hillshade-illumination-direction",
-            Value.valueOf(solar.azimuth),
+            Value.valueOf(activeAz),
         )
         style.setStyleLayerProperty(
             HILLSHADE_LAYER_ID,

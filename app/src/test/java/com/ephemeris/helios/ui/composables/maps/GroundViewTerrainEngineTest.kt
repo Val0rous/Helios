@@ -5,7 +5,9 @@ import com.ephemeris.helios.data.StreetImageryItem
 import com.ephemeris.helios.data.StreetImageryProvider
 import com.ephemeris.helios.data.StreetImagerySelector
 import com.ephemeris.helios.data.StreetImagerySourcePreference
+import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.MilkyWayEphemeris
+import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.location.Coordinates
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -638,6 +640,81 @@ class GroundViewTerrainEngineTest {
             isOccludedByTerrain = false,
         )
         assertEquals(1f, saturnNight, 1e-4f)
+    }
+
+    @Test
+    fun apparentHorizonThreshold_matchesHeliosRiseSetThresholdsOnFlatAndMountainTerrain() {
+        // Street View (no terrain mesh): matches SolarEphemeris / LunarEphemeris thresholds verbatim
+        assertEquals(
+            SolarEphemeris.ALT_SUNRISE_SUNSET,
+            GroundViewCameraMath.apparentHorizonThresholdDeg(
+                azimuthDeg = 90.0,
+                fallbackHorizonAltDeg = SolarEphemeris.ALT_SUNRISE_SUNSET,
+                terrainMesh = null,
+                refractionHorizonDeg = SolarEphemeris.REFRACTION_HORIZON_DEG,
+                semiDiameterDeg = SolarEphemeris.MEAN_SEMI_DIAMETER_DEG,
+            ),
+            1e-6,
+        )
+        assertEquals(
+            LunarEphemeris.ALT_MOONRISE_MOONSET,
+            GroundViewCameraMath.apparentHorizonThresholdDeg(
+                azimuthDeg = 90.0,
+                fallbackHorizonAltDeg = LunarEphemeris.ALT_MOONRISE_MOONSET,
+                terrainMesh = null,
+                refractionHorizonDeg = LunarEphemeris.REFRACTION_HORIZON_DEG,
+                semiDiameterDeg = LunarEphemeris.MEAN_SEMI_DIAMETER_DEG,
+            ),
+            1e-6,
+        )
+
+        // Synthetic 3D mesh: flat 0° horizon West (270°), 10° mountain ridge East (90°)
+        val horizonProfile = FloatArray(360) { az -> if (az in 80..100) 10f else 0f }
+        val mesh = GroundViewTerrainMesh(
+            observerGroundAslM = 0.0,
+            numSectors = 360,
+            numRings = 1,
+            ringDistancesM = floatArrayOf(1000f),
+            ringElevRelM = FloatArray(360),
+            vertexData = FloatArray(0),
+            indices = IntArray(0),
+            horizonAltDeg = horizonProfile,
+            eyeHeightAboveGroundM = 2.0,
+            maxPeakElevAslM = 1000.0,
+            isHighResNear = true,
+        )
+
+        // Flat horizon in 3D Ground Mode matches -0.833° (Sun) / -0.825° (Moon) instead of 0°
+        val flatSunThreshold = GroundViewCameraMath.apparentHorizonThresholdDeg(
+            azimuthDeg = 270.0,
+            fallbackHorizonAltDeg = SolarEphemeris.ALT_SUNRISE_SUNSET,
+            terrainMesh = mesh,
+            refractionHorizonDeg = SolarEphemeris.REFRACTION_HORIZON_DEG,
+            semiDiameterDeg = SolarEphemeris.MEAN_SEMI_DIAMETER_DEG,
+        )
+        assertEquals(SolarEphemeris.ALT_SUNRISE_SUNSET, flatSunThreshold, 1e-4)
+
+        val flatMoonThreshold = GroundViewCameraMath.apparentHorizonThresholdDeg(
+            azimuthDeg = 270.0,
+            fallbackHorizonAltDeg = LunarEphemeris.ALT_MOONRISE_MOONSET,
+            terrainMesh = mesh,
+            refractionHorizonDeg = LunarEphemeris.REFRACTION_HORIZON_DEG,
+            semiDiameterDeg = LunarEphemeris.MEAN_SEMI_DIAMETER_DEG,
+        )
+        assertEquals(LunarEphemeris.ALT_MOONRISE_MOONSET, flatMoonThreshold, 1e-4)
+
+        // Over a 10° mountain ridge, refraction diminishes (~0.09°) + 0.266° semidiameter -> ~9.64°
+        val mountainSunThreshold = GroundViewCameraMath.apparentHorizonThresholdDeg(
+            azimuthDeg = 90.0,
+            fallbackHorizonAltDeg = SolarEphemeris.ALT_SUNRISE_SUNSET,
+            terrainMesh = mesh,
+            refractionHorizonDeg = SolarEphemeris.REFRACTION_HORIZON_DEG,
+            semiDiameterDeg = SolarEphemeris.MEAN_SEMI_DIAMETER_DEG,
+        )
+        assertTrue(
+            "Expected ~9.64° apparent threshold over 10° ridge, got $mountainSunThreshold",
+            mountainSunThreshold in 9.55..9.75,
+        )
     }
 
     private fun multiplyColMajorMat4(a: FloatArray, b: FloatArray, out: FloatArray) {
