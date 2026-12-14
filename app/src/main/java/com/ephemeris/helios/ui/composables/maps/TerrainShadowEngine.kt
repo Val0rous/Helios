@@ -1218,6 +1218,9 @@ internal class TerrainShadowEngine(
         return stitched
     }
 
+    /** Loads (or returns from RAM/disk cache) a decoded `tileSize × tileSize` Terrarium DEM tile. */
+    suspend fun loadDemTile(z: Int, x: Int, y: Int): FloatArray? = loadDemTile(DemTileKey(z, x, y))
+
     private suspend fun loadDemTile(key: DemTileKey): FloatArray? {
         synchronized(demCache) {
             demCache.get(key)?.let { return it }
@@ -1376,6 +1379,9 @@ internal class TerrainShadowTileProvider(
 
     fun sampleCachedTerrainShadow(lng: Double, lat: Double): Float =
         engine.sampleCachedTerrainShadow(lng, lat)
+
+    suspend fun loadDemTile(z: Int, x: Int, y: Int): FloatArray? =
+        engine.loadDemTile(z, x, y)
 
     fun isQuadrantWarmInRam(
         tileId: CanonicalTileID,

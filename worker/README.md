@@ -5,6 +5,7 @@ Lightweight edge proxy & token minter shared by Helios Android and future iOS cl
 - `GET /health` — Public health check.
 - `GET /v1/weather?lat=<lat>&lon=<lon>` — Proxies WeatherAPI.com using `WEATHER_API_KEY` (stored only in Cloudflare Secrets), merging today's observed past hours (`history.json`) with `forecast.json`, with 15-minute edge caching on a ~1.1 km coordinate grid.
 - `POST /v1/mapbox-token` — Mints a 1-hour temporary Mapbox `tk.*` token scoped strictly to `styles:read`, `fonts:read`, `styles:tiles`.
+- `GET /v1/street-imagery?lat=<lat>&lon=<lon>&radius=<m>` — Queries free open street imagery from **Panoramax** (no key required) and **Mapillary** (using `MAPILLARY_TOKEN` stored only in Cloudflare Secrets), prioritizing 360° equirectangular panoramas with 10-minute edge caching.
 
 > **What is Wrangler?** `wrangler` is Cloudflare's official command-line tool for authenticating with Cloudflare (`npx wrangler login`), uploading encrypted Worker secrets (`npx wrangler secret put`), testing locally (`npx wrangler dev`), and publishing Worker code (`npx wrangler deploy` / `npm run deploy`). It is installed locally in `worker/node_modules` by `npm install`.
 
@@ -27,6 +28,7 @@ Then upload your secrets one at a time directly to Cloudflare (never committed t
 npx wrangler secret put WEATHER_API_KEY
 npx wrangler secret put MAPBOX_USERNAME
 npx wrangler secret put MAPBOX_TOKENS_WRITE_SECRET
+npx wrangler secret put MAPILLARY_TOKEN
 npx wrangler secret put DEV_APP_SECRET
 ```
 

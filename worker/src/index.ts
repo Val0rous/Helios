@@ -6,11 +6,13 @@ export interface Env {
   ALLOW_DEBUG_AUTH: string;
   MAPBOX_TOKEN_TTL_SECONDS: string;
   WEATHER_CACHE_TTL_SECONDS: string;
+  STREET_IMAGERY_CACHE_TTL_SECONDS?: string;
 
   // Encrypted Worker secrets (set via `wrangler secret put`)
   WEATHER_API_KEY: string;
   MAPBOX_USERNAME: string;
   MAPBOX_TOKENS_WRITE_SECRET: string;
+  MAPILLARY_TOKEN?: string;
 
   // Optional dev secret (used ONLY when ALLOW_DEBUG_AUTH === "true")
   DEV_APP_SECRET?: string;
@@ -300,6 +302,333 @@ async function handleMapboxToken(request: Request, env: Env): Promise<Response> 
   );
 }
 
+interface StreetImageryItem {
+  provider: "panoramax" | "mapillary";
+  id: string;
+  lat: number;
+  lon: number;
+  distanceMeters: number;
+  headingDeg: number | null;
+  isPano: boolean;
+  imageUrl: string;
+  thumbUrl: string | null;
+  capturedAt: string | null;
+  attribution: string;
+}
+
+type ImagerySourceStatus = "ok" | "empty" | "unconfigured" | "error";
+
+function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const r = 6371000;
+  const toRad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toRad;
+  const dLon = (lon2 - lon1) * toRad;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function normalizeHeading(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return ((value % 360) + 360) % 360;
+}
+
+async function queryPanoramax(
+  lat: number,
+  lon: number,
+  radiusMeters: number,
+): Promise<{ status: ImagerySourceStatus; items: StreetImageryItem[] }> {
+  const endpoint =
+    `https://api.panoramax.xyz/api/search` +
+    `?place_position=${encodeURIComponent(`${lon.toFixed(6)},${lat.toFixed(6)}`)}` +
+    `&place_distance=0-${Math.round(radiusMeters)}` +
+    `&limit=8`;
+
+  const resp = await fetch(endpoint, {
+    method: "GET",
+    headers: {
+      Accept: "application/geo+json, application/json",
+      "User-Agent": "Helios-API/1.0 (+https://valorous.dev)",
+    },
+  });
+
+  if (!resp.ok) {
+    console.error("Panoramax search failed:", resp.status);
+    return { status: "error", items: [] };
+  }
+
+  const payload = (await resp.json()) as {
+    features?: Array<{
+      id?: string;
+      geometry?: { coordinates?: [number, number] };
+      properties?: {
+        datetime?: string;
+        "view:azimuth"?: number;
+        "pers:interior_orientation"?: { field_of_view?: number };
+        "geovisio:image_type"?: string;
+        "geovisio:producer"?: string;
+      };
+      assets?: {
+        hd?: { href?: string };
+        sd?: { href?: string };
+        thumb?: { href?: string };
+      };
+    }>;
+  };
+
+  const features = Array.isArray(payload.features) ? payload.features : [];
+  const items: StreetImageryItem[] = [];
+
+  for (const feat of features) {
+    const coords = feat.geometry?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2) continue;
+    const itemLon = Number(coords[0]);
+    const itemLat = Number(coords[1]);
+    if (!Number.isFinite(itemLat) || !Number.isFinite(itemLon)) continue;
+
+    const imageUrl = feat.assets?.hd?.href ?? feat.assets?.sd?.href ?? "";
+    if (!imageUrl) continue;
+
+    const fov = feat.properties?.["pers:interior_orientation"]?.field_of_view;
+    const isPano =
+      feat.properties?.["geovisio:image_type"] === "equirectangular" ||
+      (typeof fov === "number" && fov >= 300);
+    const producer = feat.properties?.["geovisio:producer"]?.trim();
+    const attribution = producer
+      ? `© ${producer} via Panoramax`
+      : "© Panoramax contributors";
+
+    items.push({
+      provider: "panoramax",
+      id: String(feat.id ?? ""),
+      lat: itemLat,
+      lon: itemLon,
+      distanceMeters: Math.round(haversineMeters(lat, lon, itemLat, itemLon) * 10) / 10,
+      headingDeg: normalizeHeading(feat.properties?.["view:azimuth"]),
+      isPano,
+      imageUrl,
+      thumbUrl: feat.assets?.thumb?.href ?? feat.assets?.sd?.href ?? null,
+      capturedAt: typeof feat.properties?.datetime === "string" ? feat.properties.datetime : null,
+      attribution,
+    });
+  }
+
+  return { status: items.length > 0 ? "ok" : "empty", items };
+}
+
+async function queryMapillary(
+  lat: number,
+  lon: number,
+  radiusMeters: number,
+  token: string | undefined,
+): Promise<{ status: ImagerySourceStatus; items: StreetImageryItem[] }> {
+  if (!token || !token.trim()) {
+    return { status: "unconfigured", items: [] };
+  }
+
+  // Clamp bbox strictly under Mapillary's 0.01° × 0.01° maximum query area
+  const dLat = Math.min(0.0045, radiusMeters / 111_132.92);
+  const cosLat = Math.max(0.1, Math.cos((lat * Math.PI) / 180));
+  const dLon = Math.min(0.0045, radiusMeters / (111_132.92 * cosLat));
+  const bbox = `${(lon - dLon).toFixed(6)},${(lat - dLat).toFixed(6)},${(lon + dLon).toFixed(6)},${(lat + dLat).toFixed(6)}`;
+
+  const endpoint =
+    `https://graph.mapillary.com/images` +
+    `?fields=id,is_pano,computed_compass_angle,compass_angle,computed_geometry,captured_at,thumb_2048_url,thumb_1024_url` +
+    `&bbox=${encodeURIComponent(bbox)}` +
+    `&limit=12`;
+
+  const resp = await fetch(endpoint, {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      Authorization: `OAuth ${token.trim()}`,
+    },
+  });
+
+  if (!resp.ok) {
+    console.error("Mapillary search failed:", resp.status);
+    return { status: "error", items: [] };
+  }
+
+  const payload = (await resp.json()) as {
+    data?: Array<{
+      id?: string;
+      is_pano?: boolean;
+      computed_compass_angle?: number;
+      compass_angle?: number;
+      computed_geometry?: { coordinates?: [number, number] };
+      captured_at?: number;
+      thumb_2048_url?: string;
+      thumb_1024_url?: string;
+    }>;
+  };
+
+  const rows = Array.isArray(payload.data) ? payload.data : [];
+  const items: StreetImageryItem[] = [];
+
+  for (const row of rows) {
+    const coords = row.computed_geometry?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2) continue;
+    const itemLon = Number(coords[0]);
+    const itemLat = Number(coords[1]);
+    if (!Number.isFinite(itemLat) || !Number.isFinite(itemLon)) continue;
+
+    const imageUrl = row.thumb_2048_url ?? row.thumb_1024_url ?? "";
+    if (!imageUrl) continue;
+
+    const dist = haversineMeters(lat, lon, itemLat, itemLon);
+    if (dist > radiusMeters * 1.35) continue;
+
+    items.push({
+      provider: "mapillary",
+      id: String(row.id ?? ""),
+      lat: itemLat,
+      lon: itemLon,
+      distanceMeters: Math.round(dist * 10) / 10,
+      headingDeg: normalizeHeading(row.computed_compass_angle ?? row.compass_angle),
+      isPano: Boolean(row.is_pano),
+      imageUrl,
+      thumbUrl: row.thumb_1024_url ?? row.thumb_2048_url ?? null,
+      capturedAt:
+        typeof row.captured_at === "number" && Number.isFinite(row.captured_at)
+          ? new Date(row.captured_at).toISOString()
+          : null,
+      attribution: "© Mapillary contributors (CC-BY-SA)",
+    });
+  }
+
+  return { status: items.length > 0 ? "ok" : "empty", items };
+}
+
+function preferredAutoProviderForLocation(lat: number, lon: number): "panoramax" | "mapillary" {
+  // Panoramax has dense IGN + OSM 360° coverage across France, Benelux, Switzerland & French DOMs
+  const inFranceCore = lat >= 41.3 && lat <= 51.5 && lon >= -5.5 && lon <= 10.5;
+  const inFrenchAntilles = lat >= 14.3 && lat <= 16.6 && lon >= -61.9 && lon <= -60.7;
+  const inReunion = lat >= -21.5 && lat <= -20.8 && lon >= 55.1 && lon <= 55.9;
+  const inMayotte = lat >= -13.1 && lat <= -12.6 && lon >= 44.9 && lon <= 45.4;
+  const inFrenchGuiana = lat >= 2.0 && lat <= 5.9 && lon >= -54.7 && lon <= -51.5;
+
+  if (inFranceCore || inFrenchAntilles || inReunion || inMayotte || inFrenchGuiana) {
+    return "panoramax";
+  }
+  return "mapillary";
+}
+
+function compareStreetCandidates(
+  a: StreetImageryItem,
+  b: StreetImageryItem,
+  preferredProvider: "panoramax" | "mapillary",
+): number {
+  // 1. Always prefer 360° equirectangular panoramas over flat directional frames
+  if (a.isPano !== b.isPano) return a.isPano ? -1 : 1;
+  // 2. Within 35m distance tolerance, prefer the regionally strongest provider for Auto mode
+  if (a.provider !== b.provider && Math.abs(a.distanceMeters - b.distanceMeters) <= 35) {
+    if (a.provider === preferredProvider) return -1;
+    if (b.provider === preferredProvider) return 1;
+  }
+  // 3. Otherwise pick the closest capture
+  if (a.distanceMeters !== b.distanceMeters) {
+    return a.distanceMeters - b.distanceMeters;
+  }
+  if (a.provider !== b.provider) {
+    return a.provider === preferredProvider ? -1 : 1;
+  }
+  return 0;
+}
+
+async function handleStreetImagery(
+  request: Request,
+  url: URL,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return jsonResponse({ error: "Method not allowed" }, 405, { Allow: "GET" });
+  }
+
+  const rawLat = url.searchParams.get("lat");
+  const rawLon = url.searchParams.get("lon");
+  const rawRadius = url.searchParams.get("radius");
+  const lat = rawLat !== null ? Number(rawLat) : NaN;
+  const lon = rawLon !== null ? Number(rawLon) : NaN;
+  const radius = Math.max(25, Math.min(500, rawRadius !== null && Number.isFinite(Number(rawRadius)) ? Number(rawRadius) : 150));
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    return jsonResponse({ error: "Invalid lat/lon query parameters" }, 400);
+  }
+
+  // Round to 4 decimals (~11 m) for short edge caching while keeping signed CDN URLs fresh
+  const gridLat = lat.toFixed(4);
+  const gridLon = lon.toFixed(4);
+  const roundedRadius = Math.round(radius / 25) * 25;
+  const ttlSeconds = Math.max(60, Math.min(900, Number(env.STREET_IMAGERY_CACHE_TTL_SECONDS) || 600));
+
+  const cache = caches.default;
+  const cacheKey = new Request(
+    `${url.origin}/v1/street-imagery?v=2&q=${gridLat},${gridLon}&r=${roundedRadius}`,
+    { method: "GET" },
+  );
+
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const hitHeaders = new Headers(cached.headers);
+    hitHeaders.set("X-Helios-Cache", "HIT");
+    return new Response(cached.body, {
+      status: cached.status,
+      headers: hitHeaders,
+    });
+  }
+
+  const [panoramaxSettled, mapillarySettled] = await Promise.allSettled([
+    queryPanoramax(lat, lon, roundedRadius),
+    queryMapillary(lat, lon, roundedRadius, env.MAPILLARY_TOKEN),
+  ]);
+
+  const panoramaxResult =
+    panoramaxSettled.status === "fulfilled"
+      ? panoramaxSettled.value
+      : { status: "error" as ImagerySourceStatus, items: [] };
+  const mapillaryResult =
+    mapillarySettled.status === "fulfilled"
+      ? mapillarySettled.value
+      : { status: "error" as ImagerySourceStatus, items: [] };
+
+  const preferredProvider = preferredAutoProviderForLocation(lat, lon);
+  const perProviderSort = (a: StreetImageryItem, b: StreetImageryItem): number => {
+    if (a.isPano !== b.isPano) return a.isPano ? -1 : 1;
+    return a.distanceMeters - b.distanceMeters;
+  };
+
+  // Preserve top 6 candidates per provider so users can always switch between Panoramax & Mapillary
+  const topPanoramax = [...panoramaxResult.items].sort(perProviderSort).slice(0, 6);
+  const topMapillary = [...mapillaryResult.items].sort(perProviderSort).slice(0, 6);
+  const topCandidates = [...topPanoramax, ...topMapillary].sort((a, b) =>
+    compareStreetCandidates(a, b, preferredProvider),
+  );
+
+  const body = {
+    best: topCandidates[0] ?? null,
+    candidates: topCandidates,
+    sources: {
+      panoramax: panoramaxResult.status,
+      mapillary: mapillaryResult.status,
+    },
+  };
+
+  const response = jsonResponse(body, 200, {
+    "Cache-Control": `public, max-age=${ttlSeconds}`,
+    "X-Helios-Cache": "MISS",
+  });
+
+  // Only cache when at least one upstream succeeded (avoid caching transient outages)
+  if (panoramaxResult.status !== "error" || mapillaryResult.status !== "error") {
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+  return response;
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -310,7 +639,11 @@ export default {
       });
     }
 
-    if (url.pathname !== "/v1/weather" && url.pathname !== "/v1/mapbox-token") {
+    if (
+      url.pathname !== "/v1/weather" &&
+      url.pathname !== "/v1/mapbox-token" &&
+      url.pathname !== "/v1/street-imagery"
+    ) {
       return jsonResponse({ error: "Not found" }, 404);
     }
 
@@ -323,6 +656,10 @@ export default {
 
     if (url.pathname === "/v1/weather") {
       return handleWeather(request, url, env, ctx);
+    }
+
+    if (url.pathname === "/v1/street-imagery") {
+      return handleStreetImagery(request, url, env, ctx);
     }
 
     return handleMapboxToken(request, env);

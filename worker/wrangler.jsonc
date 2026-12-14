@@ -21,6 +21,8 @@
     // Mapbox temporary tk.* token lifetime (hard-capped at 3600s = 1 hour by Mapbox).
     "MAPBOX_TOKEN_TTL_SECONDS": "3600",
     // Cloudflare edge cache TTL for WeatherAPI responses (900s = 15 minutes).
-    "WEATHER_CACHE_TTL_SECONDS": "900"
+    "WEATHER_CACHE_TTL_SECONDS": "900",
+    // Cloudflare edge cache TTL for Panoramax/Mapillary metadata (600s = 10 minutes, safely inside signed CDN URL expiry).
+    "STREET_IMAGERY_CACHE_TTL_SECONDS": "600"
   }
 }
