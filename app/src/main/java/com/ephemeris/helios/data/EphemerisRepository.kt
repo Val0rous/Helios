@@ -74,7 +74,6 @@ data class MoonDailyData(
 data class DailyEphemerisBundle(
     val sun: SunDailyData,
     val moon: MoonDailyData,
-    val eclipseToday: EclipseEphemeris.LocalEclipseEvent? = null,
 )
 
 /**
@@ -159,6 +158,12 @@ private data class LiveEmission(
     val liveCalibration: LiveHourlyCalibration?,
 )
 
+private data class EclipseDayQuery(
+    val coords: Coordinates,
+    val date: LocalDate,
+    val zoneId: ZoneId,
+)
+
 /**
  * Reactive ephemeris engine shared across all screens.
  *
@@ -187,12 +192,23 @@ class EphemerisRepository(
     @Volatile private var cachedLunisticeKey: SeasonalCacheKey? = null
     @Volatile private var cachedLunisticeData: LunarLunisticeEphemeris.YearlyLunistices? = null
     @Volatile private var lastPublishedDailyKey: DailyCacheKey? = null
+    private val dailyCacheLock = Any()
+    private val dailyBundleCache = object : LinkedHashMap<DailyCacheKey, DailyEphemerisBundle>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<DailyCacheKey, DailyEphemerisBundle>?): Boolean =
+            size > 4
+    }
 
     private val _dailyData = MutableStateFlow<DailyEphemerisBundle?>(null)
     val dailyData: StateFlow<DailyEphemerisBundle?> = _dailyData.asStateFlow()
 
     private val _liveUpdates = MutableStateFlow<LiveUpdatesData?>(null)
     val liveUpdates: StateFlow<LiveUpdatesData?> = _liveUpdates.asStateFlow()
+
+    private val _eclipseToday = MutableStateFlow<EclipseEphemeris.LocalEclipseEvent?>(null)
+    val eclipseToday: StateFlow<EclipseEphemeris.LocalEclipseEvent?> = _eclipseToday.asStateFlow()
+
+    private val _isEclipseTodayLoading = MutableStateFlow(true)
+    val isEclipseTodayLoading: StateFlow<Boolean> = _isEclipseTodayLoading.asStateFlow()
 
     val isReady: StateFlow<Boolean> = combine(
         _dailyData,
@@ -244,6 +260,12 @@ class EphemerisRepository(
                         val applicableCal = liveCal?.takeIf { it.appliesTo(localDate, targetTime.zone) }
                         val dailyKey = DailyCacheKey(coords, localDate, targetTime.zone, conditions, lightPrefs, applicableCal)
                         if (dailyKey == lastPublishedDailyKey && _dailyData.value != null) {
+                            return@collect
+                        }
+                        val cachedBundle = synchronized(dailyCacheLock) { dailyBundleCache[dailyKey] }
+                        if (cachedBundle != null) {
+                            _dailyData.value = cachedBundle
+                            lastPublishedDailyKey = dailyKey
                             return@collect
                         }
 
@@ -364,25 +386,41 @@ class EphemerisRepository(
                                 )
                             }
 
-                            val eclipseDeferred = async {
-                                EclipseEphemeris.findEclipseOnDate(
-                                    date = localDate,
-                                    zoneId = targetTime.zone,
-                                    coordinates = coords,
-                                    includeNotLocallyVisible = true,
-                                )
-                            }
-
                             DailyEphemerisBundle(
                                 sun = sunDeferred.await(),
                                 moon = moonDeferred.await(),
-                                eclipseToday = eclipseDeferred.await(),
                             )
                         }
 
                         currentCoroutineContext().ensureActive()
+                        synchronized(dailyCacheLock) { dailyBundleCache[dailyKey] = bundle }
                         _dailyData.value = bundle
                         lastPublishedDailyKey = dailyKey
+                    }
+            }
+        }
+
+        // 2. Daily eclipse check: runs independently and asynchronously so initial app readiness
+        //    and midnight TimeMachine scrubbing are never blocked by eclipse geometry solves.
+        scope.launch {
+            timeRepository.resetGeneration.collectLatest {
+                combine(
+                    locationRepository.coordinates.filterNotNull(),
+                    timeRepository.currentTime,
+                ) { coords, time ->
+                    EclipseDayQuery(coords, time.toLocalDate(), time.zone)
+                }
+                    .distinctUntilChanged()
+                    .collectLatest { (coords, localDate, zoneId) ->
+                        val eclipse = EclipseEphemeris.findEclipseOnDate(
+                            date = localDate,
+                            zoneId = zoneId,
+                            coordinates = coords,
+                            includeNotLocallyVisible = true,
+                        )
+                        currentCoroutineContext().ensureActive()
+                        _eclipseToday.value = eclipse
+                        _isEclipseTodayLoading.value = false
                     }
             }
         }

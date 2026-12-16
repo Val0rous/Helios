@@ -58,16 +58,17 @@ class SunViewModel(
         ephemerisRepository.dailyData,
         ephemerisRepository.liveUpdates,
         combine(
+            ephemerisRepository.eclipseToday,
             settingsDataStore.settingsFlow,
             weatherRepository.effectiveAtmosphericConditions,
-        ) { settings, effectiveConditions -> settings to effectiveConditions },
-    ) { time, coords, daily, live, (settings, effectiveConditions) ->
+        ) { eclipseToday, settings, effectiveConditions -> Triple(eclipseToday, settings, effectiveConditions) },
+    ) { time, coords, daily, live, (eclipseToday, settings, effectiveConditions) ->
         buildState(
             time = time,
             coords = coords,
             sunDaily = daily?.sun,
             sunLive = live?.sun,
-            eclipseToday = daily?.eclipseToday as? EclipseEphemeris.LocalEclipseEvent.Solar,
+            eclipseToday = eclipseToday as? EclipseEphemeris.LocalEclipseEvent.Solar,
             liveEclipse = live?.eclipseState as? EclipseEphemeris.InstantEclipseState.Solar,
             settings = settings,
             effectiveConditions = effectiveConditions,
@@ -80,7 +81,7 @@ class SunViewModel(
             coords = locationRepository.coordinates.value,
             sunDaily = ephemerisRepository.dailyData.value?.sun,
             sunLive = ephemerisRepository.liveUpdates.value?.sun,
-            eclipseToday = ephemerisRepository.dailyData.value?.eclipseToday as? EclipseEphemeris.LocalEclipseEvent.Solar,
+            eclipseToday = ephemerisRepository.eclipseToday.value as? EclipseEphemeris.LocalEclipseEvent.Solar,
             liveEclipse = ephemerisRepository.liveUpdates.value?.eclipseState as? EclipseEphemeris.InstantEclipseState.Solar,
             settings = AppSettings(),
             effectiveConditions = weatherRepository.effectiveAtmosphericConditions.value,

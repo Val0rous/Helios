@@ -618,6 +618,64 @@ class EclipseEphemerisTest {
         assertEquals(EclipseKind.SOLAR, upcoming[1].kind)
     }
 
+    @Test
+    fun findUpcomingEclipses_earlyExitMatchesFullRangeScanAndIncludesInProgressEclipse() {
+        val from = ZonedDateTime.of(2025, 3, 14, 7, 30, 0, 0, ZoneOffset.UTC) // After Mar 14 lunar max (06:58 UTC), before P4 (10:00 UTC)
+        val upcoming = EclipseEphemeris.findUpcomingEclipses(
+            fromTime = from,
+            coordinates = dallas,
+            count = 4,
+            maxYearsAhead = 6,
+            filter = EclipseFilter.VISIBLE_LOCALLY,
+        )
+        assertEquals(4, upcoming.size)
+        // Must include the in-progress Mar 14, 2025 lunar eclipse whose P4 is still after fromTime
+        assertEquals(LocalDate.of(2025, 3, 14), upcoming[0].globalDateUtc())
+
+        val fromInstant = from.toInstant()
+        val fullRange = EclipseEphemeris.findEclipsesInRange(
+            startDate = from.toLocalDate().minusDays(1),
+            endDate = from.toLocalDate().plusYears(6),
+            zoneId = from.zone,
+            coordinates = dallas,
+            filter = EclipseFilter.VISIBLE_LOCALLY,
+        ).filter { ev ->
+            val end = when (ev) {
+                is LocalEclipseEvent.Solar -> ev.details.c4?.instantUtc ?: ev.details.global.p4Utc ?: ev.greatestEclipseUtc
+                is LocalEclipseEvent.Lunar -> ev.details.p4.instantUtc
+            }
+            end.isAfter(fromInstant)
+        }.take(4)
+
+        assertEquals(fullRange.map { it.greatestEclipseUtc }, upcoming.map { it.greatestEclipseUtc })
+    }
+
+    @Test
+    fun midnightSpanningLunarEclipse_reusesCachedEclipseAcrossBothDates() {
+        // 2025-03-14 Total Lunar Eclipse in Dallas (America/Chicago, CDT = UTC-5):
+        // P1 = 22:57 Mar 13 CDT, Max = 01:58 Mar 14 CDT, P4 = 05:00 Mar 14 CDT -> spans local midnight!
+        val chicago = ZoneId.of("America/Chicago")
+        val dayBefore = LocalDate.of(2025, 3, 13)
+        val dayAfter = LocalDate.of(2025, 3, 14)
+
+        val evBefore = EclipseEphemeris.findEclipseOnDate(dayBefore, chicago, dallas, includeNotLocallyVisible = true)
+        val evAfter = EclipseEphemeris.findEclipseOnDate(dayAfter, chicago, dallas, includeNotLocallyVisible = true)
+
+        assertNotNull(evBefore)
+        assertNotNull(evAfter)
+        assertEquals(evBefore!!.greatestEclipseUtc, evAfter!!.greatestEclipseUtc)
+
+        // Repeated midnight crossings must hit the LRU cache in sub-millisecond time
+        val startNs = System.nanoTime()
+        repeat(20) {
+            EclipseEphemeris.findEclipseOnDate(dayBefore, chicago, dallas, includeNotLocallyVisible = true)
+            EclipseEphemeris.findEclipseOnDate(dayAfter, chicago, dallas, includeNotLocallyVisible = true)
+        }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
+        println("40 cached midnight-spanning lunar eclipse lookups took ${"%.2f".format(elapsedMs)} ms")
+        assertTrue("Expected < 25 ms for 40 cached lookups, got $elapsedMs ms", elapsedMs < 25.0)
+    }
+
     private fun LocalEclipseEvent.globalDateUtc(): LocalDate = when (this) {
         is LocalEclipseEvent.Solar -> details.global.greatestEclipseUtc.atOffset(ZoneOffset.UTC).toLocalDate()
         is LocalEclipseEvent.Lunar -> details.global.greatestEclipseUtc.atOffset(ZoneOffset.UTC).toLocalDate()

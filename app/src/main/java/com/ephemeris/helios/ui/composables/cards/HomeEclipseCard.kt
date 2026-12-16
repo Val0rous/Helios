@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -83,8 +85,15 @@ fun HomeEclipseCard(
     upcomingEclipses: List<LocalEclipseEvent>,
     onJumpToInstant: (Instant) -> Unit,
     modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
 ) {
-    val featuredEvent = eclipseToday ?: upcomingEclipses.firstOrNull() ?: return
+    val featuredEvent = eclipseToday ?: upcomingEclipses.firstOrNull()
+    if (featuredEvent == null) {
+        if (isLoading) {
+            HomeEclipseLoadingCard(modifier = modifier)
+        }
+        return
+    }
     val isTodayMode = eclipseToday != null
     var expandedUpcoming by rememberSaveable { mutableStateOf(false) }
 
@@ -498,6 +507,97 @@ fun HomeEclipseCard(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeEclipseLoadingCard(
+    modifier: Modifier = Modifier,
+) {
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val isDarkSurface = surfaceColor.luminance() < 0.5f
+    val badgeBacking = if (isDarkSurface) Color(0xFF0A101E) else Color(0xFF101828)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        val baseTileHeight = (maxWidth - 16.dp) / 2f
+        val emblemSize = ((baseTileHeight - 24.dp) * 0.90f).coerceAtLeast(126.dp)
+        val headerRowHeight = emblemSize + 24.dp
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = CardDefaults.shape,
+            colors = CardDefaults.cardColors(containerColor = surfaceColor),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(headerRowHeight)
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = badgeBacking,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(2.dp, surfaceColor),
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .aspectRatio(1f),
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(30.dp),
+                            strokeWidth = 2.5.dp,
+                            color = Color(0xFFFFCA28),
+                            trackColor = Color.White.copy(alpha = 0.14f),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = "ECLIPSES",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "Loading eclipses…",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 18.sp,
+                            lineHeight = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = GoogleSansFlexRounded,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Text(
+                        text = "Checking upcoming solar & lunar visibility",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
                 }
             }
         }

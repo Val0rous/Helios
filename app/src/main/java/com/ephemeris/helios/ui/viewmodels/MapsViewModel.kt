@@ -33,8 +33,9 @@ class MapsViewModel(
         locationRepository.coordinates,
         ephemerisRepository.dailyData,
         ephemerisRepository.liveUpdates,
-    ) { coords, daily, live ->
-        buildState(coords, daily, live)
+        ephemerisRepository.eclipseToday,
+    ) { coords, daily, live, eclipseToday ->
+        buildState(coords, daily, live, eclipseToday)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -42,6 +43,7 @@ class MapsViewModel(
             coords = locationRepository.coordinates.value,
             daily = ephemerisRepository.dailyData.value,
             live = ephemerisRepository.liveUpdates.value,
+            eclipseToday = ephemerisRepository.eclipseToday.value,
         ),
     )
 
@@ -53,6 +55,7 @@ class MapsViewModel(
         coords: Coordinates?,
         daily: DailyEphemerisBundle?,
         live: LiveUpdatesData?,
+        eclipseToday: EclipseEphemeris.LocalEclipseEvent?,
     ): MapsUiState? {
         if (coords == null || daily == null || live == null) return null
         return MapsUiState(
@@ -66,7 +69,7 @@ class MapsViewModel(
                 live = live.moon,
                 daily = daily.moon,
             ),
-            eclipseToday = daily.eclipseToday,
+            eclipseToday = eclipseToday,
             liveEclipse = live.eclipseState,
         )
     }

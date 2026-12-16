@@ -57,16 +57,17 @@ class MoonViewModel(
         ephemerisRepository.dailyData,
         ephemerisRepository.liveUpdates,
         combine(
+            ephemerisRepository.eclipseToday,
             settingsDataStore.settingsFlow,
             weatherRepository.effectiveAtmosphericConditions,
-        ) { settings, effectiveConditions -> settings to effectiveConditions },
-    ) { time, coords, daily, live, (settings, effectiveConditions) ->
+        ) { eclipseToday, settings, effectiveConditions -> Triple(eclipseToday, settings, effectiveConditions) },
+    ) { time, coords, daily, live, (eclipseToday, settings, effectiveConditions) ->
         buildState(
             time = time,
             coords = coords,
             moonDaily = daily?.moon,
             moonLive = live?.moon,
-            eclipseToday = daily?.eclipseToday as? EclipseEphemeris.LocalEclipseEvent.Lunar,
+            eclipseToday = eclipseToday as? EclipseEphemeris.LocalEclipseEvent.Lunar,
             liveEclipse = live?.eclipseState as? EclipseEphemeris.InstantEclipseState.Lunar,
             settings = settings,
             effectiveConditions = effectiveConditions,
@@ -79,7 +80,7 @@ class MoonViewModel(
             coords = locationRepository.coordinates.value,
             moonDaily = ephemerisRepository.dailyData.value?.moon,
             moonLive = ephemerisRepository.liveUpdates.value?.moon,
-            eclipseToday = ephemerisRepository.dailyData.value?.eclipseToday as? EclipseEphemeris.LocalEclipseEvent.Lunar,
+            eclipseToday = ephemerisRepository.eclipseToday.value as? EclipseEphemeris.LocalEclipseEvent.Lunar,
             liveEclipse = ephemerisRepository.liveUpdates.value?.eclipseState as? EclipseEphemeris.InstantEclipseState.Lunar,
             settings = AppSettings(),
             effectiveConditions = weatherRepository.effectiveAtmosphericConditions.value,

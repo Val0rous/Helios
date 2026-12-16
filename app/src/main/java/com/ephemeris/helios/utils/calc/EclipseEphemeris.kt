@@ -70,6 +70,82 @@ object EclipseEphemeris {
     private const val MILLIS_PER_DAY = 86_400_000.0
     private const val INV_PHI = 0.6180339887498949
 
+    // --- Bounded thread-safe LRU caches so multi-day / midnight-crossing queries reuse computed eclipses ---
+
+    private data class CachedResult<T>(val value: T?)
+
+    private data class LocalCacheKey(
+        val kHalfTimes2: Int,
+        val latitude: Double,
+        val longitude: Double,
+        val altitude: Double,
+        val useHorizonDip: Boolean,
+        val useInstantaneousSemidiameter: Boolean,
+    )
+
+    private class BoundedLruCache<K, V>(private val maxEntries: Int) {
+        private val lock = Any()
+        private val map = object : LinkedHashMap<K, V>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean =
+                size > maxEntries
+        }
+
+        fun get(key: K): V? = synchronized(lock) { map[key] }
+
+        fun put(key: K, value: V): V = synchronized(lock) {
+            map[key] = value
+            value
+        }
+    }
+
+    private val globalSolarCache = BoundedLruCache<Int, CachedResult<GlobalSolarEclipse>>(maxEntries = 128)
+    private val globalLunarCache = BoundedLruCache<Int, CachedResult<GlobalLunarEclipse>>(maxEntries = 128)
+    private val localSolarCache = BoundedLruCache<LocalCacheKey, LocalSolarEclipse>(maxEntries = 48)
+    private val localLunarCache = BoundedLruCache<LocalCacheKey, LocalLunarEclipse>(maxEntries = 48)
+
+    private fun localCacheKey(kHalfTimes2: Int, coordinates: Coordinates): LocalCacheKey = LocalCacheKey(
+        kHalfTimes2 = kHalfTimes2,
+        latitude = coordinates.latitude,
+        longitude = coordinates.longitude,
+        altitude = coordinates.altitude,
+        useHorizonDip = coordinates.useHorizonDip,
+        useInstantaneousSemidiameter = coordinates.useInstantaneousSemidiameter,
+    )
+
+    private fun getOrComputeGlobalSolarEclipse(kInt: Int): GlobalSolarEclipse? {
+        globalSolarCache.get(kInt)?.let { return it.value }
+        val computed = computeGlobalSolarEclipse(kInt)
+        globalSolarCache.put(kInt, CachedResult(computed))
+        return computed
+    }
+
+    private fun getOrComputeGlobalLunarEclipse(kHalfTimes2: Int): GlobalLunarEclipse? {
+        globalLunarCache.get(kHalfTimes2)?.let { return it.value }
+        val computed = computeGlobalLunarEclipse(kHalfTimes2 * 0.5)
+        globalLunarCache.put(kHalfTimes2, CachedResult(computed))
+        return computed
+    }
+
+    private fun getOrComputeLocalSolarEclipse(
+        kInt: Int,
+        global: GlobalSolarEclipse,
+        coordinates: Coordinates,
+    ): LocalSolarEclipse {
+        val key = localCacheKey(kInt * 2, coordinates)
+        localSolarCache.get(key)?.let { return it }
+        return localSolarCache.put(key, computeLocalSolarEclipse(global, coordinates))
+    }
+
+    private fun getOrComputeLocalLunarEclipse(
+        kHalfTimes2: Int,
+        global: GlobalLunarEclipse,
+        coordinates: Coordinates,
+    ): LocalLunarEclipse {
+        val key = localCacheKey(kHalfTimes2, coordinates)
+        localLunarCache.get(key)?.let { return it }
+        return localLunarCache.put(key, computeLocalLunarEclipse(global, coordinates))
+    }
+
     // --- Public domain models ---
 
     enum class EclipseKind { SOLAR, LUNAR }
@@ -473,19 +549,20 @@ object EclipseEphemeris {
             if (!isNearEclipseNode(k)) continue
 
             if (isSolar) {
-                val global = computeGlobalSolarEclipse(kh / 2) ?: continue
+                val kInt = kh / 2
+                val global = getOrComputeGlobalSolarEclipse(kInt) ?: continue
                 if (global.greatestEclipseUtc.isBefore(startInstant) || !global.greatestEclipseUtc.isBefore(endInstant)) {
                     continue
                 }
-                val local = computeLocalSolarEclipse(global, coordinates)
+                val local = getOrComputeLocalSolarEclipse(kInt, global, coordinates)
                 if (onlyLocal && local.visibility == LocalVisibility.NONE) continue
                 results.add(LocalEclipseEvent.Solar(local))
             } else {
-                val global = computeGlobalLunarEclipse(k) ?: continue
+                val global = getOrComputeGlobalLunarEclipse(kh) ?: continue
                 if (global.greatestEclipseUtc.isBefore(startInstant) || !global.greatestEclipseUtc.isBefore(endInstant)) {
                     continue
                 }
-                val local = computeLocalLunarEclipse(global, coordinates)
+                val local = getOrComputeLocalLunarEclipse(kh, global, coordinates)
                 if (onlyLocal && local.visibility == LocalVisibility.NONE) continue
                 results.add(LocalEclipseEvent.Lunar(local))
             }
@@ -495,6 +572,9 @@ object EclipseEphemeris {
 
     /**
      * Convenience helper returning the next [count] eclipses starting from [fromTime].
+     *
+     * Scans syzygies chronologically and stops as soon as [count] matching eclipses are found,
+     * avoiding wasted multi-year calculations once the requested horizon is satisfied.
      */
     fun findUpcomingEclipses(
         fromTime: ZonedDateTime,
@@ -505,19 +585,54 @@ object EclipseEphemeris {
     ): List<LocalEclipseEvent> {
         if (count <= 0) return emptyList()
         val fromInstant = fromTime.toInstant()
-        val startDate = fromTime.toLocalDate()
-        val endDate = startDate.plusYears(maxYearsAhead.coerceAtLeast(1))
-        val events = findEclipsesInRange(
-            startDate = startDate,
-            endDate = endDate,
-            zoneId = fromTime.zone,
-            coordinates = coordinates,
-            filter = filter,
-        )
-        return events.filter { event ->
+        val endInstant = fromTime.toLocalDate()
+            .plusYears(maxYearsAhead.coerceAtLeast(1))
+            .plusDays(1)
+            .atStartOfDay(fromTime.zone)
+            .toInstant()
+
+        val jdStart = instantToJdUt(fromInstant) - 1.5
+        val jdEnd = instantToJdUt(endInstant) + 1.5
+        val kHalfStart = floor(((jdStart - JD_NEW_MOON_J2000) / SYNODIC_MONTH_DAYS) * 2.0).toInt() - 1
+        val kHalfEnd = floor(((jdEnd - JD_NEW_MOON_J2000) / SYNODIC_MONTH_DAYS) * 2.0).toInt() + 2
+
+        val wantSolar = filter != EclipseFilter.LUNAR_ONLY && filter != EclipseFilter.LUNAR_VISIBLE_LOCALLY
+        val wantLunar = filter != EclipseFilter.SOLAR_ONLY && filter != EclipseFilter.SOLAR_VISIBLE_LOCALLY
+        val onlyLocal = filter == EclipseFilter.VISIBLE_LOCALLY ||
+            filter == EclipseFilter.SOLAR_VISIBLE_LOCALLY ||
+            filter == EclipseFilter.LUNAR_VISIBLE_LOCALLY
+
+        val results = mutableListOf<LocalEclipseEvent>()
+        for (kh in kHalfStart..kHalfEnd) {
+            if (results.size >= count) break
+            val isSolar = (kh and 1) == 0
+            if (isSolar && !wantSolar) continue
+            if (!isSolar && !wantLunar) continue
+
+            val k = kh * 0.5
+            if (!isNearEclipseNode(k)) continue
+
+            val event = if (isSolar) {
+                val kInt = kh / 2
+                val global = getOrComputeGlobalSolarEclipse(kInt) ?: continue
+                if (!global.greatestEclipseUtc.isBefore(endInstant)) break
+                val local = getOrComputeLocalSolarEclipse(kInt, global, coordinates)
+                if (onlyLocal && local.visibility == LocalVisibility.NONE) continue
+                LocalEclipseEvent.Solar(local)
+            } else {
+                val global = getOrComputeGlobalLunarEclipse(kh) ?: continue
+                if (!global.greatestEclipseUtc.isBefore(endInstant)) break
+                val local = getOrComputeLocalLunarEclipse(kh, global, coordinates)
+                if (onlyLocal && local.visibility == LocalVisibility.NONE) continue
+                LocalEclipseEvent.Lunar(local)
+            }
+
             val (_, evEnd) = eventWindowUtc(event)
-            evEnd.isAfter(fromInstant)
-        }.take(count)
+            if (evEnd.isAfter(fromInstant)) {
+                results.add(event)
+            }
+        }
+        return results
     }
 
     /**
@@ -527,7 +642,7 @@ object EclipseEphemeris {
     fun computeGlobalSolarEclipseNear(approximateDateUtc: LocalDate): GlobalSolarEclipse? {
         val jd = instantToJdUt(approximateDateUtc.atStartOfDay(ZoneOffset.UTC).toInstant()) + 0.5
         val k = round((jd - JD_NEW_MOON_J2000) / SYNODIC_MONTH_DAYS).toInt()
-        return computeGlobalSolarEclipse(k)
+        return getOrComputeGlobalSolarEclipse(k)
     }
 
     /**
@@ -537,7 +652,7 @@ object EclipseEphemeris {
     fun computeGlobalLunarEclipseNear(approximateDateUtc: LocalDate): GlobalLunarEclipse? {
         val jd = instantToJdUt(approximateDateUtc.atStartOfDay(ZoneOffset.UTC).toInstant()) + 0.5
         val kHalf = round(((jd - JD_NEW_MOON_J2000) / SYNODIC_MONTH_DAYS) - 0.5) + 0.5
-        return computeGlobalLunarEclipse(kHalf)
+        return getOrComputeGlobalLunarEclipse(round(kHalf * 2.0).toInt())
     }
 
     // --- Syzygy Screening (Meeus Ch. 49 & 54) ---

@@ -136,6 +136,7 @@ fun Home(
                 eclipseToday = ui.eclipseToday,
                 liveEclipse = ui.liveEclipse,
                 upcomingEclipses = ui.upcomingEclipses,
+                isLoading = ui.isEclipseLoading,
                 onJumpToInstant = viewModel::jumpToEclipseInstant,
             )
         }
