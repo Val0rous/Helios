@@ -10,25 +10,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import com.ephemeris.helios.R
 import com.ephemeris.helios.utils.Charts
+import java.time.ZonedDateTime
 
 @Composable
 fun SolarDistanceBar(
     distanceAu: Float,
+    currentTime: ZonedDateTime,
     modifier: Modifier = Modifier,
     borderColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val isDarkSurface = colorScheme.surface.luminance() < 0.5f
 
     // Earth's orbital extremes (~1.0000 ± 0.0167 AU: perihelion to aphelion)
     val minAu = 0.98329f
@@ -44,10 +40,7 @@ fun SolarDistanceBar(
     val neutralColor = lerp(colorScheme.surface, colorScheme.onSurfaceVariant, 0.34f)
 
     val sunIconDrawer = rememberChartIconDrawer(Charts.Sun.Daily.Elevation)
-    val earthPainter = painterResource(id = R.drawable.ic_public)
-    val oceanColor = if (isDarkSurface) Color(0xFF29B6F6) else Color(0xFF1E88E5)
-    val landColor = if (isDarkSurface) Color(0xFF66BB6A) else Color(0xFF43A047)
-    val rimColor = if (isDarkSurface) Color(0xFF4FC3F7) else Color(0xFF1565C0)
+    val earthGlobeBitmap = rememberEarthGlobeBitmap(currentTime)
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val borderWidth = 2.dp.toPx()
@@ -56,7 +49,8 @@ fun SolarDistanceBar(
         val sunIconSize = 20.dp.toPx()
         val sunGap = 8.dp.toPx()
         val earthSize = 18.dp.toPx()
-        val thumbCutoutRadius = earthSize * 0.42f + 2.dp.toPx()
+        val earthRadius = earthSize * (10f / 24f)
+        val thumbCutoutRadius = earthRadius + 2.dp.toPx()
 
         val centerY = size.height / 2f
         val trackTop = centerY - trackHeight / 2f
@@ -108,7 +102,7 @@ fun SolarDistanceBar(
             cap = StrokeCap.Round,
         )
 
-        // 3. Draw the non-rotating Earth Indicator Thumb (inset so it never clips or hits the Sun)
+        // 3. Draw the rotating, seasonally-tilted Earth Indicator Thumb (inset so it never clips or hits the Sun)
         val thumbX = trackStart + thumbCutoutRadius + (thumbTravel * fraction)
         val thumbCenter = Offset(thumbX, centerY)
 
@@ -119,32 +113,10 @@ fun SolarDistanceBar(
             center = thumbCenter,
         )
 
-        // Ocean fill behind continents
-        drawCircle(
-            color = oceanColor,
-            radius = earthSize * 0.39f,
+        drawEarthGlobe(
             center = thumbCenter,
-        )
-
-        // Upright (non-rotating) Earth continents via ic_public
-        translate(
-            left = thumbCenter.x - earthSize / 2f,
-            top = thumbCenter.y - earthSize / 2f,
-        ) {
-            with(earthPainter) {
-                draw(
-                    size = Size(earthSize, earthSize),
-                    colorFilter = ColorFilter.tint(landColor),
-                )
-            }
-        }
-
-        // Crisp blue globe rim over ic_public's circular outline
-        drawCircle(
-            color = rimColor,
-            radius = earthSize * 0.375f,
-            center = thumbCenter,
-            style = Stroke(width = earthSize * 0.09f),
+            radius = earthRadius,
+            globeBitmap = earthGlobeBitmap,
         )
     }
 }

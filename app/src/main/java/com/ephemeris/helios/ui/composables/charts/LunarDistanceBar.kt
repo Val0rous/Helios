@@ -11,28 +11,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.theme.LocalCustomColors
+import java.time.ZonedDateTime
 
 @Composable
 fun LunarDistanceBar(
     distanceKm: Float,
     moonPhase: MoonPhaseAppearance,
+    currentTime: ZonedDateTime,
     modifier: Modifier = Modifier,
     borderColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val customColors = LocalCustomColors.current
-    val isDarkSurface = colorScheme.surface.luminance() < 0.5f
 
     // Earth-Moon orbital extremes (~356,400 km extreme perigee to ~406,800 km extreme apogee)
     val minKm = 356_400f
@@ -47,10 +43,7 @@ fun LunarDistanceBar(
     val farColor = Color(0xFF0288D1)
     val neutralColor = lerp(colorScheme.surface, colorScheme.onSurfaceVariant, 0.34f)
 
-    val earthPainter = painterResource(id = R.drawable.ic_public)
-    val oceanColor = if (isDarkSurface) Color(0xFF29B6F6) else Color(0xFF1E88E5)
-    val landColor = if (isDarkSurface) Color(0xFF66BB6A) else Color(0xFF43A047)
-    val rimColor = if (isDarkSurface) Color(0xFF4FC3F7) else Color(0xFF1565C0)
+    val earthGlobeBitmap = rememberEarthGlobeBitmap(currentTime)
     val moonPath = remember { Path() }
     val moonSurfaceBitmap = rememberLunarSurfaceBitmap(highRes = false)
 
@@ -59,6 +52,7 @@ fun LunarDistanceBar(
         val trackHeight = 8.dp.toPx()
         val outerTrackHeight = trackHeight + borderWidth * 2f
         val earthIconSize = 20.dp.toPx()
+        val earthRadius = earthIconSize * (10f / 24f)
         val earthGap = 8.dp.toPx()
         val moonIconSize = 19.dp.toPx()
         val thumbCutoutRadius = moonIconSize * (10f / 24f) + 2.dp.toPx()
@@ -81,26 +75,11 @@ fun LunarDistanceBar(
             endX = size.width - borderWidth,
         )
 
-        // 1. Draw upright Earth icon on the left (Perigee side)
-        val earthCenter = Offset(earthIconSize / 2f, centerY)
-        drawCircle(
-            color = oceanColor,
-            radius = earthIconSize * 0.39f,
-            center = earthCenter,
-        )
-        translate(left = 0f, top = centerY - earthIconSize / 2f) {
-            with(earthPainter) {
-                draw(
-                    size = Size(earthIconSize, earthIconSize),
-                    colorFilter = ColorFilter.tint(landColor),
-                )
-            }
-        }
-        drawCircle(
-            color = rimColor,
-            radius = earthIconSize * 0.375f,
-            center = earthCenter,
-            style = Stroke(width = earthIconSize * 0.09f),
+        // 1. Draw rotating, seasonally-tilted Earth globe on the left (Perigee side)
+        drawEarthGlobe(
+            center = Offset(earthIconSize / 2f, centerY),
+            radius = earthRadius,
+            globeBitmap = earthGlobeBitmap,
         )
 
         // 2. Always draw the outer capsule border + inset track so track width never wobbles across card tint changes

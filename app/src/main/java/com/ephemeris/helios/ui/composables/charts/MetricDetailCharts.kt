@@ -16,8 +16,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -31,10 +31,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -43,7 +40,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.composables.SolarColorMap
 import com.ephemeris.helios.ui.theme.ChartAlphas
 import com.ephemeris.helios.ui.theme.CustomColorScheme
@@ -59,6 +55,7 @@ import com.ephemeris.helios.utils.calc.OrbitSnapshot
 import com.ephemeris.helios.utils.calc.YearlyEotData
 import com.ephemeris.helios.utils.calc.YearlyMoonRiseSetData
 import com.ephemeris.helios.utils.calc.YearlySunRiseSetData
+import java.time.ZonedDateTime
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
@@ -1158,7 +1155,9 @@ fun YearlyMoonRiseSetChart(
 @Composable
 fun EllipticalOrbitChart(
     orbit: OrbitSnapshot?,
+    currentTime: ZonedDateTime,
     modifier: Modifier = Modifier,
+    moonPhase: MoonPhaseAppearance? = null,
 ) {
     if (orbit == null) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -1169,12 +1168,10 @@ fun EllipticalOrbitChart(
 
     val colors = LocalCustomColors.current
     val colorScheme = MaterialTheme.colorScheme
-    val isDarkSurface = colorScheme.surface.luminance() < 0.5f
     val textMeasurer = rememberTextMeasurer()
-    val earthPainter = painterResource(id = R.drawable.ic_public)
-    val oceanColor = if (isDarkSurface) Color(0xFF29B6F6) else Color(0xFF1E88E5)
-    val landColor = if (isDarkSurface) Color(0xFF66BB6A) else Color(0xFF43A047)
-    val rimColor = if (isDarkSurface) Color(0xFF4FC3F7) else Color(0xFF1565C0)
+    val earthGlobeBitmap = rememberEarthGlobeBitmap(currentTime)
+    val moonPath = remember { Path() }
+    val moonSurfaceBitmap = if (orbit.isLunar) rememberLunarSurfaceBitmap(highRes = false) else null
 
     val labelStyle = remember(colors.chartLabel) {
         TextStyle(
@@ -1267,47 +1264,45 @@ fun EllipticalOrbitChart(
             drawCircle(color = colors.sun.copy(alpha = 0.22f), radius = 15.dp.toPx(), center = Offset(focusX, focusY))
             drawCircle(color = colors.sun, radius = 9.dp.toPx(), center = Offset(focusX, focusY))
         } else {
-            drawEarthGlobeIcon(
+            drawOrbitEarthGlobe(
                 center = Offset(focusX, focusY),
                 earthSize = 23.dp.toPx(),
-                earthPainter = earthPainter,
-                oceanColor = oceanColor,
-                landColor = landColor,
-                rimColor = rimColor,
+                globeBitmap = earthGlobeBitmap,
                 cutoutColor = colorScheme.surface,
             )
         }
-        val centerLbl = textMeasurer.measure(orbit.centerBodyLabel, tinyStyle)
-        drawText(
-            textLayoutResult = centerLbl,
-            topLeft = Offset(focusX - centerLbl.size.width / 2f, focusY + 13.dp.toPx()),
-        )
 
         if (!orbit.isLunar) {
-            drawEarthGlobeIcon(
+            drawOrbitEarthGlobe(
                 center = Offset(bodyX, bodyY),
                 earthSize = 19.dp.toPx(),
-                earthPainter = earthPainter,
-                oceanColor = oceanColor,
-                landColor = landColor,
-                rimColor = rimColor,
+                globeBitmap = earthGlobeBitmap,
                 cutoutColor = colorScheme.surface,
             )
         } else {
-            drawCircle(color = colorScheme.surface, radius = 7.5.dp.toPx(), center = Offset(bodyX, bodyY))
-            drawCircle(color = colors.moon, radius = 5.5.dp.toPx(), center = Offset(bodyX, bodyY))
+            val moonIconSize = 20.dp.toPx()
+            val moonCutoutRadius = moonIconSize * (10f / 24f) + 2.dp.toPx()
+            drawCircle(
+                color = colorScheme.surface,
+                radius = moonCutoutRadius,
+                center = Offset(bodyX, bodyY),
+            )
+            translate(
+                left = bodyX - moonIconSize / 2f,
+                top = bodyY - moonIconSize / 2f,
+            ) {
+                drawMoonPhaseIcon(
+                    iconSize = moonIconSize,
+                    phase = moonPhase ?: MoonPhaseAppearance.Full,
+                    fillColor = colors.moon,
+                    backgroundColor = colors.moonUnlit,
+                    isDimmed = false,
+                    reusablePath = moonPath,
+                    applyRealLifeTilt = false,
+                    surfaceBitmap = moonSurfaceBitmap,
+                )
+            }
         }
-
-        val bodyLbl = textMeasurer.measure(orbit.orbitingBodyLabel, labelStyle)
-        val bodyLblGap = if (!orbit.isLunar) 11.dp.toPx() else 8.dp.toPx()
-        val lblOffsetY = if (bodyY >= cy) bodyLblGap else -bodyLbl.size.height - bodyLblGap
-        drawText(
-            textLayoutResult = bodyLbl,
-            topLeft = Offset(
-                (bodyX - bodyLbl.size.width / 2f).coerceIn(4.dp.toPx(), size.width - bodyLbl.size.width - 4.dp.toPx()),
-                (bodyY + lblOffsetY).coerceIn(2.dp.toPx(), size.height - bodyLbl.size.height - 16.dp.toPx()),
-            ),
-        )
 
         val nearTitle = textMeasurer.measure(orbit.nearLabel, labelStyle)
         val nearSub = textMeasurer.measure(orbit.nearDateLabel, tinyStyle)
@@ -1341,45 +1336,26 @@ fun EllipticalOrbitChart(
 }
 
 /**
- * Draws the exact same upright Earth globe icon used in [SolarDistanceBar] and [LunarDistanceBar]:
- * surface cutout halo, ocean circle, green `ic_public` continents, and crisp blue rim.
+ * Draws the exact same rotating, seasonally-tilted borderless Earth globe used in
+ * [SolarDistanceBar] and [LunarDistanceBar], with a surface cutout halo for the orbit line.
  */
-private fun DrawScope.drawEarthGlobeIcon(
+private fun DrawScope.drawOrbitEarthGlobe(
     center: Offset,
     earthSize: Float,
-    earthPainter: Painter,
-    oceanColor: Color,
-    landColor: Color,
-    rimColor: Color,
+    globeBitmap: ImageBitmap?,
     cutoutColor: Color,
 ) {
-    val cutoutRadius = earthSize * 0.42f + 2.dp.toPx()
+    val earthRadius = earthSize * (10f / 24f)
+    val cutoutRadius = earthRadius + 2.dp.toPx()
     drawCircle(
         color = cutoutColor,
         radius = cutoutRadius,
         center = center,
     )
-    drawCircle(
-        color = oceanColor,
-        radius = earthSize * 0.39f,
+    drawEarthGlobe(
         center = center,
-    )
-    translate(
-        left = center.x - earthSize / 2f,
-        top = center.y - earthSize / 2f,
-    ) {
-        with(earthPainter) {
-            draw(
-                size = Size(earthSize, earthSize),
-                colorFilter = ColorFilter.tint(landColor),
-            )
-        }
-    }
-    drawCircle(
-        color = rimColor,
-        radius = earthSize * 0.375f,
-        center = center,
-        style = Stroke(width = earthSize * 0.09f),
+        radius = earthRadius,
+        globeBitmap = globeBitmap,
     )
 }
 

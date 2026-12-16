@@ -229,6 +229,7 @@ fun SolarDistance(
 
             SolarDistanceBar(
                 distanceAu = currentDistanceAu.toFloat(),
+                currentTime = currentTime,
                 borderColor = surfaceColor,
                 modifier = Modifier
                     .fillMaxWidth()

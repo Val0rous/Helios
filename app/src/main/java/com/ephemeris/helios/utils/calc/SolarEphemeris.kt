@@ -1426,6 +1426,17 @@ object SolarEphemeris {
     }
 
     /**
+     * Zero-allocation VSOP87D true solar ecliptic longitude in degrees `[0°, 360°)` at a given UTC
+     * epoch millisecond (`0°` = March Equinox, `90°` = June Solstice, `180°` = September Equinox,
+     * `270°` = December Solstice). Used to orient Earth's live seasonal axial tilt.
+     */
+    fun calculateSolarLongitudeDeg(epochMillis: Long): Double {
+        val jdUtc = epochMillis / 86_400_000.0 + 2440587.5
+        val t = (jdUtc - 2451545.0) / 36525.0
+        return calculateEcliptic(t).trueLongitudeDeg
+    }
+
+    /**
      * Calculates the current position of the Sun.
      */
     fun calculatePosition(

@@ -198,6 +198,7 @@ fun LunarDistance(
             LunarDistanceBar(
                 distanceKm = currentDistanceKm.toFloat(),
                 moonPhase = moonPhase,
+                currentTime = currentTime,
                 borderColor = surfaceColor,
                 modifier = Modifier
                     .fillMaxWidth()

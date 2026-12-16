@@ -62,6 +62,7 @@ import com.ephemeris.helios.ui.composables.charts.LogAxisConfig
 import com.ephemeris.helios.ui.composables.charts.LunarIlluminationChart
 import com.ephemeris.helios.ui.composables.charts.MetricChartFillStyle
 import com.ephemeris.helios.ui.composables.charts.MetricDetailType
+import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.charts.MoonRiseSetChartMode
 import com.ephemeris.helios.ui.composables.charts.SunRiseSetChartMode
 import com.ephemeris.helios.ui.composables.charts.VelocityHistogramChart
@@ -1156,8 +1157,23 @@ fun MetricDetailPanel(
                             val orbit = remember(currentTime, isLunar) {
                                 YearlyChartEngine.computeOrbitSnapshot(currentTime, isLunar)
                             }
+                            val moonPhase = remember(currentTime, coordinates, conditions, isLunar) {
+                                if (isLunar) {
+                                    MoonPhaseAppearance.from(
+                                        MoonMetrics.calculateMetrics(currentTime, coordinates, conditions),
+                                        coordinates,
+                                    )
+                                } else {
+                                    null
+                                }
+                            }
                             ChartCardSurface {
-                                EllipticalOrbitChart(orbit = orbit, modifier = chartModifier)
+                                EllipticalOrbitChart(
+                                    orbit = orbit,
+                                    currentTime = currentTime,
+                                    modifier = chartModifier,
+                                    moonPhase = moonPhase,
+                                )
                             }
                             val distDisplay = resolvedUnits.kmToDisplay(orbit.currentDistanceKm)
                             val nearVal = resolvedUnits.kmToDisplay(orbit.minDistanceKm)
