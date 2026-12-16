@@ -280,6 +280,7 @@ fun DailyChart(
     val currentSecondaryAltitudeState = rememberUpdatedState(currentSecondaryAltitude)
     val drawChartIconState = rememberUpdatedState(drawChartIcon)
     val drawSecondaryIconState = rememberUpdatedState(drawSecondaryIcon)
+    val moonPhaseState = rememberUpdatedState(moonPhase)
     val collapseFractionState = rememberUpdatedState(collapseFraction)
     val liveEclipseState = rememberUpdatedState(liveEclipse)
     val eclipseMarkersState = rememberUpdatedState(eclipseMarkers)
@@ -801,15 +802,16 @@ fun DailyChart(
                 }
 
                 val currentLiveEclipse = liveEclipseState.value
+                val currentMoonPhase = moonPhaseState.value
                 val eclipsePrimaryDrawer: DrawScope.(Float, Boolean) -> Unit = when {
                     currentLiveEclipse is InstantEclipseState.Solar && primaryIconChartType is Charts.Sun -> {
                         { iconSize, isBelow ->
                             drawEclipsedSunDisc(
                                 center = Offset(iconSize / 2f, iconSize / 2f),
-                                radiusPx = iconSize * 0.42f,
+                                radiusPx = iconSize * (10f / 24f),
                                 solarState = currentLiveEclipse,
+                                sunColor = colors.sun,
                                 isDimmed = isBelow,
-                                skyBackingColor = colorScheme.surface,
                                 drawCorona = !isBelow,
                             )
                         }
@@ -819,10 +821,12 @@ fun DailyChart(
                         { iconSize, isBelow ->
                             drawEclipsedMoonDisc(
                                 center = Offset(iconSize / 2f, iconSize / 2f),
-                                radiusPx = iconSize * 0.42f,
+                                radiusPx = iconSize * (10f / 24f),
                                 lunarState = currentLiveEclipse,
                                 isDimmed = isBelow,
                                 drawBloodGlow = !isBelow,
+                                moonPhase = currentMoonPhase,
+                                applyRealLifeTilt = true,
                             )
                         }
                     }
@@ -835,10 +839,12 @@ fun DailyChart(
                         { iconSize, isBelow ->
                             drawEclipsedMoonDisc(
                                 center = Offset(iconSize / 2f, iconSize / 2f),
-                                radiusPx = iconSize * 0.42f,
+                                radiusPx = iconSize * (10f / 24f),
                                 lunarState = currentLiveEclipse,
                                 isDimmed = isBelow,
                                 drawBloodGlow = !isBelow,
+                                moonPhase = currentMoonPhase,
+                                applyRealLifeTilt = true,
                             )
                         }
                     }

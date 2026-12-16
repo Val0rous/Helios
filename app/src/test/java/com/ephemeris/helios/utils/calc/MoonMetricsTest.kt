@@ -125,4 +125,66 @@ class MoonMetricsTest {
             1e-6,
         )
     }
+
+    @Test
+    fun meeusExample53a_lunarNorthAxisPositionAngleMatchesPublishedValue() {
+        // Jean Meeus, Astronomical Algorithms (2nd ed.), Example 53.a (p. 375):
+        // 1992 April 12, 0h TD -> JDE = 2448724.5, T = -0.07722108145
+        // Published position angle of the Moon's axis P = +15.08° (optical + tiny physical < 0.03°).
+        val t = (2448724.5 - 2451545.0) / 36525.0
+        val nutation = calculateNutation(t)
+        val epsDeg = calculateTrueObliquityDeg(t, nutation.deltaEpsDeg)
+        val moonEcl = LunarEphemeris.calculateGeocentricEcliptic(t)
+        val lonRad = Math.toRadians(moonEcl.longitudeDeg + nutation.deltaPsiDeg)
+        val latRad = Math.toRadians(moonEcl.latitudeDeg)
+        val epsRad = Math.toRadians(epsDeg)
+        val raDeg = Math.toDegrees(
+            kotlin.math.atan2(
+                kotlin.math.sin(lonRad) * kotlin.math.cos(epsRad) - kotlin.math.tan(latRad) * kotlin.math.sin(epsRad),
+                kotlin.math.cos(lonRad),
+            ),
+        )
+        val decDeg = Math.toDegrees(
+            kotlin.math.asin(
+                kotlin.math.sin(latRad) * kotlin.math.cos(epsRad) +
+                    kotlin.math.cos(latRad) * kotlin.math.sin(epsRad) * kotlin.math.sin(lonRad),
+            ),
+        )
+
+        val axisPa = MoonMetrics.computeLunarNorthAxisPaDeg(
+            t = t,
+            moonRaDeg = raDeg,
+            moonDecDeg = decDeg,
+            trueObliquityDeg = epsDeg,
+            deltaPsiDeg = nutation.deltaPsiDeg,
+        )
+        assertEquals(15.08, axisPa, 0.15)
+    }
+
+    @Test
+    fun lunarNorthZenithAngle_rotatesAccuratelyAcrossLatitudesAndSkyArc() {
+        // Moon near Summer Solstice (RA = 90°, Dec = +23.44°) where P_axis ≈ 0° (within ±1.6°)
+        val t = 0.0
+        val eps = 23.4393
+        val axisPa = MoonMetrics.computeLunarNorthAxisPaDeg(t, 90.0, 23.44, eps)
+        assertTrue("Expected |P_axis| < 2° near solstice, was $axisPa", kotlin.math.abs(axisPa) < 2.0)
+
+        // Northern mid-latitude (+45°): rising tilts CCW (+), transit upright (~0°), setting tilts CW (-)
+        val northRise = MoonMetrics.computeLunarNorthZenithAngleDeg(t, 90.0, 0.0, eps, 0.0, 0.0, -90.0, 45.0)
+        val northTransit = MoonMetrics.computeLunarNorthZenithAngleDeg(t, 90.0, 0.0, eps, 0.0, 0.0, 0.0, 45.0)
+        val northSet = MoonMetrics.computeLunarNorthZenithAngleDeg(t, 90.0, 0.0, eps, 0.0, 0.0, 90.0, 45.0)
+        assertEquals(45.0, northRise, 2.0)
+        assertEquals(0.0, northTransit, 2.0)
+        assertEquals(-45.0, northSet, 2.0)
+
+        // Equator (0°): rising lies sideways (+90° CCW), setting lies opposite sideways (-90° CW)
+        val eqRise = MoonMetrics.computeLunarNorthZenithAngleDeg(t, 90.0, 0.0, eps, 0.0, 0.0, -90.0, 0.0)
+        val eqSet = MoonMetrics.computeLunarNorthZenithAngleDeg(t, 90.0, 0.0, eps, 0.0, 0.0, 90.0, 0.0)
+        assertEquals(90.0, eqRise, 2.0)
+        assertEquals(-90.0, eqSet, 2.0)
+
+        // Southern mid-latitude (-45°): transit inverted (~±180°)
+        val southTransit = MoonMetrics.computeLunarNorthZenithAngleDeg(t, 90.0, 0.0, eps, 0.0, 0.0, 0.0, -45.0)
+        assertEquals(180.0, kotlin.math.abs(southTransit), 2.0)
+    }
 }

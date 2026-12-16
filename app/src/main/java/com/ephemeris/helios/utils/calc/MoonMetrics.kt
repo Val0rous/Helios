@@ -57,6 +57,17 @@ object MoonMetrics {
          * `±180°` = bright limb straight down ("frowning" crescent).
          */
         val brightLimbZenithAngleDeg: Double = Double.NaN,
+        /**
+         * Position angle of the Moon's North rotation axis relative to the observer's local zenith
+         * (`P - q`, degrees, counter-clockwise from Zenith / vertical-up in the sky):
+         *   `0°` = Lunar North straight up (typical Northern Hemisphere transit),
+         *  `+90°` / `-90°` = Lunar North horizontal (Equatorial rising/setting sideways Moon),
+         * `±180°` = Lunar North straight down (Southern Hemisphere transit — Tycho at top).
+         *
+         * Decoupled from [brightLimbZenithAngleDeg] so lunar maria and craters never flip upside
+         * down during waning phases or spin around opposition at Full Moon / lunar eclipses.
+         */
+        val lunarNorthZenithAngleDeg: Double = Double.NaN,
     ) {
         fun illuminanceFor(mode: MoonIlluminanceMode): Double = when (mode) {
             MoonIlluminanceMode.GLOBAL -> globalIlluminanceLux
@@ -300,6 +311,27 @@ object MoonMetrics {
     }
 
     /**
+     * Computes the observer's parallactic angle `q` (Meeus Eq. 14.1, pole-safe `cos(φ)`-scaled form)
+     * in degrees, representing the clockwise rotation of Celestial North from the local Zenith
+     * (negative when rising East, `0°` at southern transit in Northern Hemisphere, positive when
+     * setting West, `±90°` at equatorial rise/set, `±180°` at northern transit in Southern Hemisphere).
+     */
+    internal fun computeParallacticAngleDeg(
+        moonTopocentricDecDeg: Double,
+        moonTopocentricHourAngleDeg: Double,
+        observerLatDeg: Double,
+    ): Double {
+        val latRad = Math.toRadians(observerLatDeg)
+        val topoDecRad = Math.toRadians(moonTopocentricDecDeg)
+        val hRad = Math.toRadians(moonTopocentricHourAngleDeg)
+        val qRad = atan2(
+            cos(latRad) * sin(hRad),
+            sin(latRad) * cos(topoDecRad) - cos(latRad) * sin(topoDecRad) * cos(hRad),
+        )
+        return normalizeSigned180(Math.toDegrees(qRad))
+    }
+
+    /**
      * Computes the orientation of the Moon's illuminated limb relative to the observer's local
      * zenith (`χ - q`, in degrees, counter-clockwise from vertical-up in the sky), using:
      * - Meeus Eq. 48.5 for the bright-limb position angle `χ` (CCW from Celestial North), and
@@ -318,23 +350,99 @@ object MoonMetrics {
         val sunDec = Math.toRadians(sunDecDeg)
         val moonDec = Math.toRadians(moonDecDeg)
 
-        val chiRad = atan2(
-            cos(sunDec) * sin(dAlpha),
-            sin(sunDec) * cos(moonDec) - cos(sunDec) * sin(moonDec) * cos(dAlpha),
+        val chiDeg = Math.toDegrees(
+            atan2(
+                cos(sunDec) * sin(dAlpha),
+                sin(sunDec) * cos(moonDec) - cos(sunDec) * sin(moonDec) * cos(dAlpha),
+            ),
         )
-
-        val latRad = Math.toRadians(observerLatDeg)
-        val topoDecRad = Math.toRadians(moonTopocentricDecDeg)
-        val hRad = Math.toRadians(moonTopocentricHourAngleDeg)
-        val qRad = atan2(
-            cos(latRad) * sin(hRad),
-            sin(latRad) * cos(topoDecRad) - cos(latRad) * sin(topoDecRad) * cos(hRad),
+        val qDeg = computeParallacticAngleDeg(
+            moonTopocentricDecDeg = moonTopocentricDecDeg,
+            moonTopocentricHourAngleDeg = moonTopocentricHourAngleDeg,
+            observerLatDeg = observerLatDeg,
         )
+        return normalizeSigned180(chiDeg - qDeg)
+    }
 
-        var angleDeg = Math.toDegrees(chiRad - qRad) % 360.0
-        if (angleDeg > 180.0) angleDeg -= 360.0
-        if (angleDeg <= -180.0) angleDeg += 360.0
-        return angleDeg
+    /**
+     * Computes the Position Angle `P` of the Moon's North rotation axis (CCW / Eastward from
+     * Celestial North, in `(-180°, +180°]`) following Meeus Chapter 53 & Cassini's Laws
+     * (mean inclination of lunar equator to ecliptic `I = 1.54242°`, ascending node `Ω`).
+     */
+    internal fun computeLunarNorthAxisPaDeg(
+        t: Double,
+        moonRaDeg: Double,
+        moonDecDeg: Double,
+        trueObliquityDeg: Double,
+        deltaPsiDeg: Double = 0.0,
+    ): Double {
+        val omegaDeg = 125.0445479 -
+            1934.1362891 * t +
+            0.0020754 * t * t +
+            (t * t * t) / 467441.0 -
+            (t * t * t * t) / 60616000.0 +
+            deltaPsiDeg
+        val omegaRad = Math.toRadians(omegaDeg)
+        val inclRad = Math.toRadians(1.54242)
+        val epsRad = Math.toRadians(trueObliquityDeg)
+
+        // By Cassini's 3rd Law, the Moon's North spin pole tilts by I = 1.54242° from the
+        // North Ecliptic Pole toward ecliptic longitude Ω + 90°.
+        val xEcl = -sin(inclRad) * sin(omegaRad)
+        val yEcl = sin(inclRad) * cos(omegaRad)
+        val zEcl = cos(inclRad)
+
+        // Rotate from Ecliptic to True Equatorial coordinates by obliquity ε
+        val xEq = xEcl
+        val yEq = yEcl * cos(epsRad) - zEcl * sin(epsRad)
+        val zEq = yEcl * sin(epsRad) + zEcl * cos(epsRad)
+
+        val poleRaRad = atan2(yEq, xEq)
+        val poleDecRad = asin(zEq.coerceIn(-1.0, 1.0))
+
+        val dAlpha = poleRaRad - Math.toRadians(moonRaDeg)
+        val moonDecRad = Math.toRadians(moonDecDeg)
+        val paRad = atan2(
+            cos(poleDecRad) * sin(dAlpha),
+            sin(poleDecRad) * cos(moonDecRad) - cos(poleDecRad) * sin(moonDecRad) * cos(dAlpha),
+        )
+        return normalizeSigned180(Math.toDegrees(paRad))
+    }
+
+    /**
+     * Computes the orientation of the Moon's North rotation axis relative to the observer's
+     * local zenith (`P - q`, degrees, counter-clockwise from vertical-up in the sky).
+     */
+    internal fun computeLunarNorthZenithAngleDeg(
+        t: Double,
+        moonRaDeg: Double,
+        moonDecDeg: Double,
+        trueObliquityDeg: Double,
+        deltaPsiDeg: Double,
+        moonTopocentricDecDeg: Double,
+        moonTopocentricHourAngleDeg: Double,
+        observerLatDeg: Double,
+    ): Double {
+        val axisPaDeg = computeLunarNorthAxisPaDeg(
+            t = t,
+            moonRaDeg = moonRaDeg,
+            moonDecDeg = moonDecDeg,
+            trueObliquityDeg = trueObliquityDeg,
+            deltaPsiDeg = deltaPsiDeg,
+        )
+        val qDeg = computeParallacticAngleDeg(
+            moonTopocentricDecDeg = moonTopocentricDecDeg,
+            moonTopocentricHourAngleDeg = moonTopocentricHourAngleDeg,
+            observerLatDeg = observerLatDeg,
+        )
+        return normalizeSigned180(axisPaDeg - qDeg)
+    }
+
+    private fun normalizeSigned180(deg: Double): Double {
+        var angle = deg % 360.0
+        if (angle > 180.0) angle -= 360.0
+        if (angle <= -180.0) angle += 360.0
+        return angle
     }
 
     fun calculateMetrics(
@@ -448,10 +556,11 @@ object MoonMetrics {
             )
         }
 
-        // Apparent solar equatorial coordinates for exact bright-limb angle relative to local zenith
+        // Apparent solar equatorial coordinates for exact bright-limb & lunar-north angles relative to zenith
         val nutation = calculateNutation(t)
         val sunApparentLonRad = Math.toRadians(sunEcliptic.trueLongitudeDeg + nutation.deltaPsiDeg - 0.00569)
-        val trueEpsRad = Math.toRadians(calculateTrueObliquityDeg(t, nutation.deltaEpsDeg))
+        val trueObliquityDeg = calculateTrueObliquityDeg(t, nutation.deltaEpsDeg)
+        val trueEpsRad = Math.toRadians(trueObliquityDeg)
         val sunRaDeg = Math.toDegrees(
             atan2(cos(trueEpsRad) * sin(sunApparentLonRad), cos(sunApparentLonRad)),
         )
@@ -463,6 +572,16 @@ object MoonMetrics {
             sunDecDeg = sunDecDeg,
             moonRaDeg = position.rightAscension,
             moonDecDeg = position.declination,
+            moonTopocentricDecDeg = position.topocentricDeclination,
+            moonTopocentricHourAngleDeg = position.topocentricHourAngle,
+            observerLatDeg = coordinates.latitude,
+        )
+        val lunarNorthZenithAngleDeg = computeLunarNorthZenithAngleDeg(
+            t = t,
+            moonRaDeg = position.rightAscension,
+            moonDecDeg = position.declination,
+            trueObliquityDeg = trueObliquityDeg,
+            deltaPsiDeg = nutation.deltaPsiDeg,
             moonTopocentricDecDeg = position.topocentricDeclination,
             moonTopocentricHourAngleDeg = position.topocentricHourAngle,
             observerLatDeg = coordinates.latitude,
@@ -485,6 +604,7 @@ object MoonMetrics {
             colorTempKelvin = colorTempKelvin,
             perceivedColorTempKelvin = perceivedColorTempKelvin,
             brightLimbZenithAngleDeg = brightLimbZenithAngleDeg,
+            lunarNorthZenithAngleDeg = lunarNorthZenithAngleDeg,
         )
     }
 

@@ -137,6 +137,7 @@ fun Home(
                 liveEclipse = ui.liveEclipse,
                 upcomingEclipses = ui.upcomingEclipses,
                 isLoading = ui.isEclipseLoading,
+                moonPhase = MoonPhaseAppearance.from(moon.metrics, ui.coordinates),
                 onJumpToInstant = viewModel::jumpToEclipseInstant,
             )
         }

@@ -52,6 +52,7 @@ fun LunarDistanceBar(
     val landColor = if (isDarkSurface) Color(0xFF66BB6A) else Color(0xFF43A047)
     val rimColor = if (isDarkSurface) Color(0xFF4FC3F7) else Color(0xFF1565C0)
     val moonPath = remember { Path() }
+    val moonSurfaceBitmap = rememberLunarSurfaceBitmap(highRes = false)
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val borderWidth = 2.dp.toPx()
@@ -149,10 +150,11 @@ fun LunarDistanceBar(
                 iconSize = moonIconSize,
                 phase = moonPhase,
                 fillColor = customColors.moon,
-                borderColor = customColors.moonBorder,
                 backgroundColor = customColors.moonUnlit,
                 isDimmed = false,
                 reusablePath = moonPath,
+                applyRealLifeTilt = false,
+                surfaceBitmap = moonSurfaceBitmap,
             )
         }
     }

@@ -922,6 +922,8 @@ internal fun FullscreenArSkyView(
                                 lunarState = activeLunarEclipse,
                                 isDimmed = !isMoonAbove,
                                 drawBloodGlow = isMoonAbove,
+                                moonPhase = moonPhase,
+                                applyRealLifeTilt = true,
                             )
                         }
                     } else {
@@ -938,8 +940,8 @@ internal fun FullscreenArSkyView(
                             center = c,
                             radiusPx = iconSizePx * 0.54f,
                             solarState = activeSolarEclipse,
+                            sunColor = colors.sun,
                             isDimmed = !isSunAbove,
-                            skyBackingColor = Color(0xFF0A0F1D),
                             drawCorona = isSunAbove,
                         )
                     }

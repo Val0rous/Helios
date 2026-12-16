@@ -374,7 +374,7 @@ private fun buildCustomColorScheme(
         chartLabel = labelScheme.onSurfaceVariant.copy(alpha = ChartAlphas.label(isDark)),
         dropLine = neutralScheme.outline,
         moon = if (isDark) moonScheme.primary else moonScheme.surfaceContainerHighest,
-        moonUnlit = if (isDark) moonScheme.surfaceContainerHighest else moonScheme.primaryContainer,
+        moonUnlit = if (isDark) Color(0xFF282D38) else Color(0xFF1F232C),
         moonBorder = if (isDark) moonScheme.primaryFixedDim else moonScheme.primary,
         moonPath = moonScheme.primary,
 

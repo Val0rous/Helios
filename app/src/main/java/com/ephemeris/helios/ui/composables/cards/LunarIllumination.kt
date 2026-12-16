@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.charts.drawMoonPhaseIcon
+import com.ephemeris.helios.ui.composables.charts.rememberLunarSurfaceBitmap
 import com.ephemeris.helios.ui.composables.entries.HeaderEntry
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.theme.LocalCustomColors
@@ -49,6 +50,7 @@ fun LunarIllumination(
     val customColors = LocalCustomColors.current
     val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val moonPath = remember { Path() }
+    val moonTileBitmap = rememberLunarSurfaceBitmap(highRes = true)
 
     // Tinted like the Moon icon while preserving high legibility for centered text in both themes
     val discFillColor = if (isDarkSurface) {
@@ -61,7 +63,6 @@ fun LunarIllumination(
     } else {
         customColors.moonUnlit.copy(alpha = 0.28f)
     }
-    val discBorderColor = customColors.moonBorder.copy(alpha = if (isDarkSurface) 0.85f else 0.9f)
     // Subtle theme-adaptive scrim strictly inside the illumination tile disc so existing labels
     // and percentages stay effortlessly legible over both bright highlands and dark maria.
     val discOverlayScrim = if (isDarkSurface) {
@@ -79,19 +80,21 @@ fun LunarIllumination(
             .padding(8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        // Big Moon phase disc matching ShadowDial's outer circular footprint
+        // Big borderless Moon phase disc filling the full padded footprint
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawMoonPhaseIcon(
                 iconSize = size.minDimension,
                 phase = moonPhase,
                 fillColor = discFillColor,
-                borderColor = discBorderColor,
+                borderColor = Color.Transparent,
                 backgroundColor = discUnlitColor,
                 isDimmed = false,
                 reusablePath = moonPath,
                 outerRadiusRatio = 0.5f,
-                strokeWidthPx = 4.dp.toPx(),
+                strokeWidthPx = 0f,
+                applyRealLifeTilt = false,
                 overlayScrimColor = discOverlayScrim,
+                surfaceBitmap = moonTileBitmap,
             )
         }
 

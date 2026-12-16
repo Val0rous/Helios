@@ -49,8 +49,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ephemeris.helios.R
+import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.charts.drawEclipsePreviewEmblem
+import com.ephemeris.helios.ui.composables.charts.rememberLunarSurfaceBitmap
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
+import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.calc.EclipseEphemeris
 import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
@@ -86,6 +89,7 @@ fun HomeEclipseCard(
     onJumpToInstant: (Instant) -> Unit,
     modifier: Modifier = Modifier,
     isLoading: Boolean = false,
+    moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
 ) {
     val featuredEvent = eclipseToday ?: upcomingEclipses.firstOrNull()
     if (featuredEvent == null) {
@@ -102,6 +106,8 @@ fun HomeEclipseCard(
     val zoneId = currentTime.zone
 
     val surfaceColor = MaterialTheme.colorScheme.surface
+    val sunIconColor = LocalCustomColors.current.sun
+    val moonSurfaceBitmap = rememberLunarSurfaceBitmap(highRes = false)
     val isDarkSurface = surfaceColor.luminance() < 0.5f
 
     val isSolar = featuredEvent is LocalEclipseEvent.Solar
@@ -235,6 +241,9 @@ fun HomeEclipseCard(
                                     event = featuredEvent,
                                     liveState = liveEclipse,
                                     backingColor = badgeBacking,
+                                    sunColor = sunIconColor,
+                                    moonPhase = moonPhase,
+                                    moonSurfaceBitmap = moonSurfaceBitmap,
                                 )
                             }
 

@@ -1536,6 +1536,8 @@ internal fun FullscreenGroundView(
                             lunarState = activeLunarEclipse,
                             isDimmed = !isMoonVisible,
                             drawBloodGlow = isMoonVisible,
+                            moonPhase = moonPhase,
+                            applyRealLifeTilt = true,
                         )
                     }
                 } else {
@@ -1560,8 +1562,8 @@ internal fun FullscreenGroundView(
                         center = c,
                         radiusPx = iconSizePx * 0.54f,
                         solarState = activeSolarEclipse,
+                        sunColor = colors.sun,
                         isDimmed = !isSunVisible,
-                        skyBackingColor = Color(0xFF0A1224),
                         drawCorona = isSunVisible,
                     )
                 }

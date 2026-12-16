@@ -454,6 +454,7 @@ fun FullscreenAzimuthMap(
     val moonDrawer = rememberChartIconDrawer(
         chartType = Charts.Moon.Daily.Elevation,
         moonPhase = moonPhase,
+        applyMoonTilt = true,
     )
 
     val eclipseMarkers = remember(eclipseToday) {
@@ -1042,10 +1043,12 @@ fun FullscreenAzimuthMap(
                     { iconSize, isBelow ->
                         drawEclipsedMoonDisc(
                             center = Offset(iconSize / 2f, iconSize / 2f),
-                            radiusPx = iconSize * 0.45f,
+                            radiusPx = iconSize * (10f / 24f),
                             lunarState = activeLunarEclipse,
                             isDimmed = isBelow,
                             drawBloodGlow = !isBelow,
+                            moonPhase = moonPhase,
+                            applyRealLifeTilt = true,
                         )
                     }
                 } else {
@@ -1062,10 +1065,10 @@ fun FullscreenAzimuthMap(
                 { iconSize, isBelow ->
                     drawEclipsedSunDisc(
                         center = Offset(iconSize / 2f, iconSize / 2f),
-                        radiusPx = iconSize * 0.45f,
+                        radiusPx = iconSize * (10f / 24f),
                         solarState = activeSolarEclipse,
+                        sunColor = colors.sun,
                         isDimmed = isBelow,
-                        skyBackingColor = Color(0xFF0E1320),
                         drawCorona = !isBelow,
                     )
                 }

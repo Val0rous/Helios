@@ -2,13 +2,18 @@ package com.ephemeris.helios.ui.composables.charts
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import com.ephemeris.helios.utils.calc.EclipseEphemeris
 import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
 import com.ephemeris.helios.utils.calc.EclipseEphemeris.LocalEclipseEvent
@@ -21,6 +26,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -113,92 +119,69 @@ fun buildEclipseContactMarkers(
 }
 
 /**
- * Renders an orientation-accurate eclipsed Sun disc (partial crescent, annular "ring of fire",
- * or total solar eclipse with pearly corona & subtle streamers) centered at [center].
+ * Renders an orientation-accurate eclipsed Sun disc (flat single-color photosphere matching
+ * [drawSunIcon] with black lunar disk coverage for partial/annular, and pearly corona for
+ * totality) centered at [center].
  */
 fun DrawScope.drawEclipsedSunDisc(
     center: Offset,
     radiusPx: Float,
     solarState: InstantEclipseState.Solar,
+    sunColor: Color = Color(0xFFFFB300),
     isDimmed: Boolean = false,
-    skyBackingColor: Color = Color(0xFF0A0F1D),
+    skyBackingColor: Color = Color(0xFF070B14),
     drawCorona: Boolean = true,
 ) {
     if (radiusPx <= 0.5f) return
     val alpha = if (isDimmed) 0.45f else 1f
     val isTotal = solarState.phase == SolarEclipsePhase.TOTAL
-    val isAnnular = solarState.phase == SolarEclipsePhase.ANNULAR
-    val obscuration = solarState.obscuration.toFloat().coerceIn(0f, 1f)
 
-    // 1. Solar corona (totality) or photosphere glow (partial/annular)
-    if (drawCorona && !isDimmed) {
-        if (isTotal) {
-            val coronaOuter = radiusPx * 2.75f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.00f to Color.White.copy(alpha = 0.92f),
-                    0.36f to Color(0xFFEAF2FF).copy(alpha = 0.65f),
-                    0.58f to Color(0xFFBFD7FF).copy(alpha = 0.28f),
-                    1.00f to Color.Transparent,
-                    center = center,
-                    radius = coronaOuter,
-                ),
-                radius = coronaOuter,
+    // 1. Pearly white solar corona during totality only (partial & annular stay completely flat)
+    if (isTotal && drawCorona && !isDimmed) {
+        val coronaOuter = radiusPx * 2.75f
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.00f to Color.White.copy(alpha = 0.92f),
+                0.36f to Color(0xFFEAF2FF).copy(alpha = 0.65f),
+                0.58f to Color(0xFFBFD7FF).copy(alpha = 0.28f),
+                1.00f to Color.Transparent,
                 center = center,
+                radius = coronaOuter,
+            ),
+            radius = coronaOuter,
+            center = center,
+        )
+        // Soft equatorial coronal streamers
+        for (k in 0 until 6) {
+            val angleRad = (k * 60.0 + 18.0) * PI / 180.0
+            val len = radiusPx * if (k % 2 == 0) 2.55f else 1.85f
+            val end = Offset(
+                x = center.x + (cos(angleRad) * len).toFloat(),
+                y = center.y + (sin(angleRad) * len).toFloat(),
             )
-            // Soft equatorial coronal streamers
-            for (k in 0 until 6) {
-                val angleRad = (k * 60.0 + 18.0) * PI / 180.0
-                val len = radiusPx * if (k % 2 == 0) 2.55f else 1.85f
-                val end = Offset(
-                    x = center.x + (cos(angleRad) * len).toFloat(),
-                    y = center.y + (sin(angleRad) * len).toFloat(),
-                )
-                drawLine(
-                    brush = Brush.linearGradient(
-                        0f to Color.White.copy(alpha = 0.48f),
-                        1f to Color.Transparent,
-                        start = center,
-                        end = end,
-                    ),
+            drawLine(
+                brush = Brush.linearGradient(
+                    0f to Color.White.copy(alpha = 0.48f),
+                    1f to Color.Transparent,
                     start = center,
                     end = end,
-                    strokeWidth = radiusPx * 0.28f,
-                    cap = StrokeCap.Round,
-                )
-            }
-        } else {
-            val glowScale = 1.65f + 0.45f * (1f - obscuration)
-            val glowColor = if (isAnnular) Color(0xFFFFB74D) else Color(0xFFFFD54F)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to glowColor.copy(alpha = (0.48f * (1f - 0.55f * obscuration)).coerceAtLeast(0.18f)),
-                    1f to Color.Transparent,
-                    center = center,
-                    radius = radiusPx * glowScale,
                 ),
-                radius = radiusPx * glowScale,
-                center = center,
+                start = center,
+                end = end,
+                strokeWidth = radiusPx * 0.28f,
+                cap = StrokeCap.Round,
             )
         }
     }
 
-    // 2. Solar photosphere disc
-    val sunColor = if (isTotal) Color(0xFFFFF8E1) else Color(0xFFFFCA28)
-    val sunInnerColor = Color(0xFFFFF9C4)
+    // 2. Flat single-color Sun disc (using the inner Sun color, borderless)
     drawCircle(
-        brush = Brush.radialGradient(
-            0f to sunInnerColor.copy(alpha = alpha),
-            0.78f to sunColor.copy(alpha = alpha),
-            1f to Color(0xFFFF9800).copy(alpha = alpha),
-            center = center,
-            radius = radiusPx,
-        ),
+        color = sunColor.copy(alpha = sunColor.alpha * alpha),
         radius = radiusPx,
         center = center,
     )
 
-    // 3. Occulting Moon silhouette at exact local zenith angle (0°=up, +90°=left CCW from Zenith)
+    // 3. Occulting black Moon silhouette at exact local zenith angle (0°=up, +90°=left CCW from Zenith)
     val zenithRad = Math.toRadians(solarState.zenithAngleDeg)
     val sepPx = (solarState.separationInSolarRadii * radiusPx).toFloat()
     val moonRadiusPx = (solarState.moonToSunRadiusRatio.coerceIn(0.85, 1.15) * radiusPx).toFloat()
@@ -216,12 +199,12 @@ fun DrawScope.drawEclipsedSunDisc(
             style = Stroke(width = (radiusPx * 0.10f).coerceAtLeast(1f)),
         )
         drawCircle(
-            color = Color(0xFF070B14).copy(alpha = alpha),
+            color = skyBackingColor.copy(alpha = alpha),
             radius = moonRadiusPx,
             center = moonCenter,
         )
     } else {
-        // Clip the dark lunar bite cleanly to the Sun's disc so it never draws a floating black ball over sky/AR
+        // Clip the black lunar bite cleanly to the Sun's disc so it never draws a floating black ball over sky/AR
         val sunClip = Path().apply {
             addOval(
                 Rect(
@@ -234,24 +217,19 @@ fun DrawScope.drawEclipsedSunDisc(
         }
         clipPath(sunClip) {
             drawCircle(
-                color = skyBackingColor.copy(alpha = 0.94f * alpha),
+                color = skyBackingColor.copy(alpha = 0.96f * alpha),
                 radius = moonRadiusPx,
                 center = moonCenter,
             )
         }
-        // Subtle crisp crescent / ring-of-fire rim
-        drawCircle(
-            color = Color(0xFFFFE082).copy(alpha = 0.50f * alpha),
-            radius = radiusPx,
-            center = center,
-            style = Stroke(width = (radiusPx * 0.06f).coerceAtLeast(0.8f)),
-        )
     }
 }
 
 /**
- * Renders an orientation-accurate eclipsed Moon disc showing Earth's penumbra, dark umbra,
- * and coppery-red Blood Moon illumination centered at [center].
+ * Renders an orientation-accurate eclipsed Moon disc using the usual photorealistic lunar
+ * surface texture (from [drawMoonPhaseIcon]) shaded multiplicatively by Earth's penumbra and
+ * coppery-crimson umbra so maria & craters remain authentically visible across penumbral,
+ * partial, and total (Blood Moon) phases.
  */
 fun DrawScope.drawEclipsedMoonDisc(
     center: Offset,
@@ -259,6 +237,9 @@ fun DrawScope.drawEclipsedMoonDisc(
     lunarState: InstantEclipseState.Lunar,
     isDimmed: Boolean = false,
     drawBloodGlow: Boolean = true,
+    moonPhase: MoonPhaseAppearance? = null,
+    applyRealLifeTilt: Boolean = false,
+    surfaceBitmap: ImageBitmap? = null,
 ) {
     if (radiusPx <= 0.5f) return
     val alpha = if (isDimmed) 0.45f else 1f
@@ -281,22 +262,6 @@ fun DrawScope.drawEclipsedMoonDisc(
         )
     }
 
-    // 1. Base Full Moon disc (all lunar eclipses happen at Full Moon)
-    val baseLight = Color(0xFFE9EEF7).copy(alpha = alpha)
-    val baseEdge = Color(0xFFC5D0E0).copy(alpha = alpha)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0f to baseLight,
-            0.82f to baseEdge,
-            1f to Color(0xFF9AA8BE).copy(alpha = alpha),
-            center = center,
-            radius = radiusPx,
-        ),
-        radius = radiusPx,
-        center = center,
-    )
-
-    // 2. Project Earth's penumbra & umbra clipped strictly to the Moon's circular disc
     val zenithRad = Math.toRadians(lunarState.shadowZenithAngleDeg)
     val sepPx = (lunarState.shadowDistanceInLunarRadii * radiusPx).toFloat()
     val umbraR = (lunarState.umbraRadiusInLunarRadii * radiusPx).toFloat().coerceAtLeast(radiusPx * 1.2f)
@@ -306,65 +271,88 @@ fun DrawScope.drawEclipsedMoonDisc(
         y = center.y - (cos(zenithRad) * sepPx).toFloat(),
     )
 
-    val moonClip = Path().apply {
-        addOval(
-            Rect(
-                left = center.x - radiusPx,
-                top = center.y - radiusPx,
-                right = center.x + radiusPx,
-                bottom = center.y + radiusPx,
-            ),
-        )
-    }
-    clipPath(moonClip) {
-        // Penumbral dusk shading
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to Color(0xFF4A2A1C).copy(alpha = 0.56f * alpha),
-                0.58f to Color(0xFF3A241A).copy(alpha = 0.34f * alpha),
-                1.00f to Color.Transparent,
-                center = shadowCenter,
-                radius = penumbraR,
-            ),
-            radius = penumbraR,
-            center = shadowCenter,
-        )
-
-        // Earth's umbral cone: dark umbra core grading through glowing copper-red Danjon edge
-        val coreColor = if (isTotal || blood > 0.35f) {
-            Color(0xFF4B0F08).copy(alpha = 0.88f * alpha)
-        } else {
-            Color(0xFF2B0E0A).copy(alpha = 0.86f * alpha)
-        }
-        val midCopper = Color(0xFFB33214).copy(alpha = (0.76f + 0.14f * blood) * alpha)
-        val edgeGlow = Color(0xFFE65100).copy(alpha = (0.48f + 0.22f * blood) * alpha)
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to coreColor,
-                0.70f to midCopper,
-                0.93f to edgeGlow,
-                1.00f to Color.Transparent,
-                center = shadowCenter,
-                radius = umbraR * 1.04f,
-            ),
-            radius = umbraR * 1.04f,
-            center = shadowCenter,
-        )
-    }
-
-    // Crisp rim outline
-    val rimColor = if (blood > 0.3f) {
-        Color(0xFFFF8A65).copy(alpha = 0.55f * alpha)
-    } else {
-        Color(0xFFE0E7F1).copy(alpha = 0.55f * alpha)
-    }
-    drawCircle(
-        color = rimColor,
-        radius = radiusPx,
-        center = center,
-        style = Stroke(width = (radiusPx * 0.06f).coerceAtLeast(0.8f)),
+    val moonBounds = Rect(
+        left = center.x - radiusPx,
+        top = center.y - radiusPx,
+        right = center.x + radiusPx,
+        bottom = center.y + radiusPx,
     )
+    val moonClip = Path().apply { addOval(moonBounds) }
+
+    val surfaceRotationDeg = resolveLunarSurfaceRotationDeg(
+        phase = moonPhase,
+        applyRealLifeTilt = applyRealLifeTilt,
+    )
+
+    // Isolate lunar disc in an offscreen layer so BlendMode.Multiply shades ONLY the lunar surface
+    // texture (preserving maria, highlands, and craters) without interacting with the background.
+    val layerPaint = Paint().apply { this.alpha = alpha }
+    drawIntoCanvas { canvas ->
+        canvas.saveLayer(moonBounds.inflate(2f), layerPaint)
+        try {
+            clipPath(moonClip) {
+                // 1. Usual Full Moon NASA LRO surface texture rotated to exact Lunar North (P - q)
+                if (abs(surfaceRotationDeg) > 0.01f) {
+                    rotate(degrees = surfaceRotationDeg, pivot = center) {
+                        drawLunarSurfaceTexture(
+                            cx = center.x,
+                            cy = center.y,
+                            radius = radiusPx,
+                            alpha = 1f,
+                            surfaceBitmap = surfaceBitmap,
+                        )
+                    }
+                } else {
+                    drawLunarSurfaceTexture(
+                        cx = center.x,
+                        cy = center.y,
+                        radius = radiusPx,
+                        alpha = 1f,
+                        surfaceBitmap = surfaceBitmap,
+                    )
+                }
+
+                // 2. Penumbral dusk shading (multiplicative so lunar topography stays crisp)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.00f to Color(0xFF755D50).copy(alpha = 0.72f),
+                        0.58f to Color(0xFF9C897E).copy(alpha = 0.46f),
+                        1.00f to Color.Transparent,
+                        center = shadowCenter,
+                        radius = penumbraR,
+                    ),
+                    radius = penumbraR,
+                    center = shadowCenter,
+                    blendMode = BlendMode.Multiply,
+                )
+
+                // 3. Earth's umbral cone: deep crimson-umber core grading to glowing Danjon copper edge
+                val coreColor = if (isTotal || blood > 0.35f) {
+                    Color(0xFF6B180B).copy(alpha = 0.96f)
+                } else {
+                    Color(0xFF3E120A).copy(alpha = 0.94f)
+                }
+                val midCopper = Color(0xFFC43B16).copy(alpha = (0.90f + 0.08f * blood).coerceAtMost(0.98f))
+                val edgeGlow = Color(0xFFE65C14).copy(alpha = (0.62f + 0.20f * blood).coerceAtMost(0.86f))
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.00f to coreColor,
+                        0.68f to midCopper,
+                        0.92f to edgeGlow,
+                        1.00f to Color.Transparent,
+                        center = shadowCenter,
+                        radius = umbraR * 1.04f,
+                    ),
+                    radius = umbraR * 1.04f,
+                    center = shadowCenter,
+                    blendMode = BlendMode.Multiply,
+                )
+            }
+        } finally {
+            canvas.restore()
+        }
+    }
 }
 
 /**
@@ -377,6 +365,9 @@ fun DrawScope.drawEclipsePreviewEmblem(
     event: LocalEclipseEvent,
     liveState: InstantEclipseState?,
     backingColor: Color,
+    sunColor: Color = Color(0xFFFFB300),
+    moonPhase: MoonPhaseAppearance? = null,
+    moonSurfaceBitmap: ImageBitmap? = null,
 ) {
     if (liveState != null) {
         when (liveState) {
@@ -384,6 +375,7 @@ fun DrawScope.drawEclipsePreviewEmblem(
                 center = center,
                 radiusPx = radiusPx,
                 solarState = liveState,
+                sunColor = sunColor,
                 skyBackingColor = backingColor,
             )
 
@@ -391,6 +383,9 @@ fun DrawScope.drawEclipsePreviewEmblem(
                 center = center,
                 radiusPx = radiusPx,
                 lunarState = liveState,
+                moonPhase = moonPhase,
+                applyRealLifeTilt = true,
+                surfaceBitmap = moonSurfaceBitmap,
             )
         }
         return
@@ -430,6 +425,7 @@ fun DrawScope.drawEclipsePreviewEmblem(
                     skyDimmingFactor = if (phase == SolarEclipsePhase.TOTAL) 1.0 else 0.3,
                     isAboveHorizon = true,
                 ),
+                sunColor = sunColor,
                 skyBackingColor = backingColor,
             )
         }
@@ -471,6 +467,9 @@ fun DrawScope.drawEclipsePreviewEmblem(
                     },
                     isAboveHorizon = true,
                 ),
+                moonPhase = moonPhase,
+                applyRealLifeTilt = false,
+                surfaceBitmap = moonSurfaceBitmap,
             )
         }
     }

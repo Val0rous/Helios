@@ -267,7 +267,7 @@ fun ChartTelemetryRow(
     val horizontalPadding = lerpDp(10.dp, 0.dp, t)
     val verticalPadding = lerpDp(6.dp, 4.dp, t)
     val bodyBoxSize = lerpDp(32.dp, 22.dp, t)
-    val sunIconSize = lerpDp(30.dp, 21.dp, t)
+    val sunIconSize = lerpDp(28.dp, 20.dp, t)
     val moonIconSize = lerpDp(28.dp, 20.dp, t)
     val bodyIconSpacer = lerpDp(10.dp, 8.dp, t)
 
