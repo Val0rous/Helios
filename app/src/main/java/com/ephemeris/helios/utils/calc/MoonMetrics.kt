@@ -626,6 +626,7 @@ object MoonMetrics {
         outAirMass: FloatArray,
         outDirectIlluminance: FloatArray? = null,
         outDiffuseIlluminance: FloatArray? = null,
+        outDirectColorTemp: FloatArray? = null,
         conditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
     ) {
         calculateMetrics(
@@ -642,6 +643,7 @@ object MoonMetrics {
             outAirMass = outAirMass,
             outDirectIlluminance = outDirectIlluminance,
             outDiffuseIlluminance = outDiffuseIlluminance,
+            outDirectColorTemp = outDirectColorTemp,
             conditions = conditions,
         )
     }
@@ -663,6 +665,7 @@ object MoonMetrics {
         outAirMass: FloatArray,
         outDirectIlluminance: FloatArray? = null,
         outDiffuseIlluminance: FloatArray? = null,
+        outDirectColorTemp: FloatArray? = null,
         conditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
     ) {
         val size = moonElevationsDeg.size
@@ -690,6 +693,7 @@ object MoonMetrics {
                 outAirMass[i] = 0f
                 outShadowRatio[i] = 0f
                 outColorTemp[i] = Float.NaN
+                outDirectColorTemp?.set(i, Float.NaN)
 
                 val illuminance = computeIlluminanceComponents(
                     moonElevDeg = moonElevDeg,
@@ -734,6 +738,7 @@ object MoonMetrics {
 
             val clearPhysicalColorTemp = computeColorTempKelvin(actualAirMass)
             val directColorTemp = conditions.adjustDirectColorTemp(clearPhysicalColorTemp)
+            outDirectColorTemp?.set(i, directColorTemp.toFloat())
             val purkinjePhysicalBase = if (directColorTemp.isNaN()) {
                 conditions.adjustDiffuseColorTemp(clearPhysicalColorTemp)
             } else {

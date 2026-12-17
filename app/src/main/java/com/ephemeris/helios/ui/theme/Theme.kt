@@ -117,6 +117,7 @@ data class CustomColorScheme(
     val sun: Color,
     val sunBorder: Color,
     val sunPath: Color,
+    val sunWave: Color,
     val chartCurve: Color,
     val chartLabel: Color,
     val dropLine: Color,
@@ -204,8 +205,10 @@ private fun buildCustomColorScheme(
         variant = ColorSchemeVariant.FIDELITY,
     ).primaryContainer
 
-    // Single Sun scheme & single Moon scheme (icons, borders, and chart lines all derive from M3 roles)
-    val sunScheme = colorEngine.generateColorScheme(MaterialColors.Amber600, isDark, ColorSchemeVariant.FIDELITY)
+    // Single Sun scheme & single Moon scheme (icons, borders, waves, and chart lines all derive from M3 roles)
+    val sunYellowSeed = MaterialColors.Yellow700
+    val sunScheme = colorEngine.generateColorScheme(sunYellowSeed, isDark, ColorSchemeVariant.FIDELITY)
+    val sunWaveScheme = colorEngine.generateColorScheme(sunYellowSeed, isDark, ColorSchemeVariant.TONAL_SPOT)
     val moonSilverSeed = Color(0xFF8493A6)
     val moonScheme = colorEngine.generateColorScheme(moonSilverSeed, isDark, ColorSchemeVariant.FIDELITY)
     val moonWaveScheme = colorEngine.generateColorScheme(moonSilverSeed, isDark, ColorSchemeVariant.NEUTRAL)
@@ -268,7 +271,9 @@ private fun buildCustomColorScheme(
     val nightBackground = darkAdaptedColor(MaterialColors.BlueGray500, darkTone = 18.0, darkChroma = 12.0) {
         twilightScheme.onSurface
     }
-    val elapsedDay = vividMetricColor(MaterialColors.Yellow500)
+    val elapsedDay = darkAdaptedColor(sunYellowSeed, darkTone = 84.0, darkChroma = 72.0) {
+        vividMetricColor(sunYellowSeed)
+    }
     val elapsedMoon = darkAdaptedColor(moonSilverSeed, darkTone = 78.0, darkChroma = 14.0) {
         moonWaveScheme.primaryContainer
     }
@@ -277,7 +282,9 @@ private fun buildCustomColorScheme(
     val moonBackground = darkAdaptedColor(moonSilverSeed, darkTone = 68.0, darkChroma = 14.0) {
         moonWaveScheme.primaryContainer
     }
+    val sunWave = sunWaveScheme.primaryContainer
     val moonWave = moonWaveScheme.primaryContainer
+    val sunPath = if (isDark) sunScheme.primary else Color(0xFFC48E00)
 
     val amZenith = darkAdaptedColor(Color(0xFF29B6F6), darkTone = 78.0)
     val amHorizon = darkAdaptedColor(Color(0xFFCFD8DC), darkTone = 54.0, darkChroma = 12.0) {
@@ -372,9 +379,10 @@ private fun buildCustomColorScheme(
         elapsedOther = elapsedOther,
         moonBackground = moonBackground,
 
-        sun = if (isDark) sunScheme.primaryContainer else sunScheme.primaryContainer,
-        sunBorder = if (isDark) sunScheme.primary else sunScheme.primary,
-        sunPath = sunScheme.primary,
+        sun = sunScheme.primaryContainer,
+        sunBorder = sunPath,
+        sunPath = sunPath,
+        sunWave = sunWave,
         chartCurve = neutralScheme.onSurfaceVariant,
         chartLabel = labelScheme.onSurfaceVariant.copy(alpha = ChartAlphas.label(isDark)),
         dropLine = neutralScheme.outline,

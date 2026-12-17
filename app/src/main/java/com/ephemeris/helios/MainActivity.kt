@@ -293,6 +293,7 @@ class MainActivity : ComponentActivity() {
                                                 onOpenExposure = {
                                                     startActivity(Intent(this@MainActivity, ExposureActivity::class.java))
                                                 },
+                                                onOpenDetail = { activeDetail = it },
                                             )
                                             Routes.Sun.route -> Sun(
                                                 onOpenDetail = { activeDetail = it },

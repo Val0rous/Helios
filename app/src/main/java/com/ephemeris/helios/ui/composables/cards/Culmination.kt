@@ -204,13 +204,13 @@ fun Culmination(
     }
     val activeAccent = when {
         isBelowHorizon -> belowHorizonTextColor
-        type == EphemerisType.SUN -> if (isDarkSurface) Color(0xFFFFCA28) else Color(0xFF8C5200)
+        type == EphemerisType.SUN -> customColors.sunPath
         type == EphemerisType.MOON -> customColors.moonPath
         else -> MaterialTheme.colorScheme.primary
     }
     val activeSeed = when {
         isBelowHorizon -> belowHorizonSeed
-        type == EphemerisType.SUN -> Color(0xFFFFB300)
+        type == EphemerisType.SUN -> customColors.sunPath
         type == EphemerisType.MOON -> customColors.moonPath
         else -> MaterialTheme.colorScheme.primary
     }

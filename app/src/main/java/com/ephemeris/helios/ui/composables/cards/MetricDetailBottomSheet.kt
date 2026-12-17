@@ -139,6 +139,8 @@ private val SHADOW_LOG_TICKS = listOf(0f, 0.1f, 0.25f, 0.5f, 1f, 2f, 5f, 10f, 20
 private val AIR_MASS_LOG_TICKS = listOf(0f, 0.5f, 1f, 2f, 5f, 10f, 20f, 50f, 100f)
 private val SUN_ILLUM_LUX_TICKS = listOf(0f, 1f, 10f, 100f, 1_000f, 10_000f, 100_000f)
 private val SUN_ILLUM_FC_TICKS = listOf(0f, 0.1f, 1f, 10f, 100f, 1_000f, 10_000f)
+private val COMBINED_ILLUM_LUX_TICKS = listOf(0f, 0.1f, 1f, 10f, 100f, 1_000f, 10_000f, 100_000f)
+private val COMBINED_ILLUM_FC_TICKS = listOf(0f, 0.01f, 0.1f, 1f, 10f, 100f, 1_000f, 10_000f)
 private val MOON_ILLUM_LUX_TICKS = listOf(0f, 0.001f, 0.003f, 0.01f, 0.03f, 0.1f, 0.3f, 1f)
 private val MOON_ILLUM_FC_TICKS = listOf(0f, 0.0001f, 0.0003f, 0.001f, 0.003f, 0.01f, 0.03f, 0.1f)
 private val SUN_DECLINATION_TICKS = listOf(-24f, -20f, -15f, -10f, -5f, 0f, 5f, 10f, 15f, 20f, 24f)
@@ -332,7 +334,8 @@ fun MetricDetailPanel(
                         }
                         val supportsLiveCalibration = detailType == MetricDetailType.SUN_UV_INDEX ||
                             detailType == MetricDetailType.SUN_IRRADIANCE ||
-                            detailType == MetricDetailType.SUN_ILLUMINANCE
+                            detailType == MetricDetailType.SUN_ILLUMINANCE ||
+                            detailType == MetricDetailType.COMBINED_ILLUMINANCE
                         val isUsingLiveDataForView = activeLiveCalibration != null &&
                             (timeframe == DetailTimeframe.DAILY ||
                                 (detailType == MetricDetailType.SUN_IRRADIANCE && irrTab == IrradianceTab.SOLAR_PANEL))
@@ -772,13 +775,16 @@ fun MetricDetailPanel(
                         }
                     }
 
-                    MetricDetailType.SUN_ILLUMINANCE -> {
+                    MetricDetailType.SUN_ILLUMINANCE,
+                    MetricDetailType.COMBINED_ILLUMINANCE -> {
+                        val isCombined = detailType == MetricDetailType.COMBINED_ILLUMINANCE
                         val activeLiveCal = remember(liveCalibration, currentTime) {
                             liveCalibration?.takeIf {
                                 it.appliesTo(currentTime.toLocalDate(), currentTime.zone)
                             }
                         }
                         val illumKey = listOf(
+                            detailType,
                             timeframe,
                             sunIllumMode,
                             if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
@@ -788,7 +794,24 @@ fun MetricDetailPanel(
                             if (timeframe == DetailTimeframe.DAILY) activeLiveCal else null,
                         )
                         val tagged = rememberCachedAsync(illumKey) {
-                            if (timeframe == DetailTimeframe.DAILY) {
+                            if (isCombined) {
+                                if (timeframe == DetailTimeframe.DAILY) {
+                                    YearlyChartEngine.computeDailyCombinedIlluminance(
+                                        currentTime = currentTime,
+                                        coordinates = coordinates,
+                                        mode = sunIllumMode,
+                                        conditions = conditions,
+                                        liveCalibration = activeLiveCal,
+                                    )
+                                } else {
+                                    YearlyChartEngine.computeYearlyCombinedIlluminanceMax(
+                                        currentTime = currentTime,
+                                        coordinates = coordinates,
+                                        mode = sunIllumMode,
+                                        conditions = conditions,
+                                    )
+                                }
+                            } else if (timeframe == DetailTimeframe.DAILY) {
                                 YearlyChartEngine.computeDailySunIlluminance(
                                     currentTime = currentTime,
                                     coordinates = coordinates,
@@ -800,8 +823,8 @@ fun MetricDetailPanel(
                                 YearlyChartEngine.computeYearlySunIlluminanceMax(currentTime, coordinates, sunIllumMode, conditions)
                             }
                         }
-                        val activeTf = (tagged?.key?.get(0) as? DetailTimeframe) ?: timeframe
-                        val activeMode = (tagged?.key?.get(1) as? IlluminanceMode) ?: sunIllumMode
+                        val activeTf = (tagged?.key?.get(1) as? DetailTimeframe) ?: timeframe
+                        val activeMode = (tagged?.key?.get(2) as? IlluminanceMode) ?: sunIllumMode
                         val rawSeries = tagged?.value
                         val converted = remember(rawSeries, resolvedUnits) {
                             rawSeries?.let { s ->
@@ -822,9 +845,17 @@ fun MetricDetailPanel(
                         }
                         val series = rememberLiveSeries(converted, currentTime, activeTf)
                         val logCfg = if (resolvedUnits.useFootCandles) {
-                            LogAxisConfig(scale = 10f, ticks = SUN_ILLUM_FC_TICKS, floorMaxY = 10_000f)
+                            if (isCombined) {
+                                LogAxisConfig(scale = 100f, ticks = COMBINED_ILLUM_FC_TICKS, floorMaxY = 10_000f)
+                            } else {
+                                LogAxisConfig(scale = 10f, ticks = SUN_ILLUM_FC_TICKS, floorMaxY = 10_000f)
+                            }
                         } else {
-                            LogAxisConfig(scale = 1f, ticks = SUN_ILLUM_LUX_TICKS, floorMaxY = 100_000f)
+                            if (isCombined) {
+                                LogAxisConfig(scale = 10f, ticks = COMBINED_ILLUM_LUX_TICKS, floorMaxY = 100_000f)
+                            } else {
+                                LogAxisConfig(scale = 1f, ticks = SUN_ILLUM_LUX_TICKS, floorMaxY = 100_000f)
+                            }
                         }
                         ChartCardSurface {
                             GenericMetricLineChart(
@@ -991,8 +1022,11 @@ fun MetricDetailPanel(
                         }
                     }
 
-                    MetricDetailType.SUN_COLOR_TEMP -> {
+                    MetricDetailType.SUN_COLOR_TEMP,
+                    MetricDetailType.COMBINED_COLOR_TEMP -> {
+                        val isCombined = detailType == MetricDetailType.COMBINED_COLOR_TEMP
                         val ctKey = listOf(
+                            detailType,
                             timeframe,
                             sunCtMode,
                             if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
@@ -1001,14 +1035,20 @@ fun MetricDetailPanel(
                             conditions,
                         )
                         val tagged = rememberCachedAsync(ctKey) {
-                            if (timeframe == DetailTimeframe.DAILY) {
+                            if (isCombined) {
+                                if (timeframe == DetailTimeframe.DAILY) {
+                                    YearlyChartEngine.computeDailyCombinedColorTemp(currentTime, coordinates, sunCtMode, conditions)
+                                } else {
+                                    YearlyChartEngine.computeYearlyCombinedColorTempMax(currentTime, coordinates, sunCtMode, conditions)
+                                }
+                            } else if (timeframe == DetailTimeframe.DAILY) {
                                 YearlyChartEngine.computeDailySunColorTemp(currentTime, coordinates, sunCtMode, conditions)
                             } else {
                                 YearlyChartEngine.computeYearlySunColorTempMax(currentTime, coordinates, sunCtMode, conditions)
                             }
                         }
-                        val activeTf = (tagged?.key?.get(0) as? DetailTimeframe) ?: timeframe
-                        val activeMode = (tagged?.key?.get(1) as? ColorTempMode) ?: sunCtMode
+                        val activeTf = (tagged?.key?.get(1) as? DetailTimeframe) ?: timeframe
+                        val activeMode = (tagged?.key?.get(2) as? ColorTempMode) ?: sunCtMode
                         val series = rememberLiveSeries(tagged?.value, currentTime, activeTf)
                         ChartCardSurface {
                             GenericMetricLineChart(
@@ -2202,10 +2242,12 @@ private fun DetailControlsRow(
         MetricDetailType.SUN_UV_INDEX,
         MetricDetailType.SUN_ILLUMINANCE,
         MetricDetailType.MOON_ILLUMINANCE,
+        MetricDetailType.COMBINED_ILLUMINANCE,
         MetricDetailType.SUN_SHADOWS,
         MetricDetailType.MOON_SHADOWS,
         MetricDetailType.SUN_COLOR_TEMP,
         MetricDetailType.MOON_COLOR_TEMP,
+        MetricDetailType.COMBINED_COLOR_TEMP,
         MetricDetailType.SUN_AIR_MASS,
         MetricDetailType.MOON_AIR_MASS -> true
 
@@ -2217,9 +2259,11 @@ private fun DetailControlsRow(
         MetricDetailType.MOON_RISE_SET -> MoonRiseSetChartMode.entries.map { it.label to (it == moonRiseSetMode) }
         MetricDetailType.SUN_IRRADIANCE -> IrradianceTab.entries.map { it.label to (it == irrTab) }
         MetricDetailType.SUN_UV_INDEX -> UvBand.entries.map { it.label to (it == uvBand) }
-        MetricDetailType.SUN_ILLUMINANCE -> IlluminanceMode.entries.map { it.label to (it == sunIllumMode) }
+        MetricDetailType.SUN_ILLUMINANCE,
+        MetricDetailType.COMBINED_ILLUMINANCE -> IlluminanceMode.entries.map { it.label to (it == sunIllumMode) }
         MetricDetailType.MOON_ILLUMINANCE -> MoonIlluminanceMode.entries.map { it.label to (it == moonIllumMode) }
-        MetricDetailType.SUN_COLOR_TEMP -> listOf(
+        MetricDetailType.SUN_COLOR_TEMP,
+        MetricDetailType.COMBINED_COLOR_TEMP -> listOf(
             ColorTempMode.GLOBAL,
             ColorTempMode.DIFFUSE,
             ColorTempMode.DIRECT,
@@ -2246,9 +2290,11 @@ private fun DetailControlsRow(
             MetricDetailType.MOON_RISE_SET -> onMoonRiseSetModeChange(MoonRiseSetChartMode.entries[index])
             MetricDetailType.SUN_IRRADIANCE -> onIrrTabChange(IrradianceTab.entries[index])
             MetricDetailType.SUN_UV_INDEX -> onUvBandChange(UvBand.entries[index])
-            MetricDetailType.SUN_ILLUMINANCE -> onSunIllumModeChange(IlluminanceMode.entries[index])
+            MetricDetailType.SUN_ILLUMINANCE,
+            MetricDetailType.COMBINED_ILLUMINANCE -> onSunIllumModeChange(IlluminanceMode.entries[index])
             MetricDetailType.MOON_ILLUMINANCE -> onMoonIllumModeChange(MoonIlluminanceMode.entries[index])
-            MetricDetailType.SUN_COLOR_TEMP -> onSunCtModeChange(
+            MetricDetailType.SUN_COLOR_TEMP,
+            MetricDetailType.COMBINED_COLOR_TEMP -> onSunCtModeChange(
                 listOf(ColorTempMode.GLOBAL, ColorTempMode.DIFFUSE, ColorTempMode.DIRECT)[index],
             )
             MetricDetailType.MOON_COLOR_TEMP -> onMoonCtModeChange(MoonColorTempMode.entries[index])
@@ -2773,6 +2819,12 @@ private fun subtitleFor(
         } else {
             "Yearly daily peak illuminance (${resolvedUnits.illuminanceShortLabel})"
         }
+    MetricDetailType.COMBINED_ILLUMINANCE ->
+        if (timeframe == DetailTimeframe.DAILY) {
+            "Combined Sun & Moon illuminance (${resolvedUnits.illuminanceShortLabel}, log scale)"
+        } else {
+            "Yearly daily peak Sun & Moon illuminance (${resolvedUnits.illuminanceShortLabel})"
+        }
     MetricDetailType.MOON_ILLUMINANCE ->
         if (timeframe == DetailTimeframe.DAILY) {
             "Daily moonlight (${resolvedUnits.lunarIlluminanceShortLabel}, log scale)"
@@ -2783,6 +2835,8 @@ private fun subtitleFor(
         if (timeframe == DetailTimeframe.DAILY) "Daily shadow ratio (log scale)" else "Yearly shortest daily shadow (log scale)"
     MetricDetailType.SUN_COLOR_TEMP, MetricDetailType.MOON_COLOR_TEMP ->
         if (timeframe == DetailTimeframe.DAILY) "Daily color temperature (K)" else "Yearly daily peak color temp"
+    MetricDetailType.COMBINED_COLOR_TEMP ->
+        if (timeframe == DetailTimeframe.DAILY) "Combined Sun & Moon color temperature (K)" else "Yearly daily peak combined color temp"
     MetricDetailType.SUN_AIR_MASS, MetricDetailType.MOON_AIR_MASS ->
         if (timeframe == DetailTimeframe.DAILY) "Daily optical air mass (log scale)" else "Yearly minimum daily air mass"
     MetricDetailType.SUN_DISTANCE -> when (distanceTab) {
@@ -2865,6 +2919,8 @@ private fun educationalTextFor(
     }
     MetricDetailType.SUN_ILLUMINANCE ->
         "Illuminance measures visible light falling on a surface (lux or foot-candles), plotted on a logarithmic axis to span twilight (~3 lx) to bright midday sun (>100,000 lx) without compressing dim hours."
+    MetricDetailType.COMBINED_ILLUMINANCE ->
+        "Total outdoor illuminance sums solar and lunar light linearly (lux or foot-candles) across the full 24-hour cycle — capturing bright midday sun (>100,000 lx), twilight transitions, and moonlit nights (~0.25 lx at Full Moon) on a single logarithmic scale."
     MetricDetailType.MOON_ILLUMINANCE ->
         "Moonlight peaks near 250–320 mlx (0.25–0.32 lx) at a high Full Moon — ~400,000× dimmer than midday sun. Because of the lunar opposition surge, a Full Moon is ~10× brighter than a Quarter Moon despite having only twice the lit area."
     MetricDetailType.SUN_SHADOWS ->
@@ -2873,6 +2929,8 @@ private fun educationalTextFor(
         "Just like the Sun, a bright gibbous or Full Moon casts crisp shadows following cot(altitude). Shown unclipped on a logarithmic scale; shadows become visible to dark-adapted eyes once moonlight exceeds ~25 mlx."
     MetricDetailType.SUN_COLOR_TEMP ->
         "Color temperature (Kelvin) describes light's hue. At low Sun angles, Rayleigh scattering strips blue wavelengths from the direct beam, warming it toward 2,000 K while making scattered ambient skylight glow 10,000–13,000 K blue."
+    MetricDetailType.COMBINED_COLOR_TEMP ->
+        "Overall outdoor color temperature blends sunlight and moonlight using illuminance-weighted mired averaging (10⁶ / T). Sunlight dominates during daytime, blue-hour skylight mixes smoothly with rising moonlight at twilight, and lunar light takes over after dark."
     MetricDetailType.MOON_COLOR_TEMP ->
         "Physically, lunar regolith reflects sunlight at a warm ~4,100 K (Direct). Yet in dim moonlight, human vision shifts from cones to blue-sensitive rods (the Purkinje effect), making overhead moonlight appear cool silvery-blue (~7,000–8,000 K)."
     MetricDetailType.SUN_AIR_MASS ->

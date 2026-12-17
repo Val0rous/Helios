@@ -103,13 +103,15 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 // Colors matching FullscreenAzimuthMap so Maps & 3D Compass share one visual language
-private val COMPASS_SUNRISE_COLOR = Color(0xFFFFB300)
-private val COMPASS_SUNSET_COLOR = Color(0xFFFF5252)
+private val COMPASS_SUNRISE_LIGHT = Color(0xFFE5B300)
+private val COMPASS_SUNSET_LIGHT = Color(0xFFC97B00)
+private val COMPASS_SUNRISE_DARK = Color(0xFFFFE04D)
+private val COMPASS_SUNSET_DARK = Color(0xFFFFA726)
 private val COMPASS_MOONRISE_LIGHT = Color(0xFF6B7C91)
 private val COMPASS_MOONSET_LIGHT = Color(0xFF475567)
 private val COMPASS_MOONRISE_DARK = Color(0xFFC4D1E0)
 private val COMPASS_MOONSET_DARK = Color(0xFF8394AA)
-private val COMPASS_SUN_TICK_FILL = MaterialColors.Amber300
+private val COMPASS_SUN_TICK_FILL = Color(0xFFFFEB85)
 private val COMPASS_MOON_TICK_FILL = Color(0xFFD6E0EC)
 private val COMPASS_TICK_OUTLINE = Color.Black.copy(alpha = 0.82f)
 private val COMPASS_DIRECTIONS_16: List<Pair<Double, String>> = listOf(
@@ -809,13 +811,15 @@ internal fun FullscreenCompass3D(
 
                 // Horizon Rise/Set Radial Lines & Daylight Perimeter Arc
                 val riseSetStrokePx = 2.dp.toPx()
+                val sunriseColor = if (isDarkTheme) COMPASS_SUNRISE_DARK else COMPASS_SUNRISE_LIGHT
+                val sunsetColor = if (isDarkTheme) COMPASS_SUNSET_DARK else COMPASS_SUNSET_LIGHT
                 val moonriseColor = if (isDarkTheme) COMPASS_MOONRISE_DARK else COMPASS_MOONRISE_LIGHT
                 val moonsetColor = if (isDarkTheme) COMPASS_MOONSET_DARK else COMPASS_MOONSET_LIGHT
                 sunriseEnd?.let {
-                    drawLine(COMPASS_SUNRISE_COLOR, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
+                    drawLine(sunriseColor, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
                 }
                 sunsetEnd?.let {
-                    drawLine(COMPASS_SUNSET_COLOR, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
+                    drawLine(sunsetColor, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
                 }
                 moonriseEnd?.let {
                     drawLine(moonriseColor, centerOffset, Offset(it.x, it.y), strokeWidth = riseSetStrokePx, cap = StrokeCap.Round)
@@ -929,8 +933,8 @@ internal fun FullscreenCompass3D(
                     drawCircle(color = fillColor, radius = edgeDotRadius, center = c)
                 }
 
-                sunriseEnd?.let { drawOutlinedDot(it, COMPASS_SUNRISE_COLOR) }
-                sunsetEnd?.let { drawOutlinedDot(it, COMPASS_SUNSET_COLOR) }
+                sunriseEnd?.let { drawOutlinedDot(it, sunriseColor) }
+                sunsetEnd?.let { drawOutlinedDot(it, sunsetColor) }
                 moonriseEnd?.let { drawOutlinedDot(it, moonriseColor) }
                 moonsetEnd?.let { drawOutlinedDot(it, moonsetColor) }
                 drawOutlinedDot(sunHorizonProj, colors.sunPath)
@@ -1117,7 +1121,7 @@ internal fun FullscreenCompass3D(
                             .background(
                                 when {
                                     isManualOrbit || !sensorState.hasSensor -> MaterialTheme.colorScheme.outline
-                                    sensorState.accuracy.needsAttention -> COMPASS_SUNRISE_COLOR
+                                    sensorState.accuracy.needsAttention -> MaterialColors.Amber600
                                     else -> MaterialColors.Red400
                                 },
                             ),

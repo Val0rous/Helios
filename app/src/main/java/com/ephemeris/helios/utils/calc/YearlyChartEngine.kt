@@ -2075,6 +2075,458 @@ object YearlyChartEngine {
         }
     }
 
+    // --- Combined Sun + Moon Daily & Yearly Light Metrics ---
+
+    fun computeDailyCombinedIlluminance(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: IlluminanceMode,
+        conditions: AtmosphericConditions,
+        liveCalibration: LiveHourlyCalibration? = null,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val (hours, sunAlts, sunDists) = sampleSunDay(currentTime, coordinates)
+        val (_, moonAlts, moonDists) = sampleMoonDay(currentTime, coordinates)
+        val n = hours.size
+        val hoursD = DoubleArray(n) { hours[it].toDouble() }
+        val sunGlobal = FloatArray(n)
+        val sunDirect = FloatArray(n)
+        val sunDiffuse = FloatArray(n)
+        val moonGlobal = FloatArray(n)
+        val moonDirect = FloatArray(n)
+        val moonDiffuse = FloatArray(n)
+        val dummy = FloatArray(n)
+
+        val ozone = estimateHistoricalOzone(
+            latitude = coordinates.latitude,
+            date = date,
+            longitude = coordinates.longitude,
+            altitudeMeters = coordinates.altitude,
+        )
+        val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, date)
+        val applicableCal = liveCalibration?.takeIf { it.appliesTo(date, currentTime.zone) }
+
+        SunMetrics.calculateMetrics(
+            sunElevationsDeg = sunAlts,
+            observerAltitudeMeters = coordinates.altitude,
+            distancesAu = sunDists,
+            ozoneDU = ozone,
+            horizonAltDeg = coordinates.sunApparentHorizonAlt,
+            outIrradiance = dummy,
+            outUvi = dummy,
+            outIlluminance = sunGlobal,
+            outShadowRatio = dummy,
+            outAirMass = dummy,
+            outColorTemp = dummy,
+            outDirectIlluminance = sunDirect,
+            outDiffuseIlluminance = sunDiffuse,
+            conditions = conditions,
+            aod550 = aod,
+            liveCalibration = applicableCal,
+            wallClockHours = if (applicableCal != null) hoursD else null,
+        )
+
+        MoonMetrics.calculateMetrics(
+            date = date,
+            hoursCalc = hoursD,
+            zoneId = currentTime.zone,
+            moonElevationsDeg = moonAlts,
+            distancesKm = moonDists,
+            observerAltitudeMeters = coordinates.altitude,
+            horizonAltDeg = coordinates.moonApparentHorizonAlt,
+            outIlluminance = moonGlobal,
+            outShadowRatio = dummy,
+            outColorTemp = dummy,
+            outAirMass = dummy,
+            outDirectIlluminance = moonDirect,
+            outDiffuseIlluminance = moonDiffuse,
+            conditions = conditions,
+        )
+
+        val sunArr = when (mode) {
+            IlluminanceMode.GLOBAL -> sunGlobal
+            IlluminanceMode.DIRECT -> sunDirect
+            IlluminanceMode.DIFFUSE -> sunDiffuse
+        }
+        val moonArr = when (mode) {
+            IlluminanceMode.GLOBAL -> moonGlobal
+            IlluminanceMode.DIRECT -> moonDirect
+            IlluminanceMode.DIFFUSE -> moonDiffuse
+        }
+        val y = FloatArray(n) { i ->
+            CombinedLightMetrics.combineIlluminance(sunArr[i].toDouble(), moonArr[i].toDouble()).toFloat()
+        }
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(hours, y, 0f, 24f, curH, interpolateAt(hours, y, curH), DAILY_HOUR_TICKS, "lx")
+    }
+
+    fun computeYearlyCombinedIlluminanceMax(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: IlluminanceMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val x = FloatArray(dayCount) { it.toFloat() }
+        val y = FloatArray(dayCount)
+        val lon = coordinates.longitude
+
+        val mGlobal = FloatArray(1)
+        val mDirect = FloatArray(1)
+        val mDiffuse = FloatArray(1)
+        val mDummy = FloatArray(1)
+
+        for (i in 0 until dayCount) {
+            val d = jan1.plusDays(i.toLong())
+            val zdt = d.atTime(12, 0).atZone(zone)
+            val tz = zdt.offset.totalSeconds / 3600.0
+            val noonH = approximateSolarNoonHour(d, lon, tz)
+            val sunPos = SolarEphemeris.getPositionAtHour(d, noonH, coordinates.latitude, lon, tz)
+            val ozone = estimateHistoricalOzone(
+                latitude = coordinates.latitude,
+                date = d,
+                longitude = coordinates.longitude,
+                altitudeMeters = coordinates.altitude,
+            )
+            val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, d)
+            val sunMetrics = SunMetrics.calculateMetrics(
+                sunElevationDeg = sunPos.altitude,
+                observerAltitudeMeters = coordinates.altitude,
+                distanceAu = sunPos.distanceAu,
+                ozoneDU = ozone,
+                horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                conditions = conditions,
+                aod550 = aod,
+            )
+            val sunNoonLux = sunMetrics.illuminanceFor(mode)
+
+            val moonAtNoon = LunarEphemeris.getPositionAtHour(d, noonH, coordinates, tz)
+            MoonMetrics.calculateMetrics(
+                date = d,
+                hoursCalc = doubleArrayOf(noonH),
+                zoneId = zone,
+                moonElevationsDeg = floatArrayOf(moonAtNoon.altitude.toFloat()),
+                distancesKm = doubleArrayOf(moonAtNoon.distanceKm),
+                observerAltitudeMeters = coordinates.altitude,
+                horizonAltDeg = coordinates.moonApparentHorizonAlt,
+                outIlluminance = mGlobal,
+                outShadowRatio = mDummy,
+                outColorTemp = mDummy,
+                outAirMass = mDummy,
+                outDirectIlluminance = mDirect,
+                outDiffuseIlluminance = mDiffuse,
+                conditions = conditions,
+            )
+            val moonNoonLux = when (mode) {
+                IlluminanceMode.GLOBAL -> mGlobal[0].toDouble()
+                IlluminanceMode.DIRECT -> mDirect[0].toDouble()
+                IlluminanceMode.DIFFUSE -> mDiffuse[0].toDouble()
+            }
+            var bestLux = CombinedLightMetrics.combineIlluminance(sunNoonLux, moonNoonLux)
+
+            // During polar night or deep polar winter twilight, daily peak lux may come from lunar culmination
+            if (sunNoonLux < 1.0) {
+                val t = calculateJulianCentury(d, 12.0, tz)
+                val geo = LunarEphemeris.calculateApparentGeocentric(t)
+                val decDeg = Math.toDegrees(geo.decRad)
+                val geoMaxAlt = 90.0 - abs(coordinates.latitude - decDeg)
+                val parallax = Math.toDegrees(asin((EARTH_RADIUS_KM / geo.distanceKm).coerceIn(0.0, 0.1))) *
+                    cos(Math.toRadians(geoMaxAlt.coerceIn(-90.0, 90.0)))
+                val peakAlt = (geoMaxAlt - parallax).coerceIn(-90.0, 90.0)
+                if (peakAlt > coordinates.moonApparentHorizonAlt) {
+                    MoonMetrics.calculateMetrics(
+                        date = d,
+                        hoursCalc = doubleArrayOf(12.0),
+                        zoneId = zone,
+                        moonElevationsDeg = floatArrayOf(peakAlt.toFloat()),
+                        distancesKm = doubleArrayOf(geo.distanceKm),
+                        observerAltitudeMeters = coordinates.altitude,
+                        horizonAltDeg = coordinates.moonApparentHorizonAlt,
+                        outIlluminance = mGlobal,
+                        outShadowRatio = mDummy,
+                        outColorTemp = mDummy,
+                        outAirMass = mDummy,
+                        outDirectIlluminance = mDirect,
+                        outDiffuseIlluminance = mDiffuse,
+                        conditions = conditions,
+                    )
+                    val moonPeakLux = when (mode) {
+                        IlluminanceMode.GLOBAL -> mGlobal[0].toDouble()
+                        IlluminanceMode.DIRECT -> mDirect[0].toDouble()
+                        IlluminanceMode.DIFFUSE -> mDiffuse[0].toDouble()
+                    }
+                    if (moonPeakLux > bestLux) bestLux = moonPeakLux
+                }
+            }
+            y[i] = bestLux.toFloat()
+        }
+        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        return MetricSeries(
+            xValues = x,
+            yValues = y,
+            minX = 0f,
+            maxX = (dayCount - 1).toFloat(),
+            currentX = curIdx.toFloat(),
+            currentY = y[curIdx],
+            xTicks = buildYearMonthTicks(year),
+            unit = "lx",
+        )
+    }
+
+    fun computeDailyCombinedColorTemp(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: ColorTempMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val (hours, sunAlts, sunDists) = sampleSunDay(currentTime, coordinates)
+        val (_, moonAlts, moonDists) = sampleMoonDay(currentTime, coordinates)
+        val n = hours.size
+        val hoursD = DoubleArray(n) { hours[it].toDouble() }
+
+        val sunGlobalLux = FloatArray(n)
+        val sunDirectLux = FloatArray(n)
+        val sunDiffuseLux = FloatArray(n)
+        val sunDirectCt = FloatArray(n)
+        val sunGlobalCt = FloatArray(n)
+        val sunDiffuseCt = FloatArray(n)
+
+        val moonGlobalLux = FloatArray(n)
+        val moonDirectLux = FloatArray(n)
+        val moonDiffuseLux = FloatArray(n)
+        val moonPerceivedCt = FloatArray(n)
+        val moonDirectCt = FloatArray(n)
+        val dummy = FloatArray(n)
+
+        SunMetrics.calculateMetrics(
+            sunElevationsDeg = sunAlts,
+            observerAltitudeMeters = coordinates.altitude,
+            distancesAu = sunDists,
+            horizonAltDeg = coordinates.sunApparentHorizonAlt,
+            outIrradiance = dummy,
+            outUvi = dummy,
+            outIlluminance = sunGlobalLux,
+            outShadowRatio = dummy,
+            outAirMass = dummy,
+            outColorTemp = sunDirectCt,
+            outDirectIlluminance = sunDirectLux,
+            outDiffuseIlluminance = sunDiffuseLux,
+            outGlobalColorTemp = sunGlobalCt,
+            outDiffuseColorTemp = sunDiffuseCt,
+            conditions = conditions,
+        )
+
+        MoonMetrics.calculateMetrics(
+            date = date,
+            hoursCalc = hoursD,
+            zoneId = currentTime.zone,
+            moonElevationsDeg = moonAlts,
+            distancesKm = moonDists,
+            observerAltitudeMeters = coordinates.altitude,
+            horizonAltDeg = coordinates.moonApparentHorizonAlt,
+            outIlluminance = moonGlobalLux,
+            outShadowRatio = dummy,
+            outColorTemp = moonPerceivedCt,
+            outAirMass = dummy,
+            outDirectIlluminance = moonDirectLux,
+            outDiffuseIlluminance = moonDiffuseLux,
+            outDirectColorTemp = moonDirectCt,
+            conditions = conditions,
+        )
+
+        val y = FloatArray(n) { i ->
+            val sunLux: Double
+            val sunK: Double
+            val moonLux: Double
+            val moonK: Double
+            when (mode) {
+                ColorTempMode.GLOBAL -> {
+                    sunLux = sunGlobalLux[i].toDouble()
+                    sunK = sunGlobalCt[i].toDouble()
+                    moonLux = moonGlobalLux[i].toDouble()
+                    val mDirectK = moonDirectCt[i].toDouble()
+                    moonK = if (mDirectK.isFinite()) mDirectK else moonPerceivedCt[i].toDouble()
+                }
+                ColorTempMode.DIRECT -> {
+                    sunLux = sunDirectLux[i].toDouble()
+                    sunK = sunDirectCt[i].toDouble()
+                    moonLux = moonDirectLux[i].toDouble()
+                    moonK = moonDirectCt[i].toDouble()
+                }
+                ColorTempMode.DIFFUSE -> {
+                    sunLux = sunDiffuseLux[i].toDouble()
+                    sunK = sunDiffuseCt[i].toDouble()
+                    moonLux = moonDiffuseLux[i].toDouble()
+                    val mPercK = moonPerceivedCt[i].toDouble()
+                    moonK = if (mPercK.isFinite()) mPercK else moonDirectCt[i].toDouble()
+                }
+            }
+            CombinedLightMetrics.combineColorTempKelvin(sunLux, sunK, moonLux, moonK).toFloat()
+        }
+        val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
+        return MetricSeries(hours, y, 0f, 24f, curH, interpolateAt(hours, y, curH), DAILY_HOUR_TICKS, "K")
+    }
+
+    fun computeYearlyCombinedColorTempMax(
+        currentTime: ZonedDateTime,
+        coordinates: Coordinates,
+        mode: ColorTempMode,
+        conditions: AtmosphericConditions,
+    ): MetricSeries {
+        val date = currentTime.toLocalDate()
+        val zone = currentTime.zone
+        val year = date.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val x = FloatArray(dayCount) { it.toFloat() }
+        val y = FloatArray(dayCount)
+        val lon = coordinates.longitude
+
+        val mGlobal = FloatArray(1)
+        val mDirect = FloatArray(1)
+        val mDiffuse = FloatArray(1)
+        val mPerceivedCt = FloatArray(1)
+        val mDirectCt = FloatArray(1)
+        val mDummy = FloatArray(1)
+
+        for (i in 0 until dayCount) {
+            val d = jan1.plusDays(i.toLong())
+            val zdt = d.atTime(12, 0).atZone(zone)
+            val tz = zdt.offset.totalSeconds / 3600.0
+            val noonH = approximateSolarNoonHour(d, lon, tz)
+            val sunPos = SolarEphemeris.getPositionAtHour(d, noonH, coordinates.latitude, lon, tz)
+            val ozone = estimateHistoricalOzone(
+                latitude = coordinates.latitude,
+                date = d,
+                longitude = coordinates.longitude,
+                altitudeMeters = coordinates.altitude,
+            )
+            val aod = estimateRegionalAod550(coordinates.latitude, coordinates.longitude, d)
+            val sunMetrics = SunMetrics.calculateMetrics(
+                sunElevationDeg = sunPos.altitude,
+                observerAltitudeMeters = coordinates.altitude,
+                distanceAu = sunPos.distanceAu,
+                ozoneDU = ozone,
+                horizonAltDeg = coordinates.sunApparentHorizonAlt,
+                conditions = conditions,
+                aod550 = aod,
+            )
+
+            val moonAtNoon = LunarEphemeris.getPositionAtHour(d, noonH, coordinates, tz)
+            MoonMetrics.calculateMetrics(
+                date = d,
+                hoursCalc = doubleArrayOf(noonH),
+                zoneId = zone,
+                moonElevationsDeg = floatArrayOf(moonAtNoon.altitude.toFloat()),
+                distancesKm = doubleArrayOf(moonAtNoon.distanceKm),
+                observerAltitudeMeters = coordinates.altitude,
+                horizonAltDeg = coordinates.moonApparentHorizonAlt,
+                outIlluminance = mGlobal,
+                outShadowRatio = mDummy,
+                outColorTemp = mPerceivedCt,
+                outAirMass = mDummy,
+                outDirectIlluminance = mDirect,
+                outDiffuseIlluminance = mDiffuse,
+                outDirectColorTemp = mDirectCt,
+                conditions = conditions,
+            )
+
+            val sunLux: Double
+            val sunK: Double
+            val moonLux: Double
+            val moonK: Double
+            when (mode) {
+                ColorTempMode.GLOBAL -> {
+                    sunLux = sunMetrics.globalIlluminance
+                    sunK = sunMetrics.globalColorTemp
+                    moonLux = mGlobal[0].toDouble()
+                    val mDirectK = mDirectCt[0].toDouble()
+                    moonK = if (mDirectK.isFinite()) mDirectK else mPerceivedCt[0].toDouble()
+                }
+                ColorTempMode.DIRECT -> {
+                    sunLux = sunMetrics.directIlluminance
+                    sunK = sunMetrics.colorTemp
+                    moonLux = mDirect[0].toDouble()
+                    moonK = mDirectCt[0].toDouble()
+                }
+                ColorTempMode.DIFFUSE -> {
+                    sunLux = sunMetrics.diffuseIlluminance
+                    sunK = sunMetrics.diffuseColorTemp
+                    moonLux = mDiffuse[0].toDouble()
+                    val mPercK = mPerceivedCt[0].toDouble()
+                    moonK = if (mPercK.isFinite()) mPercK else mDirectCt[0].toDouble()
+                }
+            }
+            var combinedK = CombinedLightMetrics.combineColorTempKelvin(sunLux, sunK, moonLux, moonK)
+
+            // During polar night when Sun is below astronomical twilight at solar noon, fall back to lunar culmination
+            if (!combinedK.isFinite()) {
+                val t = calculateJulianCentury(d, 12.0, tz)
+                val geo = LunarEphemeris.calculateApparentGeocentric(t)
+                val decDeg = Math.toDegrees(geo.decRad)
+                val geoMaxAlt = 90.0 - abs(coordinates.latitude - decDeg)
+                val parallax = Math.toDegrees(asin((EARTH_RADIUS_KM / geo.distanceKm).coerceIn(0.0, 0.1))) *
+                    cos(Math.toRadians(geoMaxAlt.coerceIn(-90.0, 90.0)))
+                val peakAlt = (geoMaxAlt - parallax).coerceIn(-90.0, 90.0)
+                if (peakAlt > coordinates.moonApparentHorizonAlt) {
+                    MoonMetrics.calculateMetrics(
+                        date = d,
+                        hoursCalc = doubleArrayOf(12.0),
+                        zoneId = zone,
+                        moonElevationsDeg = floatArrayOf(peakAlt.toFloat()),
+                        distancesKm = doubleArrayOf(geo.distanceKm),
+                        observerAltitudeMeters = coordinates.altitude,
+                        horizonAltDeg = coordinates.moonApparentHorizonAlt,
+                        outIlluminance = mGlobal,
+                        outShadowRatio = mDummy,
+                        outColorTemp = mPerceivedCt,
+                        outAirMass = mDummy,
+                        outDirectIlluminance = mDirect,
+                        outDiffuseIlluminance = mDiffuse,
+                        outDirectColorTemp = mDirectCt,
+                        conditions = conditions,
+                    )
+                    val pMoonLux: Double
+                    val pMoonK: Double
+                    when (mode) {
+                        ColorTempMode.GLOBAL -> {
+                            pMoonLux = mGlobal[0].toDouble()
+                            val dK = mDirectCt[0].toDouble()
+                            pMoonK = if (dK.isFinite()) dK else mPerceivedCt[0].toDouble()
+                        }
+                        ColorTempMode.DIRECT -> {
+                            pMoonLux = mDirect[0].toDouble()
+                            pMoonK = mDirectCt[0].toDouble()
+                        }
+                        ColorTempMode.DIFFUSE -> {
+                            pMoonLux = mDiffuse[0].toDouble()
+                            val pK = mPerceivedCt[0].toDouble()
+                            pMoonK = if (pK.isFinite()) pK else mDirectCt[0].toDouble()
+                        }
+                    }
+                    combinedK = CombinedLightMetrics.combineColorTempKelvin(0.0, Double.NaN, pMoonLux, pMoonK)
+                }
+            }
+            y[i] = if (combinedK.isFinite()) combinedK.toFloat() else Float.NaN
+        }
+        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        return MetricSeries(
+            xValues = x,
+            yValues = y,
+            minX = 0f,
+            maxX = (dayCount - 1).toFloat(),
+            currentX = curIdx.toFloat(),
+            currentY = y[curIdx],
+            xTicks = buildYearMonthTicks(year),
+            unit = "K",
+        )
+    }
+
     fun computeDailyMoonAirMass(
         currentTime: ZonedDateTime,
         coordinates: Coordinates,

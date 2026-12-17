@@ -150,11 +150,12 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private val GV_SUNRISE_COLOR = Color(0xFFFFB300)
-private val GV_SUNSET_COLOR = Color(0xFFFF5252)
+private val GV_SUNRISE_COLOR = Color(0xFFFFE04D)
+private val GV_SUNSET_COLOR = Color(0xFFFFA726)
+private val GV_SUN_PATH_COLOR = Color(0xFFFFD84D)
 private val GV_MOONRISE_COLOR = Color(0xFFC4D1E0)
 private val GV_MOONSET_COLOR = Color(0xFF8394AA)
-private val GV_SUN_TICK_FILL = MaterialColors.Amber300
+private val GV_SUN_TICK_FILL = Color(0xFFFFEB85)
 private val GV_MOON_TICK_FILL = Color(0xFFD6E0EC)
 private val GV_OUTLINE_COLOR = Color.Black.copy(alpha = 0.84f)
 private val GV_EYE_HEIGHT_PRESETS_M = doubleArrayOf(2.0, 15.0, 100.0, 500.0)
@@ -1229,7 +1230,7 @@ internal fun FullscreenGroundView(
             sunTrajectory?.occludedSegments?.forEach { seg ->
                 drawPolyline(
                     points = seg,
-                    color = colors.sunPath.copy(alpha = 0.44f),
+                    color = GV_SUN_PATH_COLOR.copy(alpha = 0.44f),
                     strokeWidthPx = 2.2.dp.toPx(),
                     withOutline = true,
                     outlineAlpha = 0.32f,
@@ -1250,7 +1251,7 @@ internal fun FullscreenGroundView(
             sunTrajectory?.visibleSegments?.forEach { seg ->
                 drawPolyline(
                     points = seg,
-                    color = colors.sunPath.copy(alpha = 0.96f),
+                    color = GV_SUN_PATH_COLOR.copy(alpha = 0.96f),
                     strokeWidthPx = 3.2.dp.toPx(),
                     withOutline = true,
                     outlineAlpha = 0.66f,
@@ -1554,7 +1555,7 @@ internal fun FullscreenGroundView(
                     val c = Offset(sunProj.x, sunProj.y)
                     if (!isSunVisible) {
                         drawCircle(
-                            color = colors.sunPath.copy(alpha = 0.45f),
+                            color = GV_SUN_PATH_COLOR.copy(alpha = 0.45f),
                             radius = iconSizePx * 0.66f,
                             center = c,
                             style = Stroke(width = 1.2.dp.toPx(), pathEffect = occludedDashEffect),
@@ -1570,7 +1571,7 @@ internal fun FullscreenGroundView(
                     )
                 }
             } else {
-                drawCelestialBody(sunVec, isSunVisible, colors.sunPath, sunDrawer)
+                drawCelestialBody(sunVec, isSunVisible, GV_SUN_PATH_COLOR, sunDrawer)
             }
 
             // 2h. Off-Screen Directional Edge Pointers
@@ -1627,7 +1628,7 @@ internal fun FullscreenGroundView(
                 drawEdgePointer(ind, colors.moonPath, isMoonVisible, moonDrawer)
             }
             projection.computeEdgeIndicator(sunVec, safeLeft, safeTop, safeRight, safeBottom)?.let { ind ->
-                drawEdgePointer(ind, colors.sunPath, isSunVisible, sunDrawer)
+                drawEdgePointer(ind, GV_SUN_PATH_COLOR, isSunVisible, sunDrawer)
             }
 
             // 2i. Minimalist Center Optical Reticle
@@ -1717,7 +1718,7 @@ internal fun FullscreenGroundView(
                                 .background(
                                     when {
                                         isCompassFollow && sensorState?.accuracy?.needsAttention == true ->
-                                            GV_SUNRISE_COLOR
+                                            MaterialColors.Amber600
                                         isCompassFollow -> MaterialColors.Red400
                                         activeTerrainMesh?.isHighResNear == true -> Color(0xFF4CAF50)
                                         else -> MaterialTheme.colorScheme.primary
@@ -1805,7 +1806,7 @@ internal fun FullscreenGroundView(
             GroundViewIconFab(
                 iconRes = R.drawable.ic_wb_sunny_filled,
                 contentDesc = "Aim camera at Sun",
-                tint = GV_SUNRISE_COLOR.copy(alpha = if (isViewLocked) 0.42f else 1f),
+                tint = colors.sunPath.copy(alpha = if (isViewLocked) 0.42f else 1f),
                 containerColor = surfaceContainerLow.copy(alpha = 0.92f),
                 borderColor = outlineVariant.copy(alpha = 0.55f),
                 onClick = {

@@ -11,6 +11,7 @@ import com.ephemeris.helios.data.TimeRepository
 import com.ephemeris.helios.data.WeatherRepository
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
 import com.ephemeris.helios.utils.calc.BurnTimeEstimate
+import com.ephemeris.helios.utils.calc.CombinedLightMetrics
 import com.ephemeris.helios.utils.calc.EclipseEphemeris
 import com.ephemeris.helios.utils.calc.ExposureEngine
 import com.ephemeris.helios.utils.calc.FitzpatrickSkinType
@@ -19,6 +20,10 @@ import com.ephemeris.helios.utils.calc.OutdoorActivity
 import com.ephemeris.helios.utils.calc.PhotoAstronomyEngine
 import com.ephemeris.helios.utils.calc.SpfOption
 import com.ephemeris.helios.utils.datastore.AppSettings
+import com.ephemeris.helios.utils.datastore.ColorTempMode
+import com.ephemeris.helios.utils.datastore.IlluminanceMode
+import com.ephemeris.helios.utils.datastore.MeasurementUnitSystem
+import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.getSunPhase
 import com.ephemeris.helios.utils.location.Coordinates
@@ -35,10 +40,12 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -62,6 +69,14 @@ data class HomeUiState(
     val liveEclipse: EclipseEphemeris.InstantEclipseState? = null,
     val upcomingEclipses: List<EclipseEphemeris.LocalEclipseEvent> = emptyList(),
     val isEclipseLoading: Boolean = false,
+    val illuminanceMode: IlluminanceMode = IlluminanceMode.GLOBAL,
+    val colorTempMode: ColorTempMode = ColorTempMode.DIRECT,
+    val unitSystem: MeasurementUnitSystem = MeasurementUnitSystem.SYSTEM,
+    val customUnits: ResolvedUnits = ResolvedUnits.METRIC,
+    val combinedIlluminance: Double = 0.0,
+    val combinedPeakIlluminance: Double = 0.0,
+    val combinedColorTemp: Double = Double.NaN,
+    val combinedPeakColorTemp: Double = Double.NaN,
 )
 
 private data class HomeEphemerisBundle(
@@ -129,7 +144,7 @@ class HomeViewModel(
     private val timeRepository: TimeRepository,
     ephemerisRepository: EphemerisRepository,
     weatherRepository: WeatherRepository,
-    settingsDataStore: SettingsDataStore,
+    private val settingsDataStore: SettingsDataStore,
 ) : ViewModel() {
 
     @Volatile private var cachedBurnKey: HomeBurnCacheKey? = null
@@ -146,6 +161,20 @@ class HomeViewModel(
     fun jumpToEclipseInstant(instantUtc: Instant) {
         val zone = timeRepository.currentZoneId.value
         timeRepository.travelTo(instantUtc.atZone(zone))
+    }
+
+    fun cycleIlluminanceMode() {
+        val current = uiState.value?.illuminanceMode ?: IlluminanceMode.GLOBAL
+        viewModelScope.launch {
+            settingsDataStore.setIlluminanceMode(current.next())
+        }
+    }
+
+    fun cycleColorTempMode() {
+        val current = uiState.value?.colorTempMode ?: ColorTempMode.DIRECT
+        viewModelScope.launch {
+            settingsDataStore.setColorTempMode(current.next())
+        }
     }
 
     private val upcomingEclipsesFlow: StateFlow<UpcomingEclipsesState> = combine(
@@ -351,6 +380,30 @@ class HomeViewModel(
             }
         }
 
+        val combinedIlluminance = CombinedLightMetrics.combineIlluminance(
+            sun = sun.metrics,
+            moon = moon.metrics,
+            mode = settings.illuminanceMode,
+        )
+        val combinedPeakIlluminance = max(
+            sun.dailyPeakMetrics.illuminanceFor(settings.illuminanceMode),
+            CombinedLightMetrics.combineIlluminance(
+                sun = null,
+                moon = moon.dailyPeakMetrics,
+                mode = settings.illuminanceMode,
+            ),
+        )
+        val combinedColorTemp = CombinedLightMetrics.combineColorTemp(
+            sun = sun.metrics,
+            moon = moon.metrics,
+            mode = settings.colorTempMode,
+        )
+        val combinedPeakColorTemp = CombinedLightMetrics.combineColorTemp(
+            sun = sun.dailyPeakMetrics,
+            moon = moon.dailyPeakMetrics,
+            mode = settings.colorTempMode,
+        )
+
         val isEclipseLoading = eclipse.eclipseToday == null &&
             eclipse.upcoming.eclipses.isEmpty() &&
             (eclipse.isEclipseTodayLoading || eclipse.upcoming.isLoading)
@@ -372,6 +425,14 @@ class HomeViewModel(
             liveEclipse = live.eclipseState,
             upcomingEclipses = eclipse.upcoming.eclipses,
             isEclipseLoading = isEclipseLoading,
+            illuminanceMode = settings.illuminanceMode,
+            colorTempMode = settings.colorTempMode,
+            unitSystem = settings.unitSystem,
+            customUnits = settings.customUnits,
+            combinedIlluminance = combinedIlluminance,
+            combinedPeakIlluminance = combinedPeakIlluminance,
+            combinedColorTemp = combinedColorTemp,
+            combinedPeakColorTemp = combinedPeakColorTemp,
         )
     }
 

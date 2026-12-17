@@ -20,7 +20,7 @@ fun DaylightPill(
     modifier: Modifier = Modifier,
     totalDayHours: Double = 24.0,
     isLunar: Boolean = false,
-    fillColor: Color = if (isLunar) LocalCustomColors.current.moonWave else LocalCustomColors.current.luxWave,
+    fillColor: Color = if (isLunar) LocalCustomColors.current.moonWave else LocalCustomColors.current.sunWave,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val safeTotal = totalDayHours.coerceAtLeast(1e-6)

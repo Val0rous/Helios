@@ -121,11 +121,12 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 // Shared Helios Maps / 3D Compass palette so AR Mode stays visually cohesive
-private val AR_SUNRISE_COLOR = Color(0xFFFFB300)
-private val AR_SUNSET_COLOR = Color(0xFFFF5252)
+private val AR_SUNRISE_COLOR = Color(0xFFFFE04D)
+private val AR_SUNSET_COLOR = Color(0xFFFFA726)
+private val AR_SUN_PATH_COLOR = Color(0xFFFFD84D)
 private val AR_MOONRISE_COLOR = Color(0xFFC4D1E0)
 private val AR_MOONSET_COLOR = Color(0xFF8394AA)
-private val AR_SUN_TICK_FILL = MaterialColors.Amber300
+private val AR_SUN_TICK_FILL = Color(0xFFFFEB85)
 private val AR_MOON_TICK_FILL = Color(0xFFD6E0EC)
 private val AR_OUTLINE_COLOR = Color.Black.copy(alpha = 0.84f)
 private val AR_DIRECTIONS_16: List<Pair<Double, String>> = listOf(
@@ -740,7 +741,7 @@ internal fun FullscreenArSkyView(
                 sunTrajectory?.belowSegments?.forEach { seg ->
                     drawPolyline(
                         points = seg,
-                        color = colors.sunPath.copy(alpha = 0.50f),
+                        color = AR_SUN_PATH_COLOR.copy(alpha = 0.50f),
                         strokeWidthPx = 2.4.dp.toPx(),
                         withOutline = true,
                         outlineAlpha = 0.38f,
@@ -760,7 +761,7 @@ internal fun FullscreenArSkyView(
                 sunTrajectory?.aboveSegments?.forEach { seg ->
                     drawPolyline(
                         points = seg,
-                        color = colors.sunPath.copy(alpha = 0.96f),
+                        color = AR_SUN_PATH_COLOR.copy(alpha = 0.96f),
                         strokeWidthPx = 3.2.dp.toPx(),
                         withOutline = true,
                         outlineAlpha = 0.65f,
@@ -948,7 +949,7 @@ internal fun FullscreenArSkyView(
                         )
                     }
                 } else {
-                    drawArBody(sunVec, isSunAbove, colors.sunPath, sunDrawer)
+                    drawArBody(sunVec, isSunAbove, AR_SUN_PATH_COLOR, sunDrawer)
                 }
 
                 // 2i. Off-Screen Directional Edge Pointers for Sun & Moon
@@ -1008,7 +1009,7 @@ internal fun FullscreenArSkyView(
                     drawEdgePointer(ind, colors.moonPath, isMoonAbove, moonDrawer)
                 }
                 projection.computeEdgeIndicator(sunVec, safeLeft, safeTop, safeRight, safeBottom)?.let { ind ->
-                    drawEdgePointer(ind, colors.sunPath, isSunAbove, sunDrawer)
+                    drawEdgePointer(ind, AR_SUN_PATH_COLOR, isSunAbove, sunDrawer)
                 }
 
                 // 2j. Minimalist Center Optical Reticle
@@ -1072,7 +1073,7 @@ internal fun FullscreenArSkyView(
                                 .background(
                                     when {
                                         !sensorState.hasSensor -> MaterialTheme.colorScheme.outline
-                                        sensorState.accuracy.needsAttention -> AR_SUNRISE_COLOR
+                                        sensorState.accuracy.needsAttention -> MaterialColors.Amber600
                                         else -> MaterialColors.Red400
                                     },
                                 ),

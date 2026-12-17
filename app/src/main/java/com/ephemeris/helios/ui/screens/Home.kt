@@ -47,9 +47,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
+import com.ephemeris.helios.ui.composables.cards.ColorTemperature
 import com.ephemeris.helios.ui.composables.cards.DailyComboPathCard
 import com.ephemeris.helios.ui.composables.cards.HomeEclipseCard
+import com.ephemeris.helios.ui.composables.cards.Illuminance
+import com.ephemeris.helios.ui.composables.cards.SmallCardRow
 import com.ephemeris.helios.ui.composables.cards.formatDecimalHourRange
+import com.ephemeris.helios.ui.composables.charts.MetricDetailType
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.HeliosTheme
@@ -68,8 +72,11 @@ import com.ephemeris.helios.ui.viewmodels.HomeViewModel
 import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.calc.CameraExposureCalculator
+import com.ephemeris.helios.utils.calc.CombinedLightMetrics
 import com.ephemeris.helios.utils.calc.ExposureEngine
 import com.ephemeris.helios.utils.calc.SpfOption
+import com.ephemeris.helios.utils.datastore.ColorTempMode
+import com.ephemeris.helios.utils.datastore.IlluminanceMode
 import com.ephemeris.helios.utils.formatDecimalHours
 import com.ephemeris.helios.utils.round
 import org.koin.androidx.compose.koinViewModel
@@ -79,12 +86,17 @@ import kotlin.math.roundToInt
 fun Home(
     onOpenPhoto: () -> Unit = {},
     onOpenExposure: () -> Unit = {},
+    onOpenDetail: (MetricDetailType) -> Unit = {},
     viewModel: HomeViewModel = koinViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ui = state ?: return
     val sun = ui.sun
     val moon = ui.moon
+    val resolvedUnits = ui.unitSystem.resolve(
+        locale = LocalLocale.current.platformLocale,
+        customUnits = ui.customUnits,
+    )
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -113,6 +125,40 @@ fun Home(
                 isMoonUpAllDay = moon.events.isMoonUpAllDay,
                 eclipseToday = ui.eclipseToday,
                 liveEclipse = ui.liveEclipse,
+            )
+        }
+
+        item(key = "home_light_metrics") {
+            val (ctMinK, ctMaxK) = when (ui.colorTempMode) {
+                ColorTempMode.DIRECT -> 1800f to 5800f
+                ColorTempMode.GLOBAL -> 1800f to 14000f
+                ColorTempMode.DIFFUSE -> 5500f to 14000f
+            }
+            SmallCardRow(
+                disableInnerHorizontalPadding = true,
+                leftFullBleed = true,
+                rightFullBleed = true,
+                leftCard = {
+                    Illuminance(
+                        currentIlluminance = ui.combinedIlluminance,
+                        peakIlluminance = ui.combinedPeakIlluminance,
+                        mode = ui.illuminanceMode,
+                        onToggleMode = viewModel::cycleIlluminanceMode,
+                        resolvedUnits = resolvedUnits,
+                    )
+                },
+                rightCard = {
+                    ColorTemperature(
+                        currentColorTemp = ui.combinedColorTemp,
+                        peakColorTemp = ui.combinedPeakColorTemp,
+                        minK = ctMinK,
+                        maxK = ctMaxK,
+                        modeLabel = ui.colorTempMode.label,
+                        onToggleMode = viewModel::cycleColorTempMode,
+                    )
+                },
+                onLeftClick = { onOpenDetail(MetricDetailType.COMBINED_ILLUMINANCE) },
+                onRightClick = { onOpenDetail(MetricDetailType.COMBINED_COLOR_TEMP) },
             )
         }
 
@@ -282,8 +328,11 @@ private fun HomePhotoWideTile(
     onClick: () -> Unit,
 ) {
     val locale = LocalLocale.current.platformLocale
-    val combinedLux = (ui.sun.metrics.globalIlluminance.takeIf { it.isFinite() && it > 0.0 } ?: 0.0) +
-        (ui.moon.metrics.globalIlluminanceLux.takeIf { it.isFinite() && it > 0.0 } ?: 0.0)
+    val combinedLux = CombinedLightMetrics.combineIlluminance(
+        sun = ui.sun.metrics,
+        moon = ui.moon.metrics,
+        mode = IlluminanceMode.GLOBAL,
+    )
     val evFooterText = if (combinedLux >= 0.002) {
         val ev100 = CameraExposureCalculator.sceneEv100FromLux(combinedLux)
         "EV ${CameraExposureCalculator.formatEv(ev100, locale)}"

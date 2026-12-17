@@ -33,4 +33,7 @@ enum class MetricDetailType(
     MOON_AIR_MASS("Lunar Air Mass", true, R.drawable.ic_mist),
     MOON_DECLINATION("Lunar Declination", true, R.drawable.ic_orbit_filled),
     MOON_VELOCITY("Lunar Velocity", true, R.drawable.ic_speed_filled),
+
+    COMBINED_ILLUMINANCE("Illuminance", false, R.drawable.ic_lightbulb_filled),
+    COMBINED_COLOR_TEMP("Color Temperature", false, R.drawable.ic_thermometer_filled),
 }
