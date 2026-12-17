@@ -123,8 +123,10 @@ import kotlin.math.roundToInt
 // Shared Helios Maps / 3D Compass palette so AR Mode stays visually cohesive
 private val AR_SUNRISE_COLOR = Color(0xFFFFB300)
 private val AR_SUNSET_COLOR = Color(0xFFFF5252)
+private val AR_MOONRISE_COLOR = Color(0xFFC4D1E0)
+private val AR_MOONSET_COLOR = Color(0xFF8394AA)
 private val AR_SUN_TICK_FILL = MaterialColors.Amber300
-private val AR_MOON_TICK_FILL = MaterialColors.BlueA100
+private val AR_MOON_TICK_FILL = Color(0xFFD6E0EC)
 private val AR_OUTLINE_COLOR = Color.Black.copy(alpha = 0.84f)
 private val AR_DIRECTIONS_16: List<Pair<Double, String>> = listOf(
     0.0 to "N", 22.5 to "NNE", 45.0 to "NE", 67.5 to "ENE",
@@ -393,10 +395,10 @@ internal fun FullscreenArSkyView(
                 add(ArHorizonEventMarker(it, AR_SUNSET_COLOR, textMeasurer.measure("Sunset", style)))
             }
             lunarEvents.moonriseAzimuth?.let {
-                add(ArHorizonEventMarker(it, MaterialColors.Blue500, textMeasurer.measure("Moonrise", style)))
+                add(ArHorizonEventMarker(it, AR_MOONRISE_COLOR, textMeasurer.measure("Moonrise", style)))
             }
             lunarEvents.moonsetAzimuth?.let {
-                add(ArHorizonEventMarker(it, MaterialColors.Blue700, textMeasurer.measure("Moonset", style)))
+                add(ArHorizonEventMarker(it, AR_MOONSET_COLOR, textMeasurer.measure("Moonset", style)))
             }
         }
     }
@@ -840,7 +842,7 @@ internal fun FullscreenArSkyView(
                 ) {
                     val proj = projection.project(vec) ?: return
                     if (proj.x < -80f || proj.x > w + 80f || proj.y < -80f || proj.y > h + 80f) return
-                    val iconSizePx = (if (isAbove) 34.dp else 20.dp).toPx()
+                    val iconSizePx = 34.dp.toPx()
                     val center = Offset(proj.x, proj.y)
                     if (isAbove) {
                         drawCircle(
@@ -905,7 +907,7 @@ internal fun FullscreenArSkyView(
                     if (activeLunarEclipse != null) {
                         val moonProj = projection.project(moonVec)
                         if (moonProj != null && moonProj.x >= -80f && moonProj.x <= w + 80f && moonProj.y >= -80f && moonProj.y <= h + 80f) {
-                            val iconSizePx = (if (isMoonAbove) 36.dp else 20.dp).toPx()
+                            val iconSizePx = 36.dp.toPx()
                             val c = Offset(moonProj.x, moonProj.y)
                             if (isMoonAbove) {
                                 val ringColor = if (activeLunarEclipse.bloodMoonIntensity > 0.15) Color(0xFFFF7043) else colors.moonPath
@@ -934,7 +936,7 @@ internal fun FullscreenArSkyView(
                 if (activeSolarEclipse != null) {
                     val sunProj = projection.project(sunVec)
                     if (sunProj != null && sunProj.x >= -80f && sunProj.x <= w + 80f && sunProj.y >= -80f && sunProj.y <= h + 80f) {
-                        val iconSizePx = (if (isSunAbove) 38.dp else 22.dp).toPx()
+                        val iconSizePx = 38.dp.toPx()
                         val c = Offset(sunProj.x, sunProj.y)
                         drawEclipsedSunDisc(
                             center = c,

@@ -152,8 +152,10 @@ import kotlin.math.roundToInt
 
 private val GV_SUNRISE_COLOR = Color(0xFFFFB300)
 private val GV_SUNSET_COLOR = Color(0xFFFF5252)
+private val GV_MOONRISE_COLOR = Color(0xFFC4D1E0)
+private val GV_MOONSET_COLOR = Color(0xFF8394AA)
 private val GV_SUN_TICK_FILL = MaterialColors.Amber300
-private val GV_MOON_TICK_FILL = MaterialColors.BlueA100
+private val GV_MOON_TICK_FILL = Color(0xFFD6E0EC)
 private val GV_OUTLINE_COLOR = Color.Black.copy(alpha = 0.84f)
 private val GV_EYE_HEIGHT_PRESETS_M = doubleArrayOf(2.0, 15.0, 100.0, 500.0)
 private const val GV_MAX_SEAMLESS_GLIDE_M = 45_000.0
@@ -577,10 +579,10 @@ internal fun FullscreenGroundView(
                 add(GroundHorizonEventMarker(it, sunHorizonAlt, GV_SUNSET_COLOR, textMeasurer.measure("Sunset", style)))
             }
             lunarEvents.moonriseAzimuth?.let {
-                add(GroundHorizonEventMarker(it, moonHorizonAlt, MaterialColors.Blue500, textMeasurer.measure("Moonrise", style)))
+                add(GroundHorizonEventMarker(it, moonHorizonAlt, GV_MOONRISE_COLOR, textMeasurer.measure("Moonrise", style)))
             }
             lunarEvents.moonsetAzimuth?.let {
-                add(GroundHorizonEventMarker(it, moonHorizonAlt, MaterialColors.Blue700, textMeasurer.measure("Moonset", style)))
+                add(GroundHorizonEventMarker(it, moonHorizonAlt, GV_MOONSET_COLOR, textMeasurer.measure("Moonset", style)))
             }
         }
     }
@@ -1441,7 +1443,7 @@ internal fun FullscreenGroundView(
             ) {
                 val proj = projection.project(vec) ?: return
                 if (proj.x < -80f || proj.x > w + 80f || proj.y < -80f || proj.y > h + 80f) return
-                val iconSizePx = (if (isVisible) 34.dp else 22.dp).toPx()
+                val iconSizePx = 34.dp.toPx()
                 val center = Offset(proj.x, proj.y)
                 if (isVisible) {
                     drawCircle(
@@ -1518,7 +1520,7 @@ internal fun FullscreenGroundView(
                 if (activeLunarEclipse != null) {
                     val moonProj = projection.project(moonVec)
                     if (moonProj != null && moonProj.x >= -80f && moonProj.x <= w + 80f && moonProj.y >= -80f && moonProj.y <= h + 80f) {
-                        val iconSizePx = (if (isMoonVisible) 36.dp else 22.dp).toPx()
+                        val iconSizePx = 36.dp.toPx()
                         val c = Offset(moonProj.x, moonProj.y)
                         val ringColor = if (activeLunarEclipse.bloodMoonIntensity > 0.15) Color(0xFFFF7043) else colors.moonPath
                         drawCircle(
@@ -1548,7 +1550,7 @@ internal fun FullscreenGroundView(
             if (activeSolarEclipse != null) {
                 val sunProj = projection.project(sunVec)
                 if (sunProj != null && sunProj.x >= -80f && sunProj.x <= w + 80f && sunProj.y >= -80f && sunProj.y <= h + 80f) {
-                    val iconSizePx = (if (isSunVisible) 38.dp else 24.dp).toPx()
+                    val iconSizePx = 38.dp.toPx()
                     val c = Offset(sunProj.x, sunProj.y)
                     if (!isSunVisible) {
                         drawCircle(
@@ -1815,7 +1817,7 @@ internal fun FullscreenGroundView(
             GroundViewIconFab(
                 iconRes = R.drawable.ic_moon_stars_filled,
                 contentDesc = "Aim camera at Moon",
-                tint = GV_MOON_TICK_FILL.copy(alpha = if (isViewLocked) 0.42f else 1f),
+                tint = colors.moonPath.copy(alpha = if (isViewLocked) 0.42f else 1f),
                 containerColor = surfaceContainerLow.copy(alpha = 0.92f),
                 borderColor = outlineVariant.copy(alpha = 0.55f),
                 onClick = {

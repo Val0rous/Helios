@@ -124,6 +124,7 @@ data class CustomColorScheme(
     val moonUnlit: Color,
     val moonBorder: Color,
     val moonPath: Color,
+    val moonWave: Color,
     val nightPrimary: Color,
     val nightOnPrimary: Color,
     val nightPrimaryContainer: Color,
@@ -205,7 +206,9 @@ private fun buildCustomColorScheme(
 
     // Single Sun scheme & single Moon scheme (icons, borders, and chart lines all derive from M3 roles)
     val sunScheme = colorEngine.generateColorScheme(MaterialColors.Amber600, isDark, ColorSchemeVariant.FIDELITY)
-    val moonScheme = colorEngine.generateColorScheme(MaterialColors.BlueA700, isDark, ColorSchemeVariant.FIDELITY)
+    val moonSilverSeed = Color(0xFF8493A6)
+    val moonScheme = colorEngine.generateColorScheme(moonSilverSeed, isDark, ColorSchemeVariant.FIDELITY)
+    val moonWaveScheme = colorEngine.generateColorScheme(moonSilverSeed, isDark, ColorSchemeVariant.NEUTRAL)
 
     // Neutral chart chrome harmonized with the active Material You / theme primary
     val neutralScheme = colorEngine.generateColorScheme(
@@ -224,7 +227,6 @@ private fun buildCustomColorScheme(
 
     // Day sky, Moon background, and 4-step monotonic Twilight -> Night ramp
     val daySkyScheme = colorEngine.generateColorScheme(MaterialColors.LightBlue50, isDark, ColorSchemeVariant.TONAL_SPOT)
-    val moonBgScheme = colorEngine.generateColorScheme(MaterialColors.Purple200, isDark, ColorSchemeVariant.TONAL_SPOT)
     val twilightScheme = colorEngine.generateColorScheme(MaterialColors.BlueGray500, isDark, ColorSchemeVariant.FIDELITY)
 
     // Air Mass horizon mist, wavy tile fills, Shadow neutral ramp & Irradiance dial scheme
@@ -267,12 +269,15 @@ private fun buildCustomColorScheme(
         twilightScheme.onSurface
     }
     val elapsedDay = vividMetricColor(MaterialColors.Yellow500)
-    val elapsedMoon = vividMetricColor(MaterialColors.LightBlueA100)
+    val elapsedMoon = darkAdaptedColor(moonSilverSeed, darkTone = 78.0, darkChroma = 14.0) {
+        moonWaveScheme.primaryContainer
+    }
     val elapsedNight = neutralScheme.outlineVariant
     val elapsedOther = neutralScheme.outlineVariant
-    val moonBackground = darkAdaptedColor(MaterialColors.Purple200, darkTone = 66.0, darkChroma = 34.0) {
-        moonBgScheme.primaryContainer
+    val moonBackground = darkAdaptedColor(moonSilverSeed, darkTone = 68.0, darkChroma = 14.0) {
+        moonWaveScheme.primaryContainer
     }
+    val moonWave = moonWaveScheme.primaryContainer
 
     val amZenith = darkAdaptedColor(Color(0xFF29B6F6), darkTone = 78.0)
     val amHorizon = darkAdaptedColor(Color(0xFFCFD8DC), darkTone = 54.0, darkChroma = 12.0) {
@@ -377,6 +382,7 @@ private fun buildCustomColorScheme(
         moonUnlit = if (isDark) Color(0xFF282D38) else Color(0xFF1F232C),
         moonBorder = if (isDark) moonScheme.primaryFixedDim else moonScheme.primary,
         moonPath = moonScheme.primary,
+        moonWave = moonWave,
 
         nightPrimary = if (isDark) Colors.DeepPurple900.primaryDark else Colors.DeepPurple900.primaryLight,
         nightOnPrimary = if (isDark) Colors.DeepPurple900.onPrimaryDark else Colors.DeepPurple900.onPrimaryLight,

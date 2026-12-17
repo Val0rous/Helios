@@ -112,8 +112,12 @@ private val COMPASS_DIRECTIONS: List<Pair<Double, String>> = listOf(
 
 private val SUNRISE_COLOR = Color(0xFFFFB300)
 private val SUNSET_COLOR = Color(0xFFFF5252)
+private val MOONRISE_LIGHT_COLOR = Color(0xFF6B7C91)
+private val MOONSET_LIGHT_COLOR = Color(0xFF475567)
+private val MOONRISE_DARK_COLOR = Color(0xFFC4D1E0)
+private val MOONSET_DARK_COLOR = Color(0xFF8394AA)
 private val SUN_TICK_FILL_COLOR = MaterialColors.Amber300
-private val MOON_TICK_FILL_COLOR = MaterialColors.BlueA100
+private val MOON_TICK_FILL_COLOR = Color(0xFFD6E0EC)
 private val TICK_OUTLINE_COLOR = Color.Black.copy(alpha = 0.82f)
 
 private fun azimuthToUnit(azimuthDeg: Double, distanceNorm: Double = 1.0): UnitPoint {
@@ -815,10 +819,12 @@ fun FullscreenAzimuthMap(
             val moonriseEnd = lunarEvents.moonriseAzimuth?.let { projectAzimuth(it) }
             val moonsetEnd = lunarEvents.moonsetAzimuth?.let { projectAzimuth(it) }
 
+            val moonriseColor = if (effectiveIsDarkTheme) MOONRISE_DARK_COLOR else MOONRISE_LIGHT_COLOR
+            val moonsetColor = if (effectiveIsDarkTheme) MOONSET_DARK_COLOR else MOONSET_LIGHT_COLOR
             sunriseEnd?.let { drawLine(SUNRISE_COLOR, centerOffset, it, strokeWidth = riseSetStrokePx, cap = StrokeCap.Round) }
             sunsetEnd?.let { drawLine(SUNSET_COLOR, centerOffset, it, strokeWidth = riseSetStrokePx, cap = StrokeCap.Round) }
-            moonriseEnd?.let { drawLine(MaterialColors.Blue500, centerOffset, it, strokeWidth = riseSetStrokePx, cap = StrokeCap.Round) }
-            moonsetEnd?.let { drawLine(MaterialColors.Blue700, centerOffset, it, strokeWidth = riseSetStrokePx, cap = StrokeCap.Round) }
+            moonriseEnd?.let { drawLine(moonriseColor, centerOffset, it, strokeWidth = riseSetStrokePx, cap = StrokeCap.Round) }
+            moonsetEnd?.let { drawLine(moonsetColor, centerOffset, it, strokeWidth = riseSetStrokePx, cap = StrokeCap.Round) }
 
             // 3a. Curved Sun Path & Daylight Perimeter Arc
             val pathStrokePx = 2.2.dp.toPx()
@@ -1008,8 +1014,8 @@ fun FullscreenAzimuthMap(
 
             sunriseEnd?.let { drawOutlinedDot(it, SUNRISE_COLOR) }
             sunsetEnd?.let { drawOutlinedDot(it, SUNSET_COLOR) }
-            moonriseEnd?.let { drawOutlinedDot(it, MaterialColors.Blue500) }
-            moonsetEnd?.let { drawOutlinedDot(it, MaterialColors.Blue700) }
+            moonriseEnd?.let { drawOutlinedDot(it, moonriseColor) }
+            moonsetEnd?.let { drawOutlinedDot(it, moonsetColor) }
             drawOutlinedDot(currentSunEdge, colors.sunPath)
             drawOutlinedDot(currentMoonEdge, colors.moonPath)
 

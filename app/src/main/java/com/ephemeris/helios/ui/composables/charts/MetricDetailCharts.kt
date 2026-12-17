@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -1028,14 +1029,17 @@ fun YearlyMoonRiseSetChart(
     }
     val monthLetters = "JFMAMJJASOND"
 
-    // Smooth 2D anti-aliased diagonal lunar visibility ribbons (zero vertical-rect stair-stepping)
-    val moonRiseSetBitmap = remember(data, mode, colors) {
+    // Smooth 2D anti-aliased diagonal lunar visibility ribbons (zero vertical-rect stair-stepping).
+    // Always keep the moonlight band luminous over the dark night sky in both light & dark themes.
+    val isDarkSurface = colorScheme.surface.luminance() < 0.5f
+    val moonRibbonColor = if (isDarkSurface) colors.moonPath else lerp(colors.moonPath, Color.White, 0.54f)
+    val moonRiseSetBitmap = remember(data, mode, colors, moonRibbonColor) {
         if (mode != MoonRiseSetChartMode.RISE_SET) {
             null
         } else {
             val nightColor = colors.nightBackground.copy(alpha = 0.88f)
             val nightArgb = nightColor.toArgb()
-            val moonArgb = colors.moonPath.copy(alpha = 0.72f).compositeOver(nightColor).toArgb()
+            val moonArgb = moonRibbonColor.copy(alpha = 0.78f).compositeOver(nightColor).toArgb()
             val horizonF = data.horizonAltDeg
 
             renderSmoothAltitudeBitmap(
@@ -1081,7 +1085,7 @@ fun YearlyMoonRiseSetChart(
                     topLeft = Offset(leftPad, topPad),
                     size = Size(plotW, plotH),
                 )
-                val moonBand = colors.moonPath.copy(alpha = 0.72f)
+                val moonBand = moonRibbonColor.copy(alpha = 0.78f)
                 val uptimeFill = Path().apply { moveTo(leftPad, topPad) }
                 val uptimeStroke = Path()
                 for (d in 0 until data.dayCount) {
@@ -1095,7 +1099,7 @@ fun YearlyMoonRiseSetChart(
                 drawPath(uptimeFill, color = moonBand)
                 drawPath(
                     uptimeStroke,
-                    color = colors.moonPath,
+                    color = moonRibbonColor,
                     style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
@@ -1768,7 +1772,7 @@ fun LunarIlluminationChart(
             val mx = mapX(marker.x)
             val my = mapY(marker.y)
             drawCircle(color = colorScheme.surface, radius = 4.dp.toPx(), center = Offset(mx, my))
-            drawCircle(color = colors.moon, radius = 2.8.dp.toPx(), center = Offset(mx, my))
+            drawCircle(color = colors.moonPath, radius = 2.8.dp.toPx(), center = Offset(mx, my))
             val lbl = textMeasurer.measure(marker.label, tagStyle)
             val ly = if (marker.y > 75f) my - lbl.size.height - 4.dp.toPx() else my - lbl.size.height - 6.dp.toPx()
             drawText(

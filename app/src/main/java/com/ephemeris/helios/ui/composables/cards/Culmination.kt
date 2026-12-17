@@ -205,13 +205,13 @@ fun Culmination(
     val activeAccent = when {
         isBelowHorizon -> belowHorizonTextColor
         type == EphemerisType.SUN -> if (isDarkSurface) Color(0xFFFFCA28) else Color(0xFF8C5200)
-        type == EphemerisType.MOON -> if (isDarkSurface) Color(0xFF82B1FF) else Color(0xFF1565C0)
+        type == EphemerisType.MOON -> customColors.moonPath
         else -> MaterialTheme.colorScheme.primary
     }
     val activeSeed = when {
         isBelowHorizon -> belowHorizonSeed
         type == EphemerisType.SUN -> Color(0xFFFFB300)
-        type == EphemerisType.MOON -> Color(0xFF2979FF)
+        type == EphemerisType.MOON -> customColors.moonPath
         else -> MaterialTheme.colorScheme.primary
     }
     val onBadgeColor = if (isDarkSurface) Color(0xFF1A1A1A) else Color.White
