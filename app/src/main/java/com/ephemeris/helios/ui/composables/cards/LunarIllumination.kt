@@ -52,7 +52,9 @@ fun LunarIllumination(
     val moonPath = remember { Path() }
     val moonTileBitmap = rememberLunarSurfaceBitmap(highRes = true)
 
-    // Tinted like the Moon icon while preserving high legibility for centered text in both themes
+    // Tinted like the Moon icon while preserving high legibility for centered text in both themes.
+    // Even in light mode the Moon disc uses the dark chart-matching unlit background (`moonUnlit`)
+    // inside the whitish circular tile so crescent/quarter/new phases look identical to the chart icon.
     val discFillColor = if (isDarkSurface) {
         customColors.moon.copy(alpha = 0.28f)
     } else {
@@ -61,14 +63,29 @@ fun LunarIllumination(
     val discUnlitColor = if (isDarkSurface) {
         customColors.moonUnlit.copy(alpha = 0.35f)
     } else {
-        customColors.moonUnlit.copy(alpha = 0.28f)
+        customColors.moonUnlit
     }
-    // Subtle theme-adaptive scrim strictly inside the illumination tile disc so existing labels
-    // and percentages stay effortlessly legible over both bright highlands and dark maria.
+    // Dark legibility scrim strictly inside the illumination disc so centered light text remains
+    // crisp over both bright lunar highlands and the dark unlit disc in light and dark modes alike.
     val discOverlayScrim = if (isDarkSurface) {
         Color(0xFF0A0D16).copy(alpha = 0.54f)
     } else {
-        Color(0xFFF6F8FC).copy(alpha = 0.40f)
+        Color(0xFF0A0D16).copy(alpha = 0.46f)
+    }
+    val titleColor = if (isDarkSurface) {
+        customColors.moonPath
+    } else {
+        lerp(customColors.moonPath, Color.White, 0.54f)
+    }
+    val primaryTextColor = if (isDarkSurface) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        Color(0xFFF3F5FA)
+    }
+    val secondaryTextColor = if (isDarkSurface) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        Color(0xFFC5CBD8)
     }
 
     val formattedPercent = String.format(locale, "%.2f", illuminationPercent.coerceIn(0.0, 100.0))
@@ -108,7 +125,6 @@ fun LunarIllumination(
                     .align(Alignment.TopCenter)
                     .padding(top = 28.dp),
             ) {
-                val titleColor = customColors.moonPath
                 HeaderEntry(
                     text = stringResource(R.string.illumination),
                     textColor = titleColor,
@@ -126,7 +142,7 @@ fun LunarIllumination(
                 lineHeight = 32.sp,
                 fontWeight = FontWeight.Black,
                 fontFeatureSettings = "tnum",
-                color = MaterialTheme.colorScheme.onSurface,
+                color = primaryTextColor,
             )
 
             Row(
@@ -164,7 +180,7 @@ fun LunarIllumination(
                         fontSize = 13.sp,
                         lineHeight = 16.sp,
                     ),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = primaryTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -176,7 +192,7 @@ fun LunarIllumination(
                         lineHeight = 16.sp,
                         fontFeatureSettings = "tnum",
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = secondaryTextColor,
                     maxLines = 1,
                 )
             }

@@ -35,16 +35,19 @@ internal const val EARTH_OBLIQUITY_DEG = 23.439291
 /**
  * Astronomical orientation of Earth for rendering the fully-lit rotating globe icon.
  *
- * Coordinate convention (side view of the Sun–Earth line with the Sun to the left `-X`,
- * Ecliptic North up `+Y`, and the viewer along `+Z`):
+ * Coordinate convention (Sun-facing / subsolar view of Earth's sunlit hemisphere, matching
+ * NASA DSCOVR EPIC with Ecliptic North up `+Y` and the viewer along the Earth→Sun line `+Z`):
  * - [centralLongitudeDeg] is the subsolar meridian facing the center of the globe (`12:00 UTC` = `0°`,
  *   decreasing by `15°/hour` so Earth's continents drift smoothly West→East / left→right as time advances).
  * - [solarLongitudeDeg] is the Sun's true geocentric ecliptic longitude (`0°` = March Equinox,
  *   `90°` = June Solstice, `180°` = September Equinox, `270°` = December Solstice).
  * - ([northPoleX], [northPoleY], [northPoleZ]) is Earth's North Pole unit vector in screen space:
- *   at the June Solstice it leans `23.44°` left toward the Sun; at the December Solstice it leans
- *   `23.44°` right away from the Sun; at the Equinoxes it stands upright while nodding `±23.44°`
- *   toward/away from the viewer.
+ *   - **June Solstice** (`90°`): North Pole / Arctic tilts `+23.44°` toward the viewer (Northern Summer;
+ *     Antarctica hidden in polar night).
+ *   - **December Solstice** (`270°`): South Pole / Antarctica tilts `+23.44°` toward the viewer (Southern
+ *     Summer; Arctic hidden in polar night).
+ *   - **March / September Equinoxes** (`0°` / `180°`): Equator centered (`northPoleZ = 0`), spin axis
+ *     tilted `±23.44°` sideways in-plane relative to Ecliptic North.
  */
 @Immutable
 data class EarthGlobeOrientation(
@@ -56,8 +59,8 @@ data class EarthGlobeOrientation(
 ) {
     /**
      * Clockwise screen-plane axial tilt of Earth's North Pole from vertical up (degrees):
-     * `-23.44°` (tilting left toward Sun) at June Solstice, `0°` at Equinoxes,
-     * `+23.44°` (tilting right away from Sun) at December Solstice.
+     * `+23.44°` at March Equinox, `0°` at Solstices (where the axis nods `±23.44°` toward/away
+     * from the Sun/viewer), and `-23.44°` at September Equinox.
      */
     val inPlaneTiltDeg: Double
         get() = Math.toDegrees(atan2(northPoleX, northPoleY))
@@ -83,9 +86,11 @@ fun computeEarthGlobeOrientation(epochMillis: Long): EarthGlobeOrientation {
     val epsRad = Math.toRadians(EARTH_OBLIQUITY_DEG)
     val lamRad = Math.toRadians(solarLonDeg)
     val sinEps = sin(epsRad)
-    val nx = -sinEps * sin(lamRad)
+    // Projection of fixed inertial North Pole (0, sin ε, cos ε) onto the subsolar camera frame
+    // (+Z toward Sun, +Y Ecliptic North, +X right-handed = +Y × +Z):
+    val nx = sinEps * cos(lamRad)
     val ny = cos(epsRad)
-    val nz = sinEps * cos(lamRad)
+    val nz = sinEps * sin(lamRad)
 
     return EarthGlobeOrientation(
         centralLongitudeDeg = centralLonDeg,

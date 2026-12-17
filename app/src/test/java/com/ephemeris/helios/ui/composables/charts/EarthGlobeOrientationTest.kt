@@ -40,11 +40,11 @@ class EarthGlobeOrientationTest {
 
     @Test
     fun seasonalAxialTilt_tracksSolsticesAndEquinoxesAccurately() {
-        // 2026 seasons (UTC):
-        // March Equinox: Mar 20, 14:46 UTC -> solarLon ~ 0° (upright in-plane, North Pole nods +23.44° toward viewer)
-        // June Solstice: Jun 21, 08:24 UTC -> solarLon ~ 90° (North Pole leans -23.44° left toward Sun)
-        // Sept Equinox:  Sep 23, 00:05 UTC -> solarLon ~ 180° (upright in-plane, North Pole nods -23.44° away)
-        // Dec Solstice:  Dec 21, 20:50 UTC -> solarLon ~ 270° (North Pole leans +23.44° right away from Sun)
+        // 2026 seasons (UTC) in the Sun-facing (subsolar / DSCOVR EPIC) frame:
+        // March Equinox: Mar 20, 14:46 UTC -> solarLon ~ 0°   (equator centered, North Pole leans +23.44° right)
+        // June Solstice: Jun 21, 08:24 UTC -> solarLon ~ 90°  (North Pole / Arctic nods +23.44° toward viewer)
+        // Sept Equinox:  Sep 23, 00:05 UTC -> solarLon ~ 180° (equator centered, North Pole leans -23.44° left)
+        // Dec Solstice:  Dec 21, 20:50 UTC -> solarLon ~ 270° (South Pole / Antarctica nods +23.44° toward viewer)
         val marchEq = computeEarthGlobeOrientation(ZonedDateTime.of(2026, 3, 20, 14, 46, 0, 0, ZoneOffset.UTC))
         val juneSol = computeEarthGlobeOrientation(ZonedDateTime.of(2026, 6, 21, 8, 24, 0, 0, ZoneOffset.UTC))
         val septEq = computeEarthGlobeOrientation(ZonedDateTime.of(2026, 9, 23, 0, 5, 0, 0, ZoneOffset.UTC))
@@ -60,20 +60,20 @@ class EarthGlobeOrientationTest {
             assertEquals(1.0, len, 1e-9)
         }
 
-        // March Equinox: upright left/right, nodding toward viewer (+Z)
-        assertEquals(0.0, marchEq.inPlaneTiltDeg, 0.25)
-        assertTrue("March Equinox North Pole should nod toward viewer", marchEq.northPoleZ > 0.39)
+        // March Equinox: equator centered (nz ≈ 0), leaning +23.44° CW
+        assertEquals(EARTH_OBLIQUITY_DEG, marchEq.inPlaneTiltDeg, 0.25)
+        assertEquals(0.0, marchEq.northPoleZ, 0.01)
 
-        // June Solstice: leaning ~23.44° LEFT toward Sun (-X, negative clockwise tilt)
-        assertEquals(-EARTH_OBLIQUITY_DEG, juneSol.inPlaneTiltDeg, 0.25)
-        assertEquals(0.0, juneSol.northPoleZ, 0.01)
+        // June Solstice: upright left/right, North Pole / Arctic tilted toward Sun/viewer (+Z)
+        assertEquals(0.0, juneSol.inPlaneTiltDeg, 0.25)
+        assertTrue("June Solstice North Pole should tilt toward Sun/viewer", juneSol.northPoleZ > 0.39)
 
-        // September Equinox: upright left/right, nodding away from viewer (-Z)
-        assertEquals(0.0, septEq.inPlaneTiltDeg, 0.25)
-        assertTrue("September Equinox North Pole should nod away from viewer", septEq.northPoleZ < -0.39)
+        // September Equinox: equator centered (nz ≈ 0), leaning -23.44° CCW
+        assertEquals(-EARTH_OBLIQUITY_DEG, septEq.inPlaneTiltDeg, 0.25)
+        assertEquals(0.0, septEq.northPoleZ, 0.01)
 
-        // December Solstice: leaning ~23.44° RIGHT away from Sun (+X, positive clockwise tilt)
-        assertEquals(EARTH_OBLIQUITY_DEG, decSol.inPlaneTiltDeg, 0.25)
-        assertEquals(0.0, decSol.northPoleZ, 0.01)
+        // December Solstice: upright left/right, South Pole / Antarctica tilted toward Sun/viewer (-Z)
+        assertEquals(0.0, decSol.inPlaneTiltDeg, 0.25)
+        assertTrue("December Solstice South Pole / Antarctica should tilt toward Sun/viewer", decSol.northPoleZ < -0.39)
     }
 }
