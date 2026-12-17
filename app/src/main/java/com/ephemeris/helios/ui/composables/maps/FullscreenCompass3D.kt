@@ -407,7 +407,7 @@ internal fun FullscreenCompass3D(
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        manualYawDeg = Compass3DMath.normalizeDegrees(manualYawDeg - dragAmount.x * 0.38f)
+                        manualYawDeg = Compass3DMath.normalizeDegrees(manualYawDeg + dragAmount.x * 0.38f)
                         manualPitchDeg = (manualPitchDeg + dragAmount.y * 0.36f).coerceIn(
                             Compass3DMath.MIN_CAMERA_PITCH_DEG,
                             Compass3DMath.MAX_CAMERA_PITCH_DEG,
@@ -609,13 +609,12 @@ internal fun FullscreenCompass3D(
                         val azRight = Compass3DMath.normalizeDegrees(Math.toDegrees(atan2(pRight.x.toDouble(), pRight.y.toDouble())))
                         val azLeft = Compass3DMath.normalizeDegrees(Math.toDegrees(atan2(pLeft.x.toDouble(), pLeft.y.toDouble())))
 
-                        // Close along front horizon arc (clockwise via yaw+180°) when above horizon,
-                        // or back horizon arc (counter-clockwise via yaw) when viewing from below.
-                        val sweepDeg = if (activePitchDeg >= 0f) {
-                            Compass3DMath.normalizeDegrees(azLeft - azRight)
-                        } else {
-                            -Compass3DMath.normalizeDegrees(azRight - azLeft)
-                        }
+                        // Always close along the front horizon arc (via yaw+180°):
+                        // - Looking from above (pitch >= 0°), this arc is the lower edge of the ground disk,
+                        //   so the tint fills only the exposed lower-hemisphere crescent below the horizon.
+                        // - Looking from below (pitch < 0°), this arc is the upper edge of the ground disk,
+                        //   so the tint spans the entire lower-hemisphere dome smoothly all the way to -90°.
+                        val sweepDeg = Compass3DMath.normalizeDegrees(azLeft - azRight)
                         val horizonSteps = 48
                         for (i in 1..horizonSteps) {
                             val az = Compass3DMath.normalizeDegrees(azRight + sweepDeg * (i.toDouble() / horizonSteps))
@@ -701,9 +700,9 @@ internal fun FullscreenCompass3D(
                 drawLine(baseGrid.copy(alpha = 0.25f * dimScale), Offset(pNadir.x - nCrossPx, pNadir.y), Offset(pNadir.x + nCrossPx, pNadir.y), 1.dp.toPx())
                 drawLine(baseGrid.copy(alpha = 0.25f * dimScale), Offset(pNadir.x, pNadir.y - nCrossPx), Offset(pNadir.x, pNadir.y + nCrossPx), 1.dp.toPx())
 
-                // Dotted Sun & Moon below-horizon orbits
-                val belowStrokePx = (if (inFront) 2.5.dp else 2.0.dp).toPx()
-                val belowAlpha = if (inFront) 0.78f else 0.48f
+                // Dotted Sun & Moon below-horizon orbits (always dimmed, even when viewing from below)
+                val belowStrokePx = 2.0.dp.toPx()
+                val belowAlpha = 0.48f
                 moonTrajectory?.belowSegments?.forEach { seg ->
                     draw3DPolyline(seg, colors.moonPath.copy(alpha = belowAlpha), belowStrokePx, belowOrbitDotEffect)
                 }
@@ -1053,8 +1052,7 @@ internal fun FullscreenCompass3D(
                 glowColor: Color,
                 drawer: DrawScope.(Float, Boolean) -> Unit,
             ) {
-                val baseDp = if (isAbove) 25.dp else 13.dp
-                val iconSizePx = (baseDp.toPx() * proj.scale.coerceIn(0.78f, 1.25f))
+                val iconSizePx = 25.dp.toPx() * proj.scale.coerceIn(0.78f, 1.25f)
                 if (isAbove) {
                     drawCircle(
                         brush = Brush.radialGradient(
