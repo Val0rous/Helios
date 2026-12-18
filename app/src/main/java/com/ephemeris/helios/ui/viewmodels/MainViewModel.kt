@@ -21,6 +21,7 @@ import com.ephemeris.helios.utils.datastore.SettingsDataStore
 import com.ephemeris.helios.utils.datastore.TimeFormatPreference
 import com.ephemeris.helios.utils.datastore.TrajectoryCenterMode
 import com.ephemeris.helios.utils.location.Coordinates
+import com.ephemeris.helios.utils.location.SavedLocation
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -42,6 +43,7 @@ class MainViewModel(
     val exposureBarState: StateFlow<ExposureTimerBarState> = exposureSessionRepository.barState
 
     val coordinates: StateFlow<Coordinates?> = locationRepository.coordinates
+    val savedLocations: StateFlow<List<SavedLocation>> = locationRepository.savedLocations
     val isDataStoreLoaded: StateFlow<Boolean> = locationRepository.isLoaded
     val locationStatus: StateFlow<LocationStatus> = locationRepository.locationStatus
     val isContinuousGPSTrackingEnabled: StateFlow<Boolean> = locationRepository.isContinuousTrackingEnabled
@@ -70,6 +72,14 @@ class MainViewModel(
         fetchAltitude: Boolean = !isFromGPS,
     ) {
         locationRepository.saveCoordinates(coordinates, isFromGPS, fetchAltitude)
+    }
+
+    fun saveCurrentLocationToList() {
+        locationRepository.saveCurrentLocationToList()
+    }
+
+    fun removeSavedLocation(id: String) {
+        locationRepository.removeSavedLocation(id)
     }
 
     fun toggleCoordinateFormat() {

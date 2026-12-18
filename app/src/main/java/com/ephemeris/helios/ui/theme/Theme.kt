@@ -275,7 +275,8 @@ private fun buildCustomColorScheme(
         vividMetricColor(sunYellowSeed)
     }
     val elapsedMoon = darkAdaptedColor(moonSilverSeed, darkTone = 78.0, darkChroma = 14.0) {
-        moonWaveScheme.primaryContainer
+        val hct = Hct.fromInt(moonSilverSeed.toArgb())
+        Color(Hct.from(hct.hue, 12.0, 56.0).toInt())
     }
     val elapsedNight = neutralScheme.outlineVariant
     val elapsedOther = neutralScheme.outlineVariant

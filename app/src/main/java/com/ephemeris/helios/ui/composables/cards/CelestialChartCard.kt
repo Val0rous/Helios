@@ -64,8 +64,8 @@ fun CelestialChartCard(
                 bottomEnd = bottomCornerRadius,
             ),
         )
-    // Concentric with the 32.dp (16.dp pill radius) outer buttons in ChartControlBar
-    val controlOuterInset = (topCornerRadius - 16.dp).coerceAtLeast(8.dp)
+    // Consistent 12.dp outer inset across all chart cards (concentric with CardCornerRadius 28.dp and 32.dp pill buttons)
+    val controlOuterInset = (CardCornerRadius - 16.dp).coerceAtLeast(8.dp)
 
     Card(
         modifier = modifier

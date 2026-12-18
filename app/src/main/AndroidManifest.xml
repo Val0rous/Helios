@@ -50,6 +50,11 @@
             android:exported="false"
             android:theme="@style/Theme.Helios" />
 
+        <activity
+            android:name=".SavedLocationsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Helios" />
+
         <service
             android:name=".service.ExposureTimerService"
             android:exported="false"

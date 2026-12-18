@@ -102,6 +102,10 @@ class MainActivity : ComponentActivity() {
             val coroutineScope = rememberCoroutineScope()
 
             val coordinates by vm.coordinates.collectAsStateWithLifecycle()
+            val savedLocations by vm.savedLocations.collectAsStateWithLifecycle()
+            val matchedSavedLocation = remember(coordinates, savedLocations) {
+                coordinates?.let { c -> savedLocations.firstOrNull { it.matchesCoordinates(c) } }
+            }
             val isDataStoreLoaded by vm.isDataStoreLoaded.collectAsStateWithLifecycle()
             val locationStatus by vm.locationStatus.collectAsStateWithLifecycle()
             val isTracking by vm.isContinuousGPSTrackingEnabled.collectAsStateWithLifecycle()
@@ -197,6 +201,14 @@ class MainActivity : ComponentActivity() {
                                                 startContinuousTracking(10000L)
                                             } else {
                                                 stopTracking()
+                                            }
+                                        },
+                                        isCurrentLocationSaved = matchedSavedLocation != null,
+                                        onToggleSaveCurrentLocation = {
+                                            if (matchedSavedLocation != null) {
+                                                vm.removeSavedLocation(matchedSavedLocation.id)
+                                            } else {
+                                                vm.saveCurrentLocationToList()
                                             }
                                         },
                                         atmosphericConditions = atmosphericConditions,

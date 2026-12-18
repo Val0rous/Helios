@@ -184,9 +184,12 @@ fun DailyChart(
     val dayFill = fills.dayBackground
     val elapsedDayFill = when (primaryStrokeChartType) {
         Charts.Sun.Daily.Elevation -> fills.elapsedDay
+        Charts.Moon.Daily.Elevation -> fills.elapsedMoon
         else -> fills.elapsedOther
     }
+    val elapsedMoonFill = fills.elapsedMoon
     val elapsedNightFill = fills.elapsedNight
+    val moonBelowHorizonFill = fills.nightBackground
 
     val context = LocalContext.current
     val textMeasurer = rememberTextMeasurer(cacheSize = 32)
@@ -597,6 +600,16 @@ fun DailyChart(
                             canvasHeight = params.height,
                         )
 
+                        if (chartType == Charts.Moon.Daily.Elevation) {
+                            clipRect(top = zeroYPixel) {
+                                drawRect(
+                                    color = moonBelowHorizonFill,
+                                    topLeft = Offset(0f, zeroYPixel),
+                                    size = Size(params.width, (params.height - zeroYPixel).coerceAtLeast(0f)),
+                                )
+                            }
+                        }
+
                         clipRect(right = currentXPx) {
                             clipRect(bottom = zeroYPixel) {
                                 drawPath(path = primaryFillPath, color = elapsedDayFill)
@@ -608,9 +621,19 @@ fun DailyChart(
                     }
 
                     if (secondaryFillPath != null) {
+                        val secondaryAboveElapsedFill = if (secondaryChartType == Charts.Moon.Daily.Elevation) {
+                            elapsedMoonFill
+                        } else {
+                            elapsedNightFill
+                        }
                         clipPath(secondaryFillPath) {
                             clipRect(right = secondaryXPx) {
-                                drawPath(path = secondaryFillPath, color = elapsedNightFill)
+                                clipRect(bottom = zeroYPixel) {
+                                    drawPath(path = secondaryFillPath, color = secondaryAboveElapsedFill)
+                                }
+                                clipRect(top = zeroYPixel) {
+                                    drawPath(path = secondaryFillPath, color = elapsedNightFill)
+                                }
                             }
                         }
                     }
@@ -861,7 +884,6 @@ fun DailyChart(
                         currentYPx = secondaryYPx,
                         zeroYPixel = zeroYPixel,
                         chartType = secondaryIconChartType,
-                        coordinates = coordinates,
                         drawChartIcon = eclipseSecondaryDrawer,
                         iconScale = iconScale,
                     )
@@ -875,7 +897,6 @@ fun DailyChart(
                     currentYPx = currentYPx,
                     zeroYPixel = zeroYPixel,
                     chartType = primaryIconChartType,
-                    coordinates = coordinates,
                     drawChartIcon = eclipsePrimaryDrawer,
                     iconScale = iconScale,
                 )

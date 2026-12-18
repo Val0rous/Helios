@@ -70,17 +70,45 @@ class NativeGeocodingEngine(context: Context) {
     }
 
     // ========================================================================
-    // FEATURE 2: FORWARD GEOCODING (Search Bar -> Coordinates)
+    // FEATURE 2: FORWARD GEOCODING (Search Bar -> Coordinates / Place Results)
     // ========================================================================
     suspend fun getCoordinates(query: String): Pair<Double, Double>? = withContext(Dispatchers.IO) {
-        // No cache needed here, just fetch directly
-        val addressList = fetchFromLocationNameAPI(query)
-
-        // Extract the latitude and longitude into a Kotlin Pair
+        val addressList = fetchFromLocationNameAPI(query, maxResults = 1)
         return@withContext addressList?.firstOrNull()?.let {
             Pair(it.latitude, it.longitude)
         }
     }
+
+    suspend fun searchPlaces(query: String, maxResults: Int = 6): List<PlaceSearchResult> =
+        withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            if (trimmed.length < 2) return@withContext emptyList()
+
+            val addressList = fetchFromLocationNameAPI(trimmed, maxResults = maxResults)
+                ?: return@withContext emptyList()
+
+            addressList.mapNotNull { address ->
+                if (!address.hasLatitude() || !address.hasLongitude()) return@mapNotNull null
+                val primary = address.locality
+                    ?: address.featureName?.takeIf { it.isNotBlank() && it != address.postalCode }
+                    ?: address.subAdminArea
+                    ?: address.adminArea
+                    ?: address.countryName
+                    ?: return@mapNotNull null
+
+                val secondaryParts = listOfNotNull(
+                    address.adminArea?.takeIf { it.isNotBlank() && !it.equals(primary, ignoreCase = true) },
+                    address.countryName?.takeIf { it.isNotBlank() && !it.equals(primary, ignoreCase = true) },
+                ).distinct()
+
+                PlaceSearchResult(
+                    displayName = primary,
+                    secondaryText = secondaryParts.joinToString(", ").takeIf { it.isNotBlank() },
+                    latitude = address.latitude,
+                    longitude = address.longitude,
+                )
+            }.distinctBy { "${it.displayName}|${it.secondaryText}" }
+        }
 
     // ========================================================================
     // OS COMPATIBILITY WRAPPERS
@@ -115,11 +143,11 @@ class NativeGeocodingEngine(context: Context) {
         }
 
     @Suppress("DEPRECATION")
-    private suspend fun fetchFromLocationNameAPI(query: String): List<Address>? =
+    private suspend fun fetchFromLocationNameAPI(query: String, maxResults: Int = 1): List<Address>? =
         suspendCancellableCoroutine { continuation ->
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    geocoder.getFromLocationName(query, 1, object : Geocoder.GeocodeListener {
+                    geocoder.getFromLocationName(query, maxResults, object : Geocoder.GeocodeListener {
                         override fun onGeocode(addresses: MutableList<Address>) {
                             if (continuation.isActive) continuation.resume(addresses)
                         }
@@ -129,9 +157,8 @@ class NativeGeocodingEngine(context: Context) {
                         }
                     })
                 } else {
-                    // Android 12 and below (Must use the deprecated synchronous method)
                     if (continuation.isActive) {
-                        continuation.resume(geocoder.getFromLocationName(query, 1))
+                        continuation.resume(geocoder.getFromLocationName(query, maxResults))
                     }
                 }
             } catch (e: Exception) {

@@ -168,6 +168,8 @@ fun Maps(
             sunPhase = sun.phase,
             moonPhaseName = moon.phase,
             moonPhase = moonPhase,
+            sunHorizonAltitude = ui.coordinates.sunApparentHorizonAlt,
+            moonHorizonAltitude = ui.coordinates.moonApparentHorizonAlt,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .onSizeChanged { size ->

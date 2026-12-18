@@ -22,7 +22,6 @@ import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.theme.ChartAlphas
 import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.utils.Charts
-import com.ephemeris.helios.utils.location.Coordinates
 import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 
@@ -131,25 +130,54 @@ fun rememberChartIconDrawer(
 }
 
 
+/**
+ * Base icon box size (dp) for Sun and Moon inside daily charts.
+ * Because [drawSunIcon] and [drawMoonPhaseIcon] use `outerRadiusRatio = 10f / 24f`,
+ * a `19f.dp` box produces a ~`15.8.dp` disc diameter — matching the naked-eye planets
+ * (`15.0–17.4.dp` discs) in Space's multi-body chart.
+ */
+private const val CHART_ICON_SIZE_DP = 19f
+
 fun DrawScope.paintIcon(
     currentXPx: Float,
     currentY: Float,
     currentYPx: Float,
     zeroYPixel: Float,
     chartType: Charts,
-    coordinates: Coordinates?,
     drawChartIcon: DrawScope.(Float, Boolean) -> Unit,
     iconScale: Float = 1f,
 ) {
     val className = chartType.javaClass.simpleName
-    val isUp = when {
-        className.contains("Elevation") || className.contains("Trajectory") -> {
-            when (chartType) {
-                is Charts.Sun -> currentY >= coordinates!!.sunApparentHorizonAlt.toFloat()
-                is Charts.Moon -> currentY >= coordinates!!.moonApparentHorizonAlt.toFloat()
-                else -> currentY >= 0f
+    val isElevationOrTrajectory = className.contains("Elevation") || className.contains("Trajectory")
+
+    if (isElevationOrTrajectory) {
+        // Keep identical size whether above, crossing, or below the horizon.
+        // Drawn above the chart horizon line (`zeroYPixel`): split right across `zeroYPixel`
+        // so the above-horizon portion uses the full-brightness layer and the below-horizon
+        // portion uses the dimmed layer, showing live visible-disk transition.
+        val iconSize = (CHART_ICON_SIZE_DP * iconScale).dp.toPx()
+        val left = currentXPx - iconSize / 2f
+        val top = currentYPx - iconSize / 2f
+        val bottom = top + iconSize
+
+        if (top < zeroYPixel) {
+            clipRect(bottom = zeroYPixel) {
+                translate(left = left, top = top) {
+                    drawChartIcon(iconSize, false)
+                }
             }
         }
+        if (bottom > zeroYPixel) {
+            clipRect(top = zeroYPixel) {
+                translate(left = left, top = top) {
+                    drawChartIcon(iconSize, true)
+                }
+            }
+        }
+        return
+    }
+
+    val isUp = when {
         // Protect the boolean checks against NaN! (Night metrics are 0f or NaN)
         className.contains("UvIntensity") -> currentY.isFinite() && currentY >= 0.01f
         className.contains("Shadows") -> currentY.isFinite() && currentY > 0f
@@ -159,12 +187,12 @@ fun DrawScope.paintIcon(
     }
 
     if (isUp) {
-        val iconSize = (24f * iconScale).dp.toPx()
+        val iconSize = (CHART_ICON_SIZE_DP * iconScale).dp.toPx()
 
         clipRect(bottom = (zeroYPixel - 2f)) {
             translate(
-                left = currentXPx - iconSize / 2,
-                top = currentYPx - iconSize / 2
+                left = currentXPx - iconSize / 2f,
+                top = currentYPx - iconSize / 2f,
             ) {
                 drawChartIcon(iconSize, false)
             }
@@ -172,8 +200,8 @@ fun DrawScope.paintIcon(
     } else {
         val iconSize = (12f * iconScale).dp.toPx()
         translate(
-            left = currentXPx - iconSize / 2,
-            top = currentYPx - iconSize / 2
+            left = currentXPx - iconSize / 2f,
+            top = currentYPx - iconSize / 2f,
         ) {
             drawChartIcon(iconSize, true)
         }

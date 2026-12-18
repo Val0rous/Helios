@@ -63,7 +63,9 @@ import com.ephemeris.helios.ui.theme.CardCornerRadius
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.utils.Charts
+import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.RiseSetEvent
+import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.formatDecimalHours
 import com.ephemeris.helios.utils.formatDirection
@@ -194,8 +196,13 @@ fun ChartTelemetryRow(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     border: BorderStroke? = null,
     shadowElevation: Dp = 0.dp,
+    horizonAltitude: Double = when (body) {
+        CelestialBodyTelemetry.SUN -> SolarEphemeris.ALT_SUNRISE_SUNSET
+        CelestialBodyTelemetry.MOON -> LunarEphemeris.ALT_MOONRISE_MOONSET
+    },
 ) {
     val t = collapseFraction.coerceIn(0f, 1f)
+    val isBelowHorizon = !altitude.isNaN() && altitude < horizonAltitude
     val locale = LocalLocale.current.platformLocale
     val customColors = LocalCustomColors.current
     val colorScheme = MaterialTheme.colorScheme
@@ -329,7 +336,7 @@ fun ChartTelemetryRow(
                                 modifier = Modifier
                                     .size(sunIconSize)
                                     .drawBehind {
-                                        sunIconDrawer(size.minDimension, false)
+                                        sunIconDrawer(size.minDimension, isBelowHorizon)
                                     },
                             )
                         }
@@ -337,6 +344,7 @@ fun ChartTelemetryRow(
                             MoonPhaseIcon(
                                 phase = moonPhase,
                                 size = moonIconSize,
+                                isDimmed = isBelowHorizon,
                             )
                         }
                     }

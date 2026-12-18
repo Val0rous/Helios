@@ -10,6 +10,8 @@ import com.ephemeris.helios.utils.location.AltitudeCorrector
 import com.ephemeris.helios.utils.location.Coordinates
 import com.ephemeris.helios.utils.location.MapboxElevationEngine
 import com.ephemeris.helios.utils.location.NativeGeocodingEngine
+import com.ephemeris.helios.utils.location.PlaceSearchResult
+import com.ephemeris.helios.utils.location.SavedLocation
 import com.ephemeris.helios.utils.network.TimeApiClient
 import com.ephemeris.helios.utils.round
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +33,7 @@ import java.time.ZoneOffset
 import kotlin.math.roundToInt
 
 /**
- * Single source of truth for observer coordinates, DataStore persistence,
+ * Single source of truth for observer coordinates, saved locations DataStore persistence,
  * geocoding/timezone/elevation enrichment, and incoming GPS hardware fixes.
  */
 class LocationRepository(
@@ -63,6 +65,13 @@ class LocationRepository(
             scope = scope,
             started = SharingStarted.Eagerly,
             initialValue = null,
+        )
+
+    val savedLocations: StateFlow<List<SavedLocation>> = locationDataStore.savedLocationsFlow
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList(),
         )
 
     private val _locationStatus = MutableStateFlow(LocationStatus.DISABLED)
@@ -131,60 +140,173 @@ class LocationRepository(
         // Cancel any slower in-flight lookup so stale manual/map results can never overwrite a newer GPS fix
         saveJob?.cancel()
         saveJob = scope.launch {
-            val finalCoords = coroutineScope {
-                val nameDeferred = async {
-                    newCoordinates.locationName ?: run {
-                        val loc = Location("").apply {
-                            latitude = newCoordinates.latitude
-                            longitude = newCoordinates.longitude
-                        }
-                        geocodingEngine.getStreetAddress(loc) ?: "Unknown location"
-                    }
-                }
-
-                val timezoneDeferred = async {
-                    newCoordinates.timezoneId ?: run {
-                        val fetched = try {
-                            TimeApiClient.getTimezoneForCoordinates(
-                                newCoordinates.latitude,
-                                newCoordinates.longitude,
-                            )?.timezone
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            null
-                        }
-                        fetched ?: if (isFromGPS) {
-                            // Offline GPS fix: device's own timezone is authoritative
-                            ZoneId.systemDefault().id
-                        } else {
-                            // Offline manual location: solar-meridian UTC offset fallback
-                            val offsetHours = (newCoordinates.longitude / 15.0).roundToInt().coerceIn(-12, 14)
-                            ZoneOffset.ofHours(offsetHours).id
-                        }
-                    }
-                }
-
-                val altitudeDeferred = async {
-                    if (fetchAltitude) {
-                        val mapboxToken = mapboxTokenRepository.ensureValidToken().orEmpty()
-                        MapboxElevationEngine.getElevation(
-                            lat = newCoordinates.latitude,
-                            lon = newCoordinates.longitude,
-                            accessToken = mapboxToken,
-                        ).round(1) ?: newCoordinates.altitude
-                    } else {
-                        newCoordinates.altitude
-                    }
-                }
-
-                newCoordinates.copy(
-                    locationName = nameDeferred.await(),
-                    timezoneId = timezoneDeferred.await(),
-                    altitude = altitudeDeferred.await(),
-                )
-            }
-
+            val finalCoords = enrichCoordinates(
+                coordinates = newCoordinates,
+                isFromGPS = isFromGPS,
+                fetchAltitude = fetchAltitude,
+            )
             locationDataStore.saveCoordinates(finalCoords)
         }
+    }
+
+    fun saveCurrentLocationToList(customName: String? = null) {
+        val current = coordinates.value ?: return
+        saveCoordinatesToList(
+            target = current,
+            customName = customName,
+            fetchAltitude = false,
+        )
+    }
+
+    fun saveCoordinatesToList(
+        target: Coordinates,
+        customName: String? = null,
+        fetchAltitude: Boolean = false,
+    ) {
+        scope.launch {
+            val enriched = enrichCoordinates(
+                coordinates = target.copy(
+                    locationName = customName?.trim()?.takeIf { it.isNotEmpty() } ?: target.locationName,
+                ),
+                isFromGPS = false,
+                fetchAltitude = fetchAltitude,
+            )
+            locationDataStore.addOrUpdateSavedLocation(
+                SavedLocation(
+                    name = enriched.locationName ?: "Saved Location",
+                    latitude = enriched.latitude,
+                    longitude = enriched.longitude,
+                    altitude = enriched.altitude,
+                    timezoneId = enriched.timezoneId,
+                ),
+            )
+        }
+    }
+
+    fun removeSavedLocation(id: String) {
+        scope.launch {
+            locationDataStore.removeSavedLocation(id)
+        }
+    }
+
+    fun restoreSavedLocation(location: SavedLocation, index: Int? = null) {
+        scope.launch {
+            locationDataStore.restoreSavedLocation(location, index)
+        }
+    }
+
+    fun renameSavedLocation(id: String, newName: String) {
+        scope.launch {
+            locationDataStore.renameSavedLocation(id, newName)
+        }
+    }
+
+    fun selectSavedLocation(location: SavedLocation) {
+        if (_isContinuousTrackingEnabled.value) {
+            locationService.stopLocationTracking()
+            setContinuousTracking(false)
+        }
+        saveCoordinates(
+            newCoordinates = location.toCoordinates(),
+            isFromGPS = false,
+            fetchAltitude = false,
+        )
+    }
+
+    suspend fun searchPlaces(query: String): List<PlaceSearchResult> =
+        geocodingEngine.searchPlaces(query)
+
+    fun addSearchedPlace(
+        place: PlaceSearchResult,
+        selectImmediately: Boolean = false,
+    ) {
+        scope.launch {
+            val fullName = listOfNotNull(place.displayName, place.secondaryText)
+                .joinToString(", ")
+                .ifBlank { place.displayName }
+            val enriched = enrichCoordinates(
+                coordinates = Coordinates(
+                    latitude = place.latitude,
+                    longitude = place.longitude,
+                    altitude = 0.0,
+                    locationName = fullName,
+                ),
+                isFromGPS = false,
+                fetchAltitude = true,
+            )
+            val saved = SavedLocation(
+                name = enriched.locationName ?: fullName,
+                latitude = enriched.latitude,
+                longitude = enriched.longitude,
+                altitude = enriched.altitude,
+                timezoneId = enriched.timezoneId,
+            )
+            locationDataStore.addOrUpdateSavedLocation(saved)
+            if (selectImmediately) {
+                if (_isContinuousTrackingEnabled.value) {
+                    locationService.stopLocationTracking()
+                    setContinuousTracking(false)
+                }
+                _locationStatus.value = LocationStatus.DISABLED
+                locationDataStore.saveCoordinates(enriched)
+            }
+        }
+    }
+
+    private suspend fun enrichCoordinates(
+        coordinates: Coordinates,
+        isFromGPS: Boolean,
+        fetchAltitude: Boolean,
+    ): Coordinates = coroutineScope {
+        val nameDeferred = async {
+            coordinates.locationName ?: run {
+                val loc = Location("").apply {
+                    latitude = coordinates.latitude
+                    longitude = coordinates.longitude
+                }
+                geocodingEngine.getStreetAddress(loc) ?: "Unknown location"
+            }
+        }
+
+        val timezoneDeferred = async {
+            coordinates.timezoneId ?: run {
+                val fetched = try {
+                    TimeApiClient.getTimezoneForCoordinates(
+                        coordinates.latitude,
+                        coordinates.longitude,
+                    )?.timezone
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    null
+                }
+                fetched ?: if (isFromGPS) {
+                    // Offline GPS fix: device's own timezone is authoritative
+                    ZoneId.systemDefault().id
+                } else {
+                    // Offline manual location: solar-meridian UTC offset fallback
+                    val offsetHours = (coordinates.longitude / 15.0).roundToInt().coerceIn(-12, 14)
+                    ZoneOffset.ofHours(offsetHours).id
+                }
+            }
+        }
+
+        val altitudeDeferred = async {
+            if (fetchAltitude) {
+                val mapboxToken = mapboxTokenRepository.ensureValidToken().orEmpty()
+                MapboxElevationEngine.getElevation(
+                    lat = coordinates.latitude,
+                    lon = coordinates.longitude,
+                    accessToken = mapboxToken,
+                ).round(1) ?: coordinates.altitude
+            } else {
+                coordinates.altitude
+            }
+        }
+
+        coordinates.copy(
+            locationName = nameDeferred.await(),
+            timezoneId = timezoneDeferred.await(),
+            altitude = altitudeDeferred.await(),
+        )
     }
 }

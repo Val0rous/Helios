@@ -207,6 +207,7 @@ fun DailyComboPathCard(
             altitude = currentSunAltitude,
             azimuth = currentSunAzimuth,
             phase = sunPhase,
+            horizonAltitude = coordinates.sunApparentHorizonAlt,
             shape = RoundedCornerShape(5.dp),
         )
         ChartTelemetryRow(
@@ -215,6 +216,7 @@ fun DailyComboPathCard(
             azimuth = currentMoonAzimuth,
             phase = moonPhase,
             moonPhase = moonPhaseAppearance,
+            horizonAltitude = coordinates.moonApparentHorizonAlt,
             shape = RoundedCornerShape(5.dp),
         )
         ComboDurationStrip(

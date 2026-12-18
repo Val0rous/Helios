@@ -29,10 +29,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Domain
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
@@ -55,6 +58,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -472,29 +476,36 @@ internal fun WeatherBottomSheetContent(
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
         ) {
+            // Standalone Live Weather expressive toggle + separated active summary (mirrors Location sheet's Continuous Tracking)
+            LiveWeatherSettingsCard(
+                useLiveWeather = useLiveWeather,
+                onUseLiveWeatherChange = onUseLiveWeatherChange,
+                weatherState = weatherState,
+                isLiveWeatherApplied = effectiveLiveApplied,
+                isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
+                isAutoUpdateEnabled = isAutoUpdateEnabled,
+                currentTime = currentTime,
+                activeLiveSlot = activeLiveSlot,
+                resolvedUnits = resolvedUnits,
+                onRefreshWeather = onRefreshWeather,
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             // Connected M3 cards matching LocationBottomSheet
             Column(
                 verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                // Card 0: Live Current Weather (WeatherAPI)
-                LiveWeatherSettingsCard(
-                    useLiveWeather = useLiveWeather,
-                    onUseLiveWeatherChange = onUseLiveWeatherChange,
-                    weatherState = weatherState,
-                    isLiveWeatherApplied = effectiveLiveApplied,
-                    isLiveWeatherPausedByTimeMachine = isLiveWeatherPausedByTimeMachine,
-                    isAutoUpdateEnabled = isAutoUpdateEnabled,
-                    currentTime = currentTime,
-                    activeLiveSlot = activeLiveSlot,
-                    resolvedUnits = resolvedUnits,
-                    onRefreshWeather = onRefreshWeather,
-                )
-
             // Card 1: Cloud Cover Slider + Quick Presets
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(5.dp),
+                shape = RoundedCornerShape(
+                    topStart = 18.dp,
+                    topEnd = 18.dp,
+                    bottomStart = 5.dp,
+                    bottomEnd = 5.dp,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -1266,13 +1277,14 @@ private fun AdvancedAtmosphereCard(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MarkerSlider(
+internal fun MarkerSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     valueRange: ClosedFloatingPointRange<Float>,
     markerValue: Float,
     modifier: Modifier = Modifier,
+    steps: Int = 0,
     markerAlpha: Float = 0.9f,
 ) {
     val clampedValue = value.coerceIn(valueRange.start, valueRange.endInclusive)
@@ -1281,10 +1293,10 @@ private fun MarkerSlider(
     val markerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = markerAlpha)
     val markerHaloColor = MaterialTheme.colorScheme.surfaceContainerHigh
 
-    val sliderState = remember(valueRange) {
+    val sliderState = remember(valueRange, steps) {
         SliderState(
             value = clampedValue,
-            steps = 0,
+            steps = steps,
             trackRange = valueRange,
         )
     }
@@ -1351,24 +1363,62 @@ private fun LiveWeatherSettingsCard(
     val snapshot = weatherState.snapshotOrNull
     val isMissingKey = weatherState is WeatherState.MissingApiKey
     val isLoading = weatherState is WeatherState.Loading
+    val isChecked = useLiveWeather && !isMissingKey
+    val showActiveDetails = isLiveWeatherPausedByTimeMachine ||
+        (useLiveWeather && (snapshot != null || isLoading || weatherState is WeatherState.Error))
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(
-            topStart = 18.dp,
-            topEnd = 18.dp,
-            bottomStart = 5.dp,
-            bottomEnd = 5.dp,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
+    val toggleSurfaceColor by animateColorAsState(
+        targetValue = if (isChecked) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        label = "liveWeatherSurfaceColor",
+    )
+    val toggleContentColor by animateColorAsState(
+        targetValue = if (isChecked) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        label = "liveWeatherContentColor",
+    )
+    val toggleSubtitleColor by animateColorAsState(
+        targetValue = if (isChecked) {
+            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f)
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        label = "liveWeatherSubtitleColor",
+    )
+    val toggleIconTint by animateColorAsState(
+        targetValue = if (isChecked) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        label = "liveWeatherIconTint",
+    )
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Standalone Expressive Toggle Pill (matches Continuous Tracking in LocationBottomSheet)
+        Surface(
+            color = toggleSurfaceColor,
+            shape = RoundedCornerShape(28.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .clip(RoundedCornerShape(28.dp)),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = isChecked,
+                        enabled = !isMissingKey,
+                        onValueChange = onUseLiveWeatherChange,
+                        role = Role.Switch,
+                    )
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -1379,16 +1429,16 @@ private fun LiveWeatherSettingsCard(
                     Icon(
                         painter = painterResource(id = R.drawable.ic_partly_cloudy_day),
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
+                        tint = toggleIconTint,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Live Weather (WeatherAPI)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = toggleContentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = when {
@@ -1399,180 +1449,227 @@ private fun LiveWeatherSettingsCard(
                                 else -> "Pull today's live weather & hourly conditions"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = toggleSubtitleColor,
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
+                val switchIcon: @Composable () -> Unit = if (isChecked) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(SwitchDefaults.IconSize),
+                        )
+                    }
+                } else {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(SwitchDefaults.IconSize),
+                        )
+                    }
+                }
                 Switch(
-                    checked = useLiveWeather && !isMissingKey,
-                    onCheckedChange = onUseLiveWeatherChange,
+                    checked = isChecked,
+                    onCheckedChange = null,
                     enabled = !isMissingKey,
+                    thumbContent = switchIcon,
                 )
             }
+        }
 
-            if (isLiveWeatherPausedByTimeMachine) {
+        // Separated active Live Weather details card
+        AnimatedVisibility(
+            visible = showActiveDetails,
+            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "TimeMachine on another date — live weather applies to today only. Return to today or reset to Now.",
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
-            } else if (useLiveWeather && snapshot != null) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f),
+                when {
+                    isLiveWeatherPausedByTimeMachine -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            val previewCode = activeLiveSlot?.conditionCode ?: snapshot.current.conditionCode
-                            val previewIsDay = activeLiveSlot?.isDay ?: snapshot.current.isDay
-                            val previewCloud = activeLiveSlot?.cloudCoverPercent ?: snapshot.current.cloudCoverPercent
-                            val previewText = activeLiveSlot?.conditionText ?: snapshot.current.conditionText
-                            val previewHumidity = activeLiveSlot?.humidityPercent ?: snapshot.current.humidityPercent
-                            val previewUv = activeLiveSlot?.uv ?: snapshot.current.uv
-                            val previewTemp = if (resolvedUnits.useFahrenheit) {
-                                (activeLiveSlot?.tempF ?: snapshot.current.tempF).roundToInt()
-                            } else {
-                                (activeLiveSlot?.tempC ?: snapshot.current.tempC).roundToInt()
-                            }
-                            val iconRes = WeatherApiClient.iconResForCondition(
-                                conditionCode = previewCode,
-                                isDay = previewIsDay,
-                                cloudCoverPercent = previewCloud,
-                            )
-                            Icon(
-                                painter = painterResource(id = iconRes),
-                                contentDescription = previewText,
-                                tint = Color.Unspecified,
-                                modifier = Modifier.size(32.dp),
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                val timePrefix = if (activeLiveSlot != null && !isAutoUpdateEnabled) {
-                                    "${currentTime.format(DateTimeFormatter.ofPattern("HH:mm"))} · "
-                                } else {
-                                    ""
-                                }
-                                Text(
-                                    text = "$timePrefix$previewTemp${resolvedUnits.tempShortLabel} · $previewText",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontFamily = GoogleSansFlexRounded,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "Clouds $previewCloud% · Humidity $previewHumidity% · UV ${"%.1f".format(previewUv)}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = GoogleSansFlexRounded,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier
-                                    .padding(horizontal = 8.dp)
-                                    .size(18.dp),
-                            )
-                        } else {
-                            IconButton(
-                                onClick = onRefreshWeather,
-                                modifier = Modifier.size(32.dp),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh live weather",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = null,
                                     modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "TimeMachine on another date — live weather applies to today only. Return to today or reset to Now.",
+                                    style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                         }
                     }
-                }
-            } else if (useLiveWeather && isLoading) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = "Fetching live conditions from WeatherAPI…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else if (useLiveWeather && weatherState is WeatherState.Error) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = weatherState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClick = onRefreshWeather),
-                    ) {
-                        Text(
-                            text = "Retry",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
+
+                    useLiveWeather && snapshot != null -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    val previewCode = activeLiveSlot?.conditionCode ?: snapshot.current.conditionCode
+                                    val previewIsDay = activeLiveSlot?.isDay ?: snapshot.current.isDay
+                                    val previewCloud = activeLiveSlot?.cloudCoverPercent ?: snapshot.current.cloudCoverPercent
+                                    val previewText = activeLiveSlot?.conditionText ?: snapshot.current.conditionText
+                                    val previewHumidity = activeLiveSlot?.humidityPercent ?: snapshot.current.humidityPercent
+                                    val previewUv = activeLiveSlot?.uv ?: snapshot.current.uv
+                                    val previewTemp = if (resolvedUnits.useFahrenheit) {
+                                        (activeLiveSlot?.tempF ?: snapshot.current.tempF).roundToInt()
+                                    } else {
+                                        (activeLiveSlot?.tempC ?: snapshot.current.tempC).roundToInt()
+                                    }
+                                    val iconRes = WeatherApiClient.iconResForCondition(
+                                        conditionCode = previewCode,
+                                        isDay = previewIsDay,
+                                        cloudCoverPercent = previewCloud,
+                                    )
+                                    Icon(
+                                        painter = painterResource(id = iconRes),
+                                        contentDescription = previewText,
+                                        tint = Color.Unspecified,
+                                        modifier = Modifier.size(34.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        val timePrefix = if (activeLiveSlot != null && !isAutoUpdateEnabled) {
+                                            "${currentTime.format(DateTimeFormatter.ofPattern("HH:mm"))} · "
+                                        } else {
+                                            ""
+                                        }
+                                        Text(
+                                            text = "$timePrefix$previewTemp${resolvedUnits.tempShortLabel} · $previewText",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = GoogleSansFlexRounded,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "Clouds $previewCloud% · Humidity $previewHumidity% · UV ${"%.1f".format(previewUv)}",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = GoogleSansFlexRounded,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier
+                                            .padding(horizontal = 8.dp)
+                                            .size(18.dp),
+                                    )
+                                } else {
+                                    IconButton(
+                                        onClick = onRefreshWeather,
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Refresh live weather",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    useLiveWeather && isLoading -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            ) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "Fetching live conditions from WeatherAPI…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    useLiveWeather && weatherState is WeatherState.Error -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = weatherState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable(role = Role.Button, onClick = onRefreshWeather),
+                                ) {
+                                    Text(
+                                        text = "Retry",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

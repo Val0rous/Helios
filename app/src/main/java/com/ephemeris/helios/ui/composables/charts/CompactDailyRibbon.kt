@@ -38,7 +38,7 @@ fun CompactDailyRibbon(
     val colorScheme = MaterialTheme.colorScheme
     val fills = colors.fills
     val isSun = chartType is Charts.Sun
-    val elapsedDayFill = if (isSun) fills.elapsedDay else fills.elapsedOther
+    val elapsedDayFill = if (isSun) fills.elapsedDay else fills.elapsedMoon
     val elapsedNightFill = fills.elapsedNight
     val markerColor = if (isSun) colors.sunPath else colors.moonPath
 
@@ -70,7 +70,7 @@ fun CompactDailyRibbon(
                 else -> coordinates?.moonApparentHorizonAlt?.toFloat() ?: 0f
             }
 
-            // Below-horizon vertical bands (Sun has night + astro/nautical/civil twilight; Moon stays surfaceVariant)
+            // Below-horizon vertical bands (Sun has night + astro/nautical/civil twilight; Moon uses sun night fill)
             val belowHorizonBands: List<HorizontalColorBand> = if (isSun) {
                 buildHorizontalColorBands(
                     xValues = timeXValues,
@@ -87,7 +87,14 @@ fun CompactDailyRibbon(
                     }
                 }
             } else {
-                emptyList()
+                buildHorizontalColorBands(
+                    xValues = timeXValues,
+                    yValues = elevationYValues,
+                    sortedThresholdsAsc = floatArrayOf(horizonAlt),
+                    mapX = ::mapX,
+                ) { y ->
+                    if (y < horizonAlt) fills.nightBackground else Color.Transparent
+                }
             }
 
             // Above-horizon intervals (daylight for Sun, above-horizon arc for Moon)

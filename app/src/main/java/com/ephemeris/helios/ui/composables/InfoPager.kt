@@ -96,6 +96,8 @@ fun InfoPager(
     sunPhase: String = "",
     moonPhaseName: String = "",
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
+    sunHorizonAltitude: Double = SolarEphemeris.ALT_SUNRISE_SUNSET,
+    moonHorizonAltitude: Double = LunarEphemeris.ALT_MOONRISE_MOONSET,
     initialPage: Int = 0,
 ) {
     val pagerState = rememberPagerState(initialPage = initialPage) { 2 }
@@ -123,6 +125,7 @@ fun InfoPager(
                         culminationTime = sunEvents.solarNoon,
                         culminationAltitude = sunEvents.solarNoonAltitude,
                         durationHours = sunEvents.dayLength,
+                        horizonAltitude = sunHorizonAltitude,
                         modifier = Modifier.padding(top = 6.dp, bottom = 5.dp),
                     )
                 }
@@ -138,6 +141,7 @@ fun InfoPager(
                         culminationTime = moonEvents.culmination,
                         culminationAltitude = moonEvents.culminationAltitude,
                         durationHours = moonEvents.moonDuration,
+                        horizonAltitude = moonHorizonAltitude,
                         modifier = Modifier.padding(top = 6.dp, bottom = 5.dp),
                     )
                 }
@@ -166,6 +170,10 @@ private fun MapBodyTelemetryCard(
     modifier: Modifier = Modifier,
     isUpAllDay: Boolean = false,
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
+    horizonAltitude: Double = when (body) {
+        CelestialBodyTelemetry.SUN -> SolarEphemeris.ALT_SUNRISE_SUNSET
+        CelestialBodyTelemetry.MOON -> LunarEphemeris.ALT_MOONRISE_MOONSET
+    },
 ) {
     val containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     val containerBorder = BorderStroke(
@@ -197,6 +205,7 @@ private fun MapBodyTelemetryCard(
                     azimuth = azimuth,
                     phase = phase,
                     moonPhase = moonPhase,
+                    horizonAltitude = horizonAltitude,
                     shape = RoundedCornerShape(0.dp),
                     containerColor = Color.Transparent,
                     drawBottomDivider = false,

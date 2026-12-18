@@ -10,18 +10,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -35,7 +36,7 @@ import com.ephemeris.helios.utils.calc.ChartTimeframe
 
 @Composable
 private fun chartControlLabelStyle() = MaterialTheme.typography.labelLarge.copy(
-    fontSize = 13.sp,
+    fontSize = 12.5.sp,
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -92,29 +93,53 @@ fun ChartControlBar(
             }
         }
 
-        // Center: sin / lin projection toggle matching exact typography & pill silhouette
-        OutlinedToggleButton(
-            checked = isApparentElevation,
-            onCheckedChange = onApparentElevationChange,
-            shapes = ToggleButtonShapes(
-                shape = CircleShape,
-                pressedShape = CircleShape,
-                checkedShape = CircleShape,
-            ),
-            border = buttonBorder,
-            colors = buttonColors,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            modifier = Modifier
-                .height(32.dp)
-                .widthIn(min = 46.dp),
-        ) {
-            Text(
-                text = if (isApparentElevation) "sin" else "lin",
-                style = labelStyle,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false,
-            )
+        // Center: sin / lin projection segmented buttons.
+        // Disable Material's 48.dp horizontal minimum interactive padding on these narrow
+        // segments so `ConnectedSpaceBetween` (2.dp) stays tight and doesn't crowd 360.dp phones.
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedToggleButton(
+                    checked = isApparentElevation,
+                    onCheckedChange = { if (it) onApparentElevationChange(true) },
+                    shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                    border = buttonBorder,
+                    colors = buttonColors,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .widthIn(min = 34.dp),
+                ) {
+                    Text(
+                        text = "sin",
+                        style = labelStyle,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                OutlinedToggleButton(
+                    checked = !isApparentElevation,
+                    onCheckedChange = { if (it) onApparentElevationChange(false) },
+                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                    border = buttonBorder,
+                    colors = buttonColors,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .widthIn(min = 34.dp),
+                ) {
+                    Text(
+                        text = "lin",
+                        style = labelStyle,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
         }
 
         // Right: Single bordered tonal timeframe toggle (Day -> Month -> Year)
@@ -125,10 +150,10 @@ fun ChartControlBar(
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ),
             border = buttonBorder,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
             modifier = Modifier
                 .height(32.dp)
-                .widthIn(min = 62.dp),
+                .widthIn(min = 54.dp),
         ) {
             Text(
                 text = selectedTimeframe.label,
@@ -149,7 +174,7 @@ fun ChartSelectorChip(
     onSelectedChartTypeChange: (Charts) -> Unit,
     shapes: ToggleButtonShapes,
 ) {
-    val iconModifier = Modifier.size(16.dp)
+    val iconModifier = Modifier.size(15.dp)
     OutlinedToggleButton(
         checked = isSelected,
         onCheckedChange = { onSelectedChartTypeChange(chartType) },
@@ -159,7 +184,7 @@ fun ChartSelectorChip(
             checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
             checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         ),
-        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
         modifier = Modifier.height(32.dp),
     ) {
         Icon(
@@ -167,7 +192,7 @@ fun ChartSelectorChip(
             contentDescription = null,
             modifier = iconModifier,
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(3.dp))
         Text(
             text = stringResource(chartType.label),
             style = chartControlLabelStyle(),

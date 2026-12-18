@@ -33,6 +33,7 @@ fun Photo(
             currentAzimuth = ui.sun.azimuth,
             body = CelestialBodyTelemetry.SUN,
             phase = ui.sun.phase,
+            horizonAltitude = ui.coordinates.sunApparentHorizonAlt,
         )
 
         LazyColumn(

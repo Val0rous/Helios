@@ -1,5 +1,6 @@
 package com.ephemeris.helios.ui.composables
 
+import android.content.Intent
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -49,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
@@ -59,6 +61,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ephemeris.helios.R
+import com.ephemeris.helios.SavedLocationsActivity
 import com.ephemeris.helios.data.WeatherApiClient
 import com.ephemeris.helios.data.WeatherCurrent
 import com.ephemeris.helios.data.WeatherState
@@ -92,6 +95,9 @@ fun TopBar(
     onLocationClick: () -> Unit,
     isTracking: Boolean,
     onToggleTracking: (Boolean) -> Unit,
+    isCurrentLocationSaved: Boolean = false,
+    onToggleSaveCurrentLocation: () -> Unit = {},
+    onOpenLocationList: (() -> Unit)? = null,
     atmosphericConditions: AtmosphericConditions = AtmosphericConditions.DEFAULT,
     effectiveAtmosphericConditions: AtmosphericConditions = atmosphericConditions,
     onAtmosphericConditionsChange: (AtmosphericConditions) -> Unit = {},
@@ -112,6 +118,7 @@ fun TopBar(
 ) {
     var showBottomSheet by remember { mutableStateOf(false) }
     var showWeatherSheet by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val locale = LocalLocale.current.platformLocale
 
     val isThinking = locationStatus == LocationStatus.SEARCHING || isTracking
@@ -271,6 +278,13 @@ fun TopBar(
             onShowBottomSheetChange = { showBottomSheet = it },
             isTracking = isTracking,
             onToggleTracking = onToggleTracking,
+            locationStatus = locationStatus,
+            onGetCurrentLocation = onLocationClick,
+            isCurrentLocationSaved = isCurrentLocationSaved,
+            onToggleSaveCurrentLocation = onToggleSaveCurrentLocation,
+            onOpenLocationList = onOpenLocationList ?: {
+                context.startActivity(Intent(context, SavedLocationsActivity::class.java))
+            },
             resolvedUnits = resolvedUnits,
         )
     }

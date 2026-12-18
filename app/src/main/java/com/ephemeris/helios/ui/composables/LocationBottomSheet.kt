@@ -6,9 +6,10 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -29,15 +29,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BookmarkAdded
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -47,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -68,6 +74,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -76,6 +84,7 @@ import com.ephemeris.helios.ui.composables.cards.MapCard
 import com.ephemeris.helios.ui.composables.entries.MetricModePill
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.HeliosTheme
+import com.ephemeris.helios.utils.LocationStatus
 import com.ephemeris.helios.utils.datastore.CoordinateFormat
 import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.dmsToDecimal
@@ -106,9 +115,14 @@ fun LocationBottomSheet(
     onShowBottomSheetChange: (Boolean) -> Unit,
     isTracking: Boolean,
     onToggleTracking: (Boolean) -> Unit,
+    locationStatus: LocationStatus = LocationStatus.DISABLED,
+    onGetCurrentLocation: () -> Unit = {},
+    isCurrentLocationSaved: Boolean = false,
+    onToggleSaveCurrentLocation: () -> Unit = {},
+    onOpenLocationList: () -> Unit = {},
     resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
 ) {
-    var isEditing by remember { mutableStateOf(false) }
+    var showEditCoordinatesDialog by remember { mutableStateOf(false) }
     var showTimezoneDialog by remember { mutableStateOf(false) }
 
     if (showBottomSheet) {
@@ -118,11 +132,8 @@ fun LocationBottomSheet(
         ModalBottomSheet(
             onDismissRequest = {
                 onShowBottomSheetChange(false)
-                isEditing = false // Reset edit state when closed
             },
             sheetState = sheetState,
-            // Disable ModalBottomSheet's built-in predictive-back scaling handler;
-            // handle back cleanly below (Edit -> Details, or Details -> hide sheet).
             properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         ) {
             val navigationState = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
@@ -130,14 +141,9 @@ fun LocationBottomSheet(
                 state = navigationState,
                 isBackEnabled = true,
                 onBackCompleted = {
-                    if (isEditing) {
-                        isEditing = false
-                    } else {
-                        scope.launch { sheetState.hide() }.invokeOnCompletion {
-                            if (!sheetState.isVisible) {
-                                onShowBottomSheetChange(false)
-                                isEditing = false
-                            }
+                    scope.launch { sheetState.hide() }.invokeOnCompletion {
+                        if (!sheetState.isVisible) {
+                            onShowBottomSheetChange(false)
                         }
                     }
                 },
@@ -148,50 +154,44 @@ fun LocationBottomSheet(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 12.dp)
-                    .padding(bottom = 28.dp), // Extra padding for system navigation bar
+                    .padding(bottom = 28.dp),
             ) {
-                AnimatedContent(
-                    targetState = isEditing,
-                    transitionSpec = {
-                        // Smooth slide-and-fade transition
-                        (fadeIn(animationSpec = tween(220, delayMillis = 90)) + slideInVertically(
-                            initialOffsetY = { 90 }
-                        ))
-                            .togetherWith(fadeOut(animationSpec = tween(90)))
-                            .using(SizeTransform(clip = false))
+                LocationDetailsContent(
+                    currentTime = currentTime,
+                    coordinates = coordinates,
+                    isTracking = isTracking,
+                    onToggleTracking = onToggleTracking,
+                    locationStatus = locationStatus,
+                    onGetCurrentLocation = onGetCurrentLocation,
+                    isCurrentLocationSaved = isCurrentLocationSaved,
+                    onToggleSaveCurrentLocation = onToggleSaveCurrentLocation,
+                    coordinateFormat = coordinateFormat,
+                    onToggleCoordinateFormat = onToggleCoordinateFormat,
+                    isCustomTimezone = !customTimezoneId.isNullOrBlank(),
+                    onTimeZoneClick = { showTimezoneDialog = true },
+                    onOpenLocationList = {
+                        onShowBottomSheetChange(false)
+                        onOpenLocationList()
                     },
-                    label = "EditViewTransition",
-                ) { targetIsEditing ->
-                    if (targetIsEditing) {
-                        EditCoordinatesContent(
-                            coordinates = coordinates,
-                            coordinateFormat = coordinateFormat,
-                            onToggleCoordinateFormat = onToggleCoordinateFormat,
-                            onBack = { isEditing = false },
-                            onSave = { newCoords, autoElevation ->
-                                onSaveCoordinates(newCoords, false, autoElevation)
-                                isEditing = false
-                            },
-                            resolvedUnits = resolvedUnits,
-                        )
-                    } else {
-                        LocationDetailsContent(
-                            currentTime = currentTime,
-                            coordinates = coordinates,
-                            isTracking = isTracking,
-                            onToggleTracking = onToggleTracking,
-                            coordinateFormat = coordinateFormat,
-                            onToggleCoordinateFormat = onToggleCoordinateFormat,
-                            isCustomTimezone = !customTimezoneId.isNullOrBlank(),
-                            onTimeZoneClick = { showTimezoneDialog = true },
-                            onOpenLocationList = {},
-                            onEditCoordinates = { isEditing = true },
-                            resolvedUnits = resolvedUnits,
-                        )
-                    }
-                }
+                    onEditCoordinates = { showEditCoordinatesDialog = true },
+                    resolvedUnits = resolvedUnits,
+                )
             }
         }
+    }
+
+    if (showEditCoordinatesDialog) {
+        EditCoordinatesDialog(
+            coordinates = coordinates,
+            coordinateFormat = coordinateFormat,
+            onToggleCoordinateFormat = onToggleCoordinateFormat,
+            onDismiss = { showEditCoordinatesDialog = false },
+            onSave = { newCoords, autoElevation ->
+                onSaveCoordinates(newCoords, false, autoElevation)
+                showEditCoordinatesDialog = false
+            },
+            resolvedUnits = resolvedUnits,
+        )
     }
 
     if (showTimezoneDialog) {
@@ -229,13 +229,57 @@ private fun parseDmsInput(
 }
 
 @Composable
+fun EditCoordinatesDialog(
+    coordinates: Coordinates,
+    coordinateFormat: CoordinateFormat,
+    onToggleCoordinateFormat: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (Coordinates, Boolean) -> Unit,
+    resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
+    title: String = "Edit Coordinates",
+    confirmLabel: String = "Save",
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+        ) {
+            EditCoordinatesContent(
+                coordinates = coordinates,
+                coordinateFormat = coordinateFormat,
+                onToggleCoordinateFormat = onToggleCoordinateFormat,
+                onCancel = onDismiss,
+                onSave = onSave,
+                resolvedUnits = resolvedUnits,
+                title = title,
+                confirmLabel = confirmLabel,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
+            )
+        }
+    }
+}
+
+@Composable
 internal fun EditCoordinatesContent(
     coordinates: Coordinates,
     coordinateFormat: CoordinateFormat,
     onToggleCoordinateFormat: () -> Unit,
-    onBack: () -> Unit,
+    onCancel: () -> Unit,
     onSave: (Coordinates, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
     resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
+    title: String = "Edit Coordinates",
+    confirmLabel: String = "Save",
 ) {
     val initialLatDms = remember(coordinates) { coordinates.latitude.toDmsCoordinate(secondsDecimals = 2) }
     val initialLonDms = remember(coordinates) { coordinates.longitude.toDmsCoordinate(secondsDecimals = 2) }
@@ -310,29 +354,14 @@ internal fun EditCoordinatesContent(
 
     val signedDecimalRegex = remember { Regex("^-?[0-9]*\\.?[0-9]*$") }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        // Header with Back button beside title + persisted Decimal / DMS pill switch
+    Column(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            FilledTonalIconButton(
-                onClick = onBack,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                modifier = Modifier.size(38.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
             Text(
-                text = "Edit Coordinates",
+                text = title,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -348,7 +377,7 @@ internal fun EditCoordinatesContent(
             )
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         val numericInputStyle = MaterialTheme.typography.bodyLarge.copy(
             fontFamily = GoogleSansFlexRounded,
@@ -450,18 +479,27 @@ internal fun EditCoordinatesContent(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        Button(
-            onClick = {
-                val altExplicitlyEdited = altInput.isNotBlank() && altInput != initialAltText
-                onSave(
-                    Coordinates(resolvedLat!!, resolvedLon!!, altMeters ?: coordinates.altitude),
-                    !altExplicitlyEdited,
-                )
-            },
-            enabled = isSaveEnabled,
+        Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Save")
+            TextButton(onClick = onCancel) {
+                Text("Cancel")
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    val altExplicitlyEdited = altInput.isNotBlank() && altInput != initialAltText
+                    onSave(
+                        Coordinates(resolvedLat!!, resolvedLon!!, altMeters ?: coordinates.altitude),
+                        !altExplicitlyEdited,
+                    )
+                },
+                enabled = isSaveEnabled,
+            ) {
+                Text(confirmLabel)
+            }
         }
     }
 }
@@ -633,6 +671,10 @@ internal fun LocationDetailsContent(
     coordinates: Coordinates,
     isTracking: Boolean,
     onToggleTracking: (Boolean) -> Unit,
+    locationStatus: LocationStatus = LocationStatus.DISABLED,
+    onGetCurrentLocation: () -> Unit = {},
+    isCurrentLocationSaved: Boolean = false,
+    onToggleSaveCurrentLocation: () -> Unit = {},
     coordinateFormat: CoordinateFormat,
     onToggleCoordinateFormat: () -> Unit,
     isCustomTimezone: Boolean,
@@ -671,7 +713,9 @@ internal fun LocationDetailsContent(
         Surface(
             color = surfaceColor,
             shape = RoundedCornerShape(28.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp)),
         ) {
             Row(
                 modifier = Modifier
@@ -724,6 +768,75 @@ internal fun LocationDetailsContent(
             }
         }
 
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // One-time GPS fix action row directly below Continuous Tracking
+        val isSearchingGps = locationStatus == LocationStatus.SEARCHING
+        val oneTimeShape = RoundedCornerShape(20.dp)
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = oneTimeShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(oneTimeShape)
+                .clickable(
+                    enabled = !isSearchingGps,
+                    role = Role.Button,
+                    onClick = onGetCurrentLocation,
+                ),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (isSearchingGps) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_location_searching),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isSearchingGps) "Getting Current Location…" else "Get Current Location",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (isTracking) {
+                                "Force a fresh GPS fix now"
+                            } else {
+                                "Update once using device GPS"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
@@ -740,7 +853,7 @@ internal fun LocationDetailsContent(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Connected Detail Tiles
+        // Connected Detail Tiles (Coordinates + Altitude merged in Tile 1; Time Zone in Tile 2)
         val detailLabelStyle = MaterialTheme.typography.labelLarge
         val detailValueStyle = MaterialTheme.typography.titleMedium.copy(
             fontFamily = GoogleSansFlexRounded,
@@ -752,7 +865,7 @@ internal fun LocationDetailsContent(
             verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            // Tile 1: Coordinates (Latitude + Longitude with Decimal / DMS tonal switch)
+            // Tile 1: Coordinates (Latitude, Longitude & Altitude) with Format pill + Edit pencil
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(
@@ -788,12 +901,38 @@ internal fun LocationDetailsContent(
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
-                        MetricModePill(
-                            label = coordinateFormat.label,
-                            onClick = onToggleCoordinateFormat,
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            MetricModePill(
+                                label = coordinateFormat.label,
+                                onClick = onToggleCoordinateFormat,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.24f),
+                                ),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button, onClick = onEditCoordinates),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit coordinates",
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -864,45 +1003,42 @@ internal fun LocationDetailsContent(
                             }
                         }
                     }
-                }
-            }
 
-            // Tile 2: Altitude
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(5.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_altitude),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_altitude),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Altitude",
+                                style = detailLabelStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Text(
-                            text = "Altitude",
-                            style = detailLabelStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "${resolvedUnits.metersToAltitude(coordinates.altitude).printRounded(decimals = 1)} ${resolvedUnits.altitudeShortLabel}",
+                            style = detailValueStyle,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                    Text(
-                        text = "${resolvedUnits.metersToAltitude(coordinates.altitude).printRounded(decimals = 1)} ${resolvedUnits.altitudeShortLabel}",
-                        style = detailValueStyle,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
                 }
             }
 
-            // Tile 3: Time Zone
+            // Tile 2: Time Zone
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(
@@ -1026,13 +1162,52 @@ internal fun LocationDetailsContent(
                 onClick = onOpenLocationList,
                 modifier = Modifier.weight(1f),
             ) {
-                Text("Location List")
+                Icon(
+                    imageVector = Icons.Rounded.Bookmarks,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Location List",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Button(
-                onClick = onEditCoordinates,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Edit Coordinates")
+            if (isCurrentLocationSaved) {
+                FilledTonalButton(
+                    onClick = onToggleSaveCurrentLocation,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BookmarkAdded,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Saved",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onToggleSaveCurrentLocation,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BookmarkAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Save Location",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -1049,6 +1224,7 @@ private fun LocationDetailsRomePreview() {
                     coordinates = Coordinates(41.902782, 12.496366, 37.0, "Rome"),
                     isTracking = false,
                     onToggleTracking = {},
+                    isCurrentLocationSaved = false,
                     coordinateFormat = CoordinateFormat.DECIMAL,
                     onToggleCoordinateFormat = {},
                     isCustomTimezone = false,
@@ -1084,6 +1260,7 @@ private fun LocationDetailsArgentinaDmsPreview() {
                     coordinates = Coordinates(-34.603722, -58.381592, 25.0, "Buenos Aires"),
                     isTracking = true,
                     onToggleTracking = {},
+                    isCurrentLocationSaved = true,
                     coordinateFormat = CoordinateFormat.DMS,
                     onToggleCoordinateFormat = {},
                     isCustomTimezone = true,
@@ -1112,16 +1289,18 @@ private fun LocationDetailsArgentinaDmsPreview() {
 @Composable
 private fun EditCoordinatesDecimalPreview() {
     HeliosTheme {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Box(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
-                EditCoordinatesContent(
-                    coordinates = Coordinates(41.902782, 12.496366, 37.0, "Rome"),
-                    coordinateFormat = CoordinateFormat.DECIMAL,
-                    onToggleCoordinateFormat = {},
-                    onBack = {},
-                    onSave = { _, _ -> },
-                )
-            }
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            EditCoordinatesContent(
+                coordinates = Coordinates(41.902782, 12.496366, 37.0, "Rome"),
+                coordinateFormat = CoordinateFormat.DECIMAL,
+                onToggleCoordinateFormat = {},
+                onCancel = {},
+                onSave = { _, _ -> },
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
+            )
         }
     }
 }
@@ -1130,16 +1309,18 @@ private fun EditCoordinatesDecimalPreview() {
 @Composable
 private fun EditCoordinatesDmsPreview() {
     HeliosTheme(darkTheme = true) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Box(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
-                EditCoordinatesContent(
-                    coordinates = Coordinates(-34.603722, -58.381592, 25.0, "Buenos Aires"),
-                    coordinateFormat = CoordinateFormat.DMS,
-                    onToggleCoordinateFormat = {},
-                    onBack = {},
-                    onSave = { _, _ -> },
-                )
-            }
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            EditCoordinatesContent(
+                coordinates = Coordinates(-34.603722, -58.381592, 25.0, "Buenos Aires"),
+                coordinateFormat = CoordinateFormat.DMS,
+                onToggleCoordinateFormat = {},
+                onCancel = {},
+                onSave = { _, _ -> },
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
+            )
         }
     }
 }

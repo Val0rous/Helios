@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -38,8 +37,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,39 +70,42 @@ import com.ephemeris.helios.utils.datastore.TimeFormatPreference
 import com.ephemeris.helios.utils.datastore.TrajectoryCenterMode
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
-private data class ThresholdPreset(
-    val value: Double,
-    val label: String,
-)
+private val GOLDEN_UPPER_RANGE = 6.0f..12.0f
+private val PINK_LOWER_MAG_RANGE = 3.0f..4.5f
+private val BLUE_LOWER_MAG_RANGE = 6.0f..8.0f
+private val ALPENGLOW_RANGE = 2.0f..3.5f
 
-private val GOLDEN_UPPER_PRESETS = listOf(
-    ThresholdPreset(6.0, "Strict"),
-    ThresholdPreset(8.5, "Classic"),
-    ThresholdPreset(10.5, "Default"),
-    ThresholdPreset(12.0, "Generous"),
-)
+private fun goldenHourUpperLabel(value: Double): String = when {
+    value <= (7.0 + 1e-4) -> "Strict"
+    value <= (9.0 + 1e-4) -> "Classic"
+    value <= (10.0 + 1e-4) -> "Balanced"
+    abs(value - LightPhasePreferences().goldenHourUpper) < 0.05 -> "Default"
+    else -> "Generous"
+}
 
-private val PINK_LOWER_PRESETS = listOf(
-    ThresholdPreset(-3.0, "Strict"),
-    ThresholdPreset(-3.5, "Default"),
-    ThresholdPreset(-4.0, "Generous"),
-    ThresholdPreset(-4.5, "Wide"),
-)
+private fun pinkHourLowerLabel(value: Double): String = when {
+    value >= (-3.0 - 1e-4) -> "Strict"
+    abs(value - LightPhasePreferences().pinkHourLower) < 0.05 -> "Default"
+    value >= (-4.0 - 1e-4) -> "Generous"
+    else -> "Wide"
+}
 
-private val BLUE_LOWER_PRESETS = listOf(
-    ThresholdPreset(-6.0, "Strict"),
-    ThresholdPreset(-6.5, "Default"),
-    ThresholdPreset(-7.5, "Generous"),
-    ThresholdPreset(-8.0, "Extended"),
-)
+private fun blueHourLowerLabel(value: Double): String = when {
+    value >= (-6.0 - 1e-4) -> "Strict"
+    abs(value - LightPhasePreferences().blueHourLower) < 0.05 -> "Default"
+    value >= (-7.0 - 1e-4) -> "Generous"
+    value >= (-7.5 - 1e-4) -> "Wide"
+    else -> "Extended"
+}
 
-private val ALPENGLOW_PRESETS = listOf(
-    ThresholdPreset(2.0, "Strict"),
-    ThresholdPreset(2.5, "Default"),
-    ThresholdPreset(3.0, "Generous"),
-    ThresholdPreset(3.5, "Extended"),
-)
+private fun alpenglowLabel(value: Double): String = when {
+    value <= (2.0 + 1e-4) -> "Strict"
+    abs(value - LightPhasePreferences().alpenglowUpper) < 0.05 -> "Default"
+    value <= (3.0 + 1e-4) -> "Generous"
+    else -> "Extended"
+}
 
 private val BlueHourBandColor = Color(0xFF2858B8)
 private val PinkHourBandColor = Color(0xFFD65A92)
@@ -588,10 +593,13 @@ internal fun SettingsBottomSheetContent(
         }
 
         // Section 3: Photography Light Phases
+        var draftLightPrefs by remember(settings.lightPhasePreferences) {
+            mutableStateOf(settings.lightPhasePreferences)
+        }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SettingsSectionHeader(
                 title = "Photography Light Thresholds",
-                trailing = if (settings.lightPhasePreferences != defaultLightPrefs) "Custom" else "Default",
+                trailing = if (draftLightPrefs != defaultLightPrefs) "Custom" else "Default",
             )
 
             Surface(
@@ -605,54 +613,72 @@ internal fun SettingsBottomSheetContent(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    val prefs = settings.lightPhasePreferences
-
                     // Visual live band bar + Pink/Blue interaction indicator
-                    LightPhaseBandPreview(prefs = prefs)
+                    LightPhaseBandPreview(prefs = draftLightPrefs)
 
-                    ThresholdPresetRow(
+                    ThresholdSliderRow(
                         title = "Golden Hour Upper",
                         subtitle = "Warm directional sunlight ceiling (0° to ceiling)",
-                        presets = GOLDEN_UPPER_PRESETS,
-                        selectedValue = prefs.goldenHourUpper,
+                        value = draftLightPrefs.goldenHourUpper,
+                        defaultValue = defaultLightPrefs.goldenHourUpper,
+                        sliderRange = GOLDEN_UPPER_RANGE,
+                        labelForValue = ::goldenHourUpperLabel,
                         formatDegree = { "+${formatDeg(it)}°" },
-                        onSelect = { v ->
-                            onSetLightPhasePreferences(prefs.copy(goldenHourUpper = v))
+                        onValueChange = { v ->
+                            draftLightPrefs = draftLightPrefs.copy(goldenHourUpper = v)
+                        },
+                        onValueChangeFinished = {
+                            onSetLightPhasePreferences(draftLightPrefs)
                         },
                     )
 
-                    ThresholdPresetRow(
+                    ThresholdSliderRow(
                         title = "Pink Hour Lower",
                         subtitle = "Belt of Venus band (0° down to lower bound — Blue Hour begins right below)",
-                        presets = PINK_LOWER_PRESETS,
-                        selectedValue = prefs.pinkHourLower,
+                        value = draftLightPrefs.pinkHourLower,
+                        defaultValue = defaultLightPrefs.pinkHourLower,
+                        sliderRange = PINK_LOWER_MAG_RANGE,
+                        inverted = true,
+                        labelForValue = ::pinkHourLowerLabel,
                         formatDegree = { "${formatDeg(it)}°" },
-                        onSelect = { v ->
-                            onSetLightPhasePreferences(prefs.copy(pinkHourLower = v))
+                        onValueChange = { v ->
+                            draftLightPrefs = draftLightPrefs.copy(pinkHourLower = v)
+                        },
+                        onValueChangeFinished = {
+                            onSetLightPhasePreferences(draftLightPrefs)
                         },
                     )
 
-                    ThresholdPresetRow(
+                    ThresholdSliderRow(
                         title = "Blue Hour Lower",
                         subtitle = "Deep twilight floor (Pink lower down to this bound)",
-                        presets = BLUE_LOWER_PRESETS,
-                        selectedValue = prefs.blueHourLower,
+                        value = draftLightPrefs.blueHourLower,
+                        defaultValue = defaultLightPrefs.blueHourLower,
+                        sliderRange = BLUE_LOWER_MAG_RANGE,
+                        inverted = true,
+                        labelForValue = ::blueHourLowerLabel,
                         formatDegree = { "${formatDeg(it)}°" },
-                        onSelect = { v ->
-                            onSetLightPhasePreferences(prefs.copy(blueHourLower = v))
+                        onValueChange = { v ->
+                            draftLightPrefs = draftLightPrefs.copy(blueHourLower = v)
+                        },
+                        onValueChangeFinished = {
+                            onSetLightPhasePreferences(draftLightPrefs)
                         },
                     )
 
-                    ThresholdPresetRow(
+                    ThresholdSliderRow(
                         title = "Alpenglow Window",
                         subtitle = "Symmetric altitude band around geometric horizon",
-                        presets = ALPENGLOW_PRESETS,
-                        selectedValue = prefs.alpenglowUpper,
+                        value = draftLightPrefs.alpenglowUpper,
+                        defaultValue = defaultLightPrefs.alpenglowUpper,
+                        sliderRange = ALPENGLOW_RANGE,
+                        labelForValue = ::alpenglowLabel,
                         formatDegree = { "±${formatDeg(it)}°" },
-                        onSelect = { v ->
-                            onSetLightPhasePreferences(
-                                prefs.copy(alpenglowUpper = v, alpenglowLower = -v),
-                            )
+                        onValueChange = { v ->
+                            draftLightPrefs = draftLightPrefs.copy(alpenglowUpper = v, alpenglowLower = -v)
+                        },
+                        onValueChangeFinished = {
+                            onSetLightPhasePreferences(draftLightPrefs)
                         },
                     )
 
@@ -948,17 +974,29 @@ private fun SettingsSwitchTile(
 }
 
 @Composable
-private fun ThresholdPresetRow(
+private fun ThresholdSliderRow(
     title: String,
     subtitle: String,
-    presets: List<ThresholdPreset>,
-    selectedValue: Double,
+    value: Double,
+    defaultValue: Double,
+    sliderRange: ClosedFloatingPointRange<Float>,
+    labelForValue: (Double) -> String,
     formatDegree: (Double) -> String,
-    onSelect: (Double) -> Unit,
+    onValueChange: (Double) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    inverted: Boolean = false,
 ) {
-    val activePreset = presets.firstOrNull { abs(selectedValue - it.value) < 0.05 }
+    val sliderPos = (if (inverted) -value else value).toFloat()
+        .coerceIn(sliderRange.start, sliderRange.endInclusive)
+    val defaultPos = (if (inverted) -defaultValue else defaultValue).toFloat()
+        .coerceIn(sliderRange.start, sliderRange.endInclusive)
+    val steps = (((sliderRange.endInclusive - sliderRange.start) / 0.5f).roundToInt() - 1)
+        .coerceAtLeast(0)
+    val startActual = if (inverted) -sliderRange.start.toDouble() else sliderRange.start.toDouble()
+    val endActual = if (inverted) -sliderRange.endInclusive.toDouble() else sliderRange.endInclusive.toDouble()
+    val activeLabel = labelForValue(value)
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -971,8 +1009,7 @@ private fun ThresholdPresetRow(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = activePreset?.let { "${it.label} (${formatDegree(it.value)})" }
-                    ?: formatDegree(selectedValue),
+                text = "$activeLabel (${formatDegree(value)})",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = GoogleSansFlexRounded,
                     fontFeatureSettings = "tnum",
@@ -986,34 +1023,46 @@ private fun ThresholdPresetRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        HeliosSegmentedButtonRow(
-            items = presets,
-            selectedItem = activePreset,
-            onSelect = { onSelect(it.value) },
-            minHeight = 46.dp,
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
-        ) { preset, isSelected ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = formatDegree(preset.value),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = GoogleSansFlexRounded,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Text(
-                    text = preset.label,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    fontWeight = FontWeight.Medium,
-                    color = LocalContentColor.current.copy(alpha = 0.85f),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+        MarkerSlider(
+            value = sliderPos,
+            onValueChange = { raw ->
+                val snappedPos = ((raw * 2f).roundToInt() / 2.0)
+                    .coerceIn(sliderRange.start.toDouble(), sliderRange.endInclusive.toDouble())
+                val mapped = if (inverted) -snappedPos else snappedPos
+                if (abs(mapped - value) > 1e-4) {
+                    onValueChange(mapped)
+                }
+            },
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = sliderRange,
+            markerValue = defaultPos,
+            steps = steps,
+            markerAlpha = 0.85f,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "${labelForValue(startActual)} (${formatDegree(startActual)})",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    fontFamily = GoogleSansFlexRounded,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "${labelForValue(endActual)} (${formatDegree(endActual)})",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    fontFamily = GoogleSansFlexRounded,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

@@ -659,12 +659,17 @@ fun CollapsibleDailyPathScaffold(
                         }
                         .then(tapModifier),
                 ) {
+                    val horizonAlt = when (body) {
+                        CelestialBodyTelemetry.SUN -> coordinates.sunApparentHorizonAlt
+                        CelestialBodyTelemetry.MOON -> coordinates.moonApparentHorizonAlt
+                    }
                     ChartTelemetryRow(
                         body = body,
                         altitude = currentAltitude,
                         azimuth = currentAzimuth,
                         phase = phase,
                         moonPhase = moonPhase,
+                        horizonAltitude = horizonAlt,
                         collapseFraction = rowProgress,
                         drawBottomDivider = false,
                         shape = RoundedCornerShape(
@@ -710,6 +715,10 @@ fun PinnedCompactTelemetryHeader(
     body: CelestialBodyTelemetry = CelestialBodyTelemetry.SUN,
     phase: String = "",
     moonPhase: MoonPhaseAppearance = MoonPhaseAppearance.Full,
+    horizonAltitude: Double = when (body) {
+        CelestialBodyTelemetry.SUN -> SolarEphemeris.ALT_SUNRISE_SUNSET
+        CelestialBodyTelemetry.MOON -> LunarEphemeris.ALT_MOONRISE_MOONSET
+    },
     onClick: (() -> Unit)? = null,
 ) {
     val dividerColor = MaterialTheme.colorScheme.outlineVariant
@@ -745,6 +754,7 @@ fun PinnedCompactTelemetryHeader(
             azimuth = currentAzimuth,
             phase = phase,
             moonPhase = moonPhase,
+            horizonAltitude = horizonAltitude,
             collapseFraction = 1f,
             drawBottomDivider = false,
             shape = RoundedCornerShape(0.dp),
@@ -990,12 +1000,17 @@ fun DailyPathCard(
                 is Charts.Sun -> CelestialBodyTelemetry.SUN
                 else -> CelestialBodyTelemetry.MOON
             }
+            val horizonAlt = when (body) {
+                CelestialBodyTelemetry.SUN -> coordinates.sunApparentHorizonAlt
+                CelestialBodyTelemetry.MOON -> coordinates.moonApparentHorizonAlt
+            }
             ChartTelemetryRow(
                 body = body,
                 altitude = currentAltitude,
                 azimuth = currentAzimuth,
                 phase = phase,
                 moonPhase = moonPhase,
+                horizonAltitude = horizonAlt,
                 shape = RoundedCornerShape(
                     topStart = 5.dp,
                     topEnd = 5.dp,

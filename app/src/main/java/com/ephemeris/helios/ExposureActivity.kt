@@ -88,6 +88,10 @@ class ExposureActivity : ComponentActivity() {
 
         setContent {
             val coordinates by vm.coordinates.collectAsStateWithLifecycle()
+            val savedLocations by vm.savedLocations.collectAsStateWithLifecycle()
+            val matchedSavedLocation = remember(coordinates, savedLocations) {
+                coordinates?.let { c -> savedLocations.firstOrNull { it.matchesCoordinates(c) } }
+            }
             val isDataStoreLoaded by vm.isDataStoreLoaded.collectAsStateWithLifecycle()
             val locationStatus by vm.locationStatus.collectAsStateWithLifecycle()
             val isTracking by vm.isContinuousGPSTrackingEnabled.collectAsStateWithLifecycle()
@@ -194,6 +198,14 @@ class ExposureActivity : ComponentActivity() {
                                                     stopTracking()
                                                 }
                                             },
+                                            isCurrentLocationSaved = matchedSavedLocation != null,
+                                            onToggleSaveCurrentLocation = {
+                                                if (matchedSavedLocation != null) {
+                                                    vm.removeSavedLocation(matchedSavedLocation.id)
+                                                } else {
+                                                    vm.saveCurrentLocationToList()
+                                                }
+                                            },
                                             atmosphericConditions = atmosphericConditions,
                                             effectiveAtmosphericConditions = effectiveAtmosphericConditions,
                                             onAtmosphericConditionsChange = vm::setAtmosphericConditions,
@@ -281,6 +293,7 @@ class ExposureActivity : ComponentActivity() {
                                             currentAzimuth = ui.sun.azimuth,
                                             body = CelestialBodyTelemetry.SUN,
                                             phase = ui.sun.phase,
+                                            horizonAltitude = ui.coordinates.sunApparentHorizonAlt,
                                         )
 
                                         ExposureScreen(
