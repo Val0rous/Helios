@@ -493,4 +493,40 @@ class YearlyChartEngineAndMetricsTest {
         val decWeight = yearly.milkyWayDarkSkyFraction[354]
         assertTrue("Expected June Milky Way prominence ($juneWeight) >> December ($decWeight)", juneWeight > decWeight + 0.5f)
     }
+
+    @Test
+    fun yearlyDistance_andLunarIllumination_cursorUpdatesContinuouslyAcrossSubDaySteps() {
+        val t0 = equinoxNoon
+        val t1 = equinoxNoon.plusHours(6)
+
+        // Yearly distance X advances by 0.25 day over 6 hours and instantaneous km changes smoothly
+        val x0 = YearlyChartEngine.computeYearlyDistanceX(t0)
+        val x1 = YearlyChartEngine.computeYearlyDistanceX(t1)
+        assertEquals(0.25f, x1 - x0, 1e-3f)
+
+        val sunKm0 = YearlyChartEngine.computeInstantDistanceKm(t0, isLunar = false)
+        val sunKm1 = YearlyChartEngine.computeInstantDistanceKm(t1, isLunar = false)
+        assertTrue("Solar distance should change continuously over 6 hours", abs(sunKm1 - sunKm0) > 1_000.0)
+
+        val moonKm0 = YearlyChartEngine.computeInstantDistanceKm(t0, isLunar = true)
+        val moonKm1 = YearlyChartEngine.computeInstantDistanceKm(t1, isLunar = true)
+        assertTrue("Lunar distance should change continuously over 6 hours", abs(moonKm1 - moonKm0) > 100.0)
+
+        // Lunar illumination keeps a fixed calendar window within the same day/week/month/year
+        // while cursor X advances continuously over 6 hours across all timeframes
+        for (tf in IlluminationTimeframe.entries) {
+            val w0 = YearlyChartEngine.lunarIlluminationWindowStart(t0, tf)
+            val w1 = YearlyChartEngine.lunarIlluminationWindowStart(t1, tf)
+            assertEquals("Window start should stay fixed within the same day for $tf", w0, w1)
+            val ix0 = YearlyChartEngine.computeLunarIlluminationX(t0, tf, w0)
+            val ix1 = YearlyChartEngine.computeLunarIlluminationX(t1, tf, w0)
+            val expectedDelta = if (tf == IlluminationTimeframe.DAILY) 6f else 0.25f
+            assertEquals("Continuous X delta for $tf", expectedDelta, ix1 - ix0, 1e-3f)
+        }
+
+        val pct0 = YearlyChartEngine.computeInstantLunarIlluminationPct(t0)
+        val pct1 = YearlyChartEngine.computeInstantLunarIlluminationPct(t1)
+        assertTrue("Lunar illumination % should be in [0, 100]", pct0 in 0f..100f && pct1 in 0f..100f)
+        assertTrue("Lunar illumination % should vary continuously over 6 hours", abs(pct1 - pct0) > 0.05f)
+    }
 }

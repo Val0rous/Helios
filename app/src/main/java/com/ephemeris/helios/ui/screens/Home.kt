@@ -130,9 +130,9 @@ fun Home(
 
         item(key = "home_light_metrics") {
             val (ctMinK, ctMaxK) = when (ui.colorTempMode) {
-                ColorTempMode.DIRECT -> 1800f to 5800f
+                ColorTempMode.DIRECT -> if (ui.combinedColorTempPurkinje) 1800f to 8000f else 1800f to 5800f
                 ColorTempMode.GLOBAL -> 1800f to 14000f
-                ColorTempMode.DIFFUSE -> 5500f to 14000f
+                ColorTempMode.DIFFUSE -> if (ui.combinedColorTempPurkinje) 4000f to 14000f else 1800f to 14000f
             }
             SmallCardRow(
                 disableInnerHorizontalPadding = true,

@@ -92,17 +92,47 @@ class CombinedLightMetricsTest {
     fun combineColorTemp_moonlitNightFallsBackToMoonAndHandlesOvercast() {
         val darkSun = sampleSun(globalLux = 0.0, directLux = 0.0, diffuseLux = 0.0)
 
-        // Clear full moon night: GLOBAL and DIRECT both use physical moonlight CCT
-        val clearMoon = sampleMoon(globalLux = 0.25, directLux = 0.20, diffuseLux = 0.05, directK = 4100.0, perceivedK = 5100.0)
-        assertEquals(4100.0, CombinedLightMetrics.combineColorTemp(darkSun, clearMoon, ColorTempMode.GLOBAL), 1e-6)
-        assertEquals(4100.0, CombinedLightMetrics.combineColorTemp(darkSun, clearMoon, ColorTempMode.DIRECT), 1e-6)
-        assertEquals(5100.0, CombinedLightMetrics.combineColorTemp(darkSun, clearMoon, ColorTempMode.DIFFUSE), 1e-6)
+        // Clear full moon night: Purkinje OFF uses physical moonlight CCT across all modes
+        val clearMoon = sampleMoon(globalLux = 0.25, directLux = 0.20, diffuseLux = 0.05, directK = 4100.0, perceivedK = 6800.0)
+        assertEquals(4100.0, CombinedLightMetrics.combineColorTemp(darkSun, clearMoon, ColorTempMode.GLOBAL, lunarPurkinje = false), 1e-6)
+        assertEquals(4100.0, CombinedLightMetrics.combineColorTemp(darkSun, clearMoon, ColorTempMode.DIRECT, lunarPurkinje = false), 1e-6)
+        assertEquals(4100.0, CombinedLightMetrics.combineColorTemp(darkSun, clearMoon, ColorTempMode.DIFFUSE, lunarPurkinje = false), 1e-6)
 
-        // Overcast full moon night: direct beam occluded (directK = NaN), GLOBAL falls back to perceived/diffused CCT
+        // Clear full moon night: Purkinje ON uses perceived moonlight CCT across all modes
+        assertEquals(6800.0, CombinedLightMetrics.combineColorTemp(darkSun, clearMoon, ColorTempMode.GLOBAL, lunarPurkinje = true), 1e-6)
+        assertEquals(6800.0, CombinedLightMetrics.combineColorTemp(darkSun, clearMoon, ColorTempMode.DIRECT, lunarPurkinje = true), 1e-6)
+        assertEquals(6800.0, CombinedLightMetrics.combineColorTemp(darkSun, clearMoon, ColorTempMode.DIFFUSE, lunarPurkinje = true), 1e-6)
+
+        // Overcast full moon night: direct beam occluded (directK = NaN), GLOBAL/DIFFUSE fall back to perceived/diffused CCT
         val overcastMoon = sampleMoon(globalLux = 0.05, directLux = 0.0, diffuseLux = 0.05, directK = Double.NaN, perceivedK = 6000.0)
-        assertEquals(6000.0, CombinedLightMetrics.combineColorTemp(darkSun, overcastMoon, ColorTempMode.GLOBAL), 1e-6)
-        assertTrue(CombinedLightMetrics.combineColorTemp(darkSun, overcastMoon, ColorTempMode.DIRECT).isNaN())
-        assertEquals(6000.0, CombinedLightMetrics.combineColorTemp(darkSun, overcastMoon, ColorTempMode.DIFFUSE), 1e-6)
+        assertEquals(6000.0, CombinedLightMetrics.combineColorTemp(darkSun, overcastMoon, ColorTempMode.GLOBAL, lunarPurkinje = false), 1e-6)
+        assertEquals(6000.0, CombinedLightMetrics.combineColorTemp(darkSun, overcastMoon, ColorTempMode.GLOBAL, lunarPurkinje = true), 1e-6)
+        assertTrue(CombinedLightMetrics.combineColorTemp(darkSun, overcastMoon, ColorTempMode.DIRECT, lunarPurkinje = false).isNaN())
+        assertTrue(CombinedLightMetrics.combineColorTemp(darkSun, overcastMoon, ColorTempMode.DIRECT, lunarPurkinje = true).isNaN())
+        assertEquals(6000.0, CombinedLightMetrics.combineColorTemp(darkSun, overcastMoon, ColorTempMode.DIFFUSE, lunarPurkinje = false), 1e-6)
+        assertEquals(6000.0, CombinedLightMetrics.combineColorTemp(darkSun, overcastMoon, ColorTempMode.DIFFUSE, lunarPurkinje = true), 1e-6)
+    }
+
+    @Test
+    fun combineColorTemp_lunarPurkinjeOnlyAffectsMoonShare() {
+        // Equal twilight sun (10,000 K = 100 MK^-1) and full moon (physical 4,000 K = 250 MK^-1, Purkinje 6,250 K = 160 MK^-1)
+        val twilightSun = sampleSun(globalLux = 0.25, globalK = 10_000.0)
+        val fullMoon = sampleMoon(globalLux = 0.25, directK = 4_000.0, perceivedK = 6_250.0)
+
+        val physicalBlend = CombinedLightMetrics.combineColorTemp(twilightSun, fullMoon, ColorTempMode.GLOBAL, lunarPurkinje = false)
+        val purkinjeBlend = CombinedLightMetrics.combineColorTemp(twilightSun, fullMoon, ColorTempMode.GLOBAL, lunarPurkinje = true)
+        assertEquals(1_000_000.0 / 175.0, physicalBlend, 1e-6)
+        assertEquals(1_000_000.0 / 130.0, purkinjeBlend, 1e-6)
+        assertTrue(purkinjeBlend > physicalBlend)
+
+        // Sun-only daylight (moon below horizon): Purkinje toggle has zero effect on solar share
+        val middaySun = sampleSun(globalLux = 60_000.0, globalK = 5_500.0)
+        val noMoon = sampleMoon(globalLux = 0.0, directK = Double.NaN, perceivedK = Double.NaN)
+        assertEquals(
+            CombinedLightMetrics.combineColorTemp(middaySun, noMoon, ColorTempMode.GLOBAL, lunarPurkinje = false),
+            CombinedLightMetrics.combineColorTemp(middaySun, noMoon, ColorTempMode.GLOBAL, lunarPurkinje = true),
+            1e-9,
+        )
     }
 
     @Test
@@ -111,7 +141,9 @@ class CombinedLightMetricsTest {
         // New Moon above horizon still has geometric air mass CCT, but negligible flux (0.0001 lx <= 0.0005 lx)
         val newMoon = sampleMoon(globalLux = 0.0001, directLux = 0.00008, directK = 4100.0, perceivedK = Double.NaN)
 
-        assertTrue(CombinedLightMetrics.combineColorTemp(darkSun, newMoon, ColorTempMode.GLOBAL).isNaN())
-        assertTrue(CombinedLightMetrics.combineColorTemp(darkSun, newMoon, ColorTempMode.DIRECT).isNaN())
+        assertTrue(CombinedLightMetrics.combineColorTemp(darkSun, newMoon, ColorTempMode.GLOBAL, lunarPurkinje = false).isNaN())
+        assertTrue(CombinedLightMetrics.combineColorTemp(darkSun, newMoon, ColorTempMode.GLOBAL, lunarPurkinje = true).isNaN())
+        assertTrue(CombinedLightMetrics.combineColorTemp(darkSun, newMoon, ColorTempMode.DIRECT, lunarPurkinje = false).isNaN())
+        assertTrue(CombinedLightMetrics.combineColorTemp(darkSun, newMoon, ColorTempMode.DIRECT, lunarPurkinje = true).isNaN())
     }
 }

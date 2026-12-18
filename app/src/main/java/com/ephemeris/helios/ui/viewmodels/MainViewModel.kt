@@ -147,6 +147,12 @@ class MainViewModel(
         }
     }
 
+    fun setCombinedColorTempPurkinje(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setCombinedColorTempPurkinje(enabled)
+        }
+    }
+
     fun refreshWeather() {
         weatherRepository.ensureFresh(force = true)
     }

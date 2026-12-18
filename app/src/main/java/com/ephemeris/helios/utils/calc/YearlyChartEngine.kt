@@ -9,6 +9,8 @@ import com.ephemeris.helios.utils.datastore.ResolvedUnits
 import com.ephemeris.helios.utils.location.Coordinates
 import com.ephemeris.helios.utils.location.estimateHistoricalOzone
 import com.ephemeris.helios.utils.location.estimateRegionalAod550
+import java.time.DayOfWeek
+import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -17,18 +19,31 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.*
 
 /** Timeframe selector for main Elevation / Trajectory charts. */
-enum class ChartTimeframe(val shortLabel: String) {
-    DAILY("D"),
-    MONTHLY("M"),
-    YEARLY("Y"),
+enum class ChartTimeframe(val shortLabel: String, val label: String) {
+    DAILY("D", "Day"),
+    MONTHLY("M", "Month"),
+    YEARLY("Y", "Year");
+
+    fun next(): ChartTimeframe = when (this) {
+        DAILY -> MONTHLY
+        MONTHLY -> YEARLY
+        YEARLY -> DAILY
+    }
 }
 
 /** Timeframe selector for Lunar Illumination detail chart. */
-enum class IlluminationTimeframe(val shortLabel: String) {
-    DAILY("D"),
-    WEEKLY("W"),
-    MONTHLY("M"),
-    YEARLY("Y"),
+enum class IlluminationTimeframe(val shortLabel: String, val label: String) {
+    DAILY("D", "Day"),
+    WEEKLY("W", "Week"),
+    MONTHLY("M", "Month"),
+    YEARLY("Y", "Year");
+
+    fun next(): IlluminationTimeframe = when (this) {
+        DAILY -> WEEKLY
+        WEEKLY -> MONTHLY
+        MONTHLY -> YEARLY
+        YEARLY -> DAILY
+    }
 }
 
 /** Generic 1D series for Daily / Weekly / Monthly / Yearly metric charts. */
@@ -2282,6 +2297,7 @@ object YearlyChartEngine {
         coordinates: Coordinates,
         mode: ColorTempMode,
         conditions: AtmosphericConditions,
+        lunarPurkinje: Boolean = false,
     ): MetricSeries {
         val date = currentTime.toLocalDate()
         val (hours, sunAlts, sunDists) = sampleSunDay(currentTime, coordinates)
@@ -2343,29 +2359,29 @@ object YearlyChartEngine {
             val sunLux: Double
             val sunK: Double
             val moonLux: Double
-            val moonK: Double
             when (mode) {
                 ColorTempMode.GLOBAL -> {
                     sunLux = sunGlobalLux[i].toDouble()
                     sunK = sunGlobalCt[i].toDouble()
                     moonLux = moonGlobalLux[i].toDouble()
-                    val mDirectK = moonDirectCt[i].toDouble()
-                    moonK = if (mDirectK.isFinite()) mDirectK else moonPerceivedCt[i].toDouble()
                 }
                 ColorTempMode.DIRECT -> {
                     sunLux = sunDirectLux[i].toDouble()
                     sunK = sunDirectCt[i].toDouble()
                     moonLux = moonDirectLux[i].toDouble()
-                    moonK = moonDirectCt[i].toDouble()
                 }
                 ColorTempMode.DIFFUSE -> {
                     sunLux = sunDiffuseLux[i].toDouble()
                     sunK = sunDiffuseCt[i].toDouble()
                     moonLux = moonDiffuseLux[i].toDouble()
-                    val mPercK = moonPerceivedCt[i].toDouble()
-                    moonK = if (mPercK.isFinite()) mPercK else moonDirectCt[i].toDouble()
                 }
             }
+            val moonK = CombinedLightMetrics.selectLunarColorTemp(
+                directK = moonDirectCt[i].toDouble(),
+                perceivedK = moonPerceivedCt[i].toDouble(),
+                mode = mode,
+                lunarPurkinje = lunarPurkinje,
+            )
             CombinedLightMetrics.combineColorTempKelvin(sunLux, sunK, moonLux, moonK).toFloat()
         }
         val curH = currentTime.hour + currentTime.minute / 60f + currentTime.second / 3600f
@@ -2377,6 +2393,7 @@ object YearlyChartEngine {
         coordinates: Coordinates,
         mode: ColorTempMode,
         conditions: AtmosphericConditions,
+        lunarPurkinje: Boolean = false,
     ): MetricSeries {
         val date = currentTime.toLocalDate()
         val zone = currentTime.zone
@@ -2439,29 +2456,29 @@ object YearlyChartEngine {
             val sunLux: Double
             val sunK: Double
             val moonLux: Double
-            val moonK: Double
             when (mode) {
                 ColorTempMode.GLOBAL -> {
                     sunLux = sunMetrics.globalIlluminance
                     sunK = sunMetrics.globalColorTemp
                     moonLux = mGlobal[0].toDouble()
-                    val mDirectK = mDirectCt[0].toDouble()
-                    moonK = if (mDirectK.isFinite()) mDirectK else mPerceivedCt[0].toDouble()
                 }
                 ColorTempMode.DIRECT -> {
                     sunLux = sunMetrics.directIlluminance
                     sunK = sunMetrics.colorTemp
                     moonLux = mDirect[0].toDouble()
-                    moonK = mDirectCt[0].toDouble()
                 }
                 ColorTempMode.DIFFUSE -> {
                     sunLux = sunMetrics.diffuseIlluminance
                     sunK = sunMetrics.diffuseColorTemp
                     moonLux = mDiffuse[0].toDouble()
-                    val mPercK = mPerceivedCt[0].toDouble()
-                    moonK = if (mPercK.isFinite()) mPercK else mDirectCt[0].toDouble()
                 }
             }
+            val moonK = CombinedLightMetrics.selectLunarColorTemp(
+                directK = mDirectCt[0].toDouble(),
+                perceivedK = mPerceivedCt[0].toDouble(),
+                mode = mode,
+                lunarPurkinje = lunarPurkinje,
+            )
             var combinedK = CombinedLightMetrics.combineColorTempKelvin(sunLux, sunK, moonLux, moonK)
 
             // During polar night when Sun is below astronomical twilight at solar noon, fall back to lunar culmination
@@ -2491,24 +2508,17 @@ object YearlyChartEngine {
                         outDirectColorTemp = mDirectCt,
                         conditions = conditions,
                     )
-                    val pMoonLux: Double
-                    val pMoonK: Double
-                    when (mode) {
-                        ColorTempMode.GLOBAL -> {
-                            pMoonLux = mGlobal[0].toDouble()
-                            val dK = mDirectCt[0].toDouble()
-                            pMoonK = if (dK.isFinite()) dK else mPerceivedCt[0].toDouble()
-                        }
-                        ColorTempMode.DIRECT -> {
-                            pMoonLux = mDirect[0].toDouble()
-                            pMoonK = mDirectCt[0].toDouble()
-                        }
-                        ColorTempMode.DIFFUSE -> {
-                            pMoonLux = mDiffuse[0].toDouble()
-                            val pK = mPerceivedCt[0].toDouble()
-                            pMoonK = if (pK.isFinite()) pK else mDirectCt[0].toDouble()
-                        }
+                    val pMoonLux = when (mode) {
+                        ColorTempMode.GLOBAL -> mGlobal[0].toDouble()
+                        ColorTempMode.DIRECT -> mDirect[0].toDouble()
+                        ColorTempMode.DIFFUSE -> mDiffuse[0].toDouble()
                     }
+                    val pMoonK = CombinedLightMetrics.selectLunarColorTemp(
+                        directK = mDirectCt[0].toDouble(),
+                        perceivedK = mPerceivedCt[0].toDouble(),
+                        mode = mode,
+                        lunarPurkinje = lunarPurkinje,
+                    )
                     combinedK = CombinedLightMetrics.combineColorTempKelvin(0.0, Double.NaN, pMoonLux, pMoonK)
                 }
             }
@@ -2586,6 +2596,32 @@ object YearlyChartEngine {
         LD("LD"),
     }
 
+    fun computeInstantDistanceKm(
+        currentTime: ZonedDateTime,
+        isLunar: Boolean,
+    ): Double = if (isLunar) {
+        LunarEphemeris.calculateDistanceKm(currentTime)
+    } else {
+        val tz = currentTime.offset.totalSeconds / 3600.0
+        val decHour = currentTime.hour + currentTime.minute / 60.0 + currentTime.second / 3600.0
+        val t = calculateJulianCentury(currentTime.toLocalDate(), decHour, tz)
+        SolarEphemeris.calculateEcliptic(t).distanceAu * KM_PER_AU
+    }
+
+    fun computeYearlyDistanceX(
+        currentTime: ZonedDateTime,
+        year: Int = currentTime.year,
+    ): Float {
+        val zone = currentTime.zone
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dayCount = jan1.lengthOfYear()
+        val startZdt = jan1.atStartOfDay(zone)
+        val endZdt = jan1.plusYears(1).atStartOfDay(zone)
+        val spanMs = Duration.between(startZdt, endZdt).toMillis().coerceAtLeast(1L)
+        val elapsedMs = Duration.between(startZdt, currentTime).toMillis()
+        return ((elapsedMs.toDouble() / spanMs.toDouble()) * dayCount).toFloat().coerceIn(0f, dayCount.toFloat())
+    }
+
     fun computeYearlyDistance(
         currentTime: ZonedDateTime,
         isLunar: Boolean,
@@ -2596,30 +2632,33 @@ object YearlyChartEngine {
         val year = date.year
         val jan1 = LocalDate.of(year, 1, 1)
         val dayCount = jan1.lengthOfYear()
-        val x = FloatArray(dayCount) { it.toFloat() }
-        val y = FloatArray(dayCount)
+        val startZdt = jan1.atStartOfDay(zone)
+        val endZdt = jan1.plusYears(1).atStartOfDay(zone)
+        val totalMinutes = ChronoUnit.MINUTES.between(startZdt, endZdt).coerceAtLeast(1L)
+        // 12-hour resolution for Moon (~13.25 orbits/yr) and 24-hour resolution for Sun,
+        // continuously spanning Jan 1 00:00 -> next Jan 1 00:00 so H/D/Y scrubbing aligns exactly.
+        val stepsPerDay = if (isLunar) 2 else 1
+        val sampleCount = dayCount * stepsPerDay + 1
+        val x = FloatArray(sampleCount)
+        val y = FloatArray(sampleCount)
 
-        for (i in 0 until dayCount) {
-            val d = jan1.plusDays(i.toLong())
-            val zdt = d.atTime(12, 0).atZone(zone)
-            val km = if (isLunar) {
-                LunarEphemeris.calculateDistanceKm(zdt)
-            } else {
-                val tz = zdt.offset.totalSeconds / 3600.0
-                val t = calculateJulianCentury(d, 12.0, tz)
-                SolarEphemeris.calculateEcliptic(t).distanceAu * KM_PER_AU
-            }
+        for (i in 0 until sampleCount) {
+            val frac = i.toDouble() / (sampleCount - 1).coerceAtLeast(1)
+            val zdt = startZdt.plusMinutes((frac * totalMinutes).roundToLong())
+            val km = computeInstantDistanceKm(zdt, isLunar)
+            x[i] = (frac * dayCount).toFloat()
             y[i] = convertDistanceKm(km, unit).toFloat()
         }
 
-        val curIdx = (date.dayOfYear - 1).coerceIn(0, dayCount - 1)
+        val curX = computeYearlyDistanceX(currentTime, year)
+        val curY = convertDistanceKm(computeInstantDistanceKm(currentTime, isLunar), unit).toFloat()
         return MetricSeries(
             xValues = x,
             yValues = y,
             minX = 0f,
-            maxX = (dayCount - 1).toFloat(),
-            currentX = curIdx.toFloat(),
-            currentY = y[curIdx],
+            maxX = dayCount.toFloat(),
+            currentX = curX,
+            currentY = curY,
             xTicks = buildYearMonthTicks(year),
             unit = unit.label,
         )
@@ -2907,6 +2946,52 @@ object YearlyChartEngine {
     // 9. LUNAR ILLUMINATION (D / W / M / Y)
     // =========================================================================
 
+    private fun evalLunarIllumAndElong(zdt: ZonedDateTime): Pair<Float, Double> {
+        val decHour = zdt.hour + zdt.minute / 60.0 + zdt.second / 3600.0
+        val tz = zdt.offset.totalSeconds / 3600.0
+        val t = calculateJulianCentury(zdt.toLocalDate(), decHour, tz)
+        val moonEcl = LunarEphemeris.calculateGeocentricEcliptic(t)
+        val sunEcl = SolarEphemeris.calculateEcliptic(t)
+        var elong = (moonEcl.longitudeDeg - (sunEcl.trueLongitudeDeg - 0.00569)) % 360.0
+        if (elong < 0.0) elong += 360.0
+        val psiRad = acos((cos(Math.toRadians(moonEcl.latitudeDeg)) * cos(Math.toRadians(elong))).coerceIn(-1.0, 1.0))
+        val sunDistKm = sunEcl.distanceAu * KM_PER_AU
+        val phaseAngleRad = atan2(sunDistKm * sin(psiRad), moonEcl.distanceKm - sunDistKm * cos(psiRad))
+        val illumPct = ((1.0 + cos(phaseAngleRad)) * 50.0).toFloat()
+        return illumPct to elong
+    }
+
+    fun computeInstantLunarIlluminationPct(currentTime: ZonedDateTime): Float =
+        evalLunarIllumAndElong(currentTime).first
+
+    fun lunarIlluminationWindowStart(
+        currentTime: ZonedDateTime,
+        timeframe: IlluminationTimeframe,
+    ): LocalDate = when (timeframe) {
+        IlluminationTimeframe.DAILY -> currentTime.toLocalDate()
+        IlluminationTimeframe.WEEKLY -> currentTime.toLocalDate().with(DayOfWeek.MONDAY)
+        IlluminationTimeframe.MONTHLY -> currentTime.toLocalDate().withDayOfMonth(1)
+        IlluminationTimeframe.YEARLY -> LocalDate.of(currentTime.year, 1, 1)
+    }
+
+    fun computeLunarIlluminationX(
+        currentTime: ZonedDateTime,
+        timeframe: IlluminationTimeframe,
+        windowStart: LocalDate = lunarIlluminationWindowStart(currentTime, timeframe),
+    ): Float {
+        val zone = currentTime.zone
+        val startZdt = windowStart.atStartOfDay(zone)
+        val (endZdt, xMax) = when (timeframe) {
+            IlluminationTimeframe.DAILY -> windowStart.plusDays(1).atStartOfDay(zone) to 24f
+            IlluminationTimeframe.WEEKLY -> windowStart.plusDays(7).atStartOfDay(zone) to 7f
+            IlluminationTimeframe.MONTHLY -> windowStart.plusMonths(1).atStartOfDay(zone) to windowStart.lengthOfMonth().toFloat()
+            IlluminationTimeframe.YEARLY -> windowStart.plusYears(1).atStartOfDay(zone) to windowStart.lengthOfYear().toFloat()
+        }
+        val spanMs = Duration.between(startZdt, endZdt).toMillis().coerceAtLeast(1L)
+        val elapsedMs = Duration.between(startZdt, currentTime).toMillis()
+        return ((elapsedMs.toDouble() / spanMs.toDouble()) * xMax).toFloat().coerceIn(0f, xMax)
+    }
+
     fun computeLunarIllumination(
         currentTime: ZonedDateTime,
         timeframe: IlluminationTimeframe,
@@ -2914,42 +2999,25 @@ object YearlyChartEngine {
         val zone = currentTime.zone
         val markers = mutableListOf<IlluminationPhaseMarker>()
 
-        fun evalIllumAndElong(zdt: ZonedDateTime): Pair<Float, Double> {
-            val decHour = zdt.hour + zdt.minute / 60.0 + zdt.second / 3600.0
-            val tz = zdt.offset.totalSeconds / 3600.0
-            val t = calculateJulianCentury(zdt.toLocalDate(), decHour, tz)
-            val moonEcl = LunarEphemeris.calculateGeocentricEcliptic(t)
-            val sunEcl = SolarEphemeris.calculateEcliptic(t)
-            var elong = (moonEcl.longitudeDeg - (sunEcl.trueLongitudeDeg - 0.00569)) % 360.0
-            if (elong < 0.0) elong += 360.0
-            val psiRad = acos((cos(Math.toRadians(moonEcl.latitudeDeg)) * cos(Math.toRadians(elong))).coerceIn(-1.0, 1.0))
-            val sunDistKm = sunEcl.distanceAu * KM_PER_AU
-            val phaseAngleRad = atan2(sunDistKm * sin(psiRad), moonEcl.distanceKm - sunDistKm * cos(psiRad))
-            val illumPct = ((1.0 + cos(phaseAngleRad)) * 50.0).toFloat()
-            return illumPct to elong
-        }
-
-        val startZdt: ZonedDateTime
-        val totalHours: Double
+        val startDate = lunarIlluminationWindowStart(currentTime, timeframe)
+        val startZdt = startDate.atStartOfDay(zone)
+        val endZdt: ZonedDateTime
         val sampleCount: Int
-        val currentX: Float
+        val xMax: Float
         val xTicks: List<Pair<Float, String>>
 
         when (timeframe) {
             IlluminationTimeframe.DAILY -> {
-                startZdt = currentTime.toLocalDate().atStartOfDay(zone)
-                totalHours = 24.0
+                endZdt = startDate.plusDays(1).atStartOfDay(zone)
                 sampleCount = 97
-                currentX = currentTime.hour + currentTime.minute / 60f
+                xMax = 24f
                 xTicks = DAILY_HOUR_TICKS
             }
 
             IlluminationTimeframe.WEEKLY -> {
-                val startDate = currentTime.toLocalDate().minusDays(3)
-                startZdt = startDate.atStartOfDay(zone)
-                totalHours = 7.0 * 24.0
+                endZdt = startDate.plusDays(7).atStartOfDay(zone)
                 sampleCount = 169
-                currentX = (ChronoUnit.MINUTES.between(startZdt, currentTime) / (24.0 * 60.0)).toFloat()
+                xMax = 7f
                 xTicks = (0..6).map { day ->
                     val d = startDate.plusDays(day.toLong())
                     day.toFloat() to "${MONTH_NAMES[d.monthValue - 1]} ${d.dayOfMonth}"
@@ -2957,44 +3025,37 @@ object YearlyChartEngine {
             }
 
             IlluminationTimeframe.MONTHLY -> {
-                val startDate = currentTime.toLocalDate().minusDays(15)
-                startZdt = startDate.atStartOfDay(zone)
-                totalHours = 30.0 * 24.0
-                sampleCount = 241
-                currentX = (ChronoUnit.MINUTES.between(startZdt, currentTime) / (24.0 * 60.0)).toFloat()
-                xTicks = listOf(0, 7, 15, 22, 29).map { day ->
-                    val d = startDate.plusDays(day.toLong())
-                    day.toFloat() to "${MONTH_NAMES[d.monthValue - 1]} ${d.dayOfMonth}"
-                }
+                val daysInMonth = startDate.lengthOfMonth()
+                endZdt = startDate.plusMonths(1).atStartOfDay(zone)
+                sampleCount = daysInMonth * 8 + 1
+                xMax = daysInMonth.toFloat()
+                xTicks = listOf(0, daysInMonth / 4, daysInMonth / 2, (daysInMonth * 3) / 4, daysInMonth - 1)
+                    .distinct()
+                    .map { day ->
+                        val d = startDate.plusDays(day.toLong())
+                        day.toFloat() to "${MONTH_NAMES[d.monthValue - 1]} ${d.dayOfMonth}"
+                    }
             }
 
             IlluminationTimeframe.YEARLY -> {
-                val year = currentTime.year
-                val jan1 = LocalDate.of(year, 1, 1)
-                val days = jan1.lengthOfYear()
-                startZdt = jan1.atStartOfDay(zone)
-                totalHours = days * 24.0
-                sampleCount = days
-                currentX = (currentTime.dayOfYear - 1).toFloat()
+                val year = startDate.year
+                val days = startDate.lengthOfYear()
+                endZdt = startDate.plusYears(1).atStartOfDay(zone)
+                sampleCount = days * 2 + 1
+                xMax = days.toFloat()
                 xTicks = buildYearMonthTicks(year)
             }
         }
 
-        val xMax = when (timeframe) {
-            IlluminationTimeframe.DAILY -> 24f
-            IlluminationTimeframe.WEEKLY -> 7f
-            IlluminationTimeframe.MONTHLY -> 30f
-            IlluminationTimeframe.YEARLY -> (sampleCount - 1).toFloat()
-        }
-
+        val totalMinutes = ChronoUnit.MINUTES.between(startZdt, endZdt).coerceAtLeast(1L)
         val xValues = FloatArray(sampleCount)
         val yValues = FloatArray(sampleCount)
         val elongs = DoubleArray(sampleCount)
 
         for (i in 0 until sampleCount) {
             val frac = i.toDouble() / (sampleCount - 1).coerceAtLeast(1)
-            val zdt = startZdt.plusMinutes((frac * totalHours * 60.0).roundToLong())
-            val (illum, elong) = evalIllumAndElong(zdt)
+            val zdt = startZdt.plusMinutes((frac * totalMinutes).roundToLong())
+            val (illum, elong) = evalLunarIllumAndElong(zdt)
             xValues[i] = (frac * xMax).toFloat()
             yValues[i] = illum
             elongs[i] = elong
@@ -3028,7 +3089,8 @@ object YearlyChartEngine {
             }
         }
 
-        val curY = interpolateAt(xValues, yValues, currentX)
+        val currentX = computeLunarIlluminationX(currentTime, timeframe, startDate)
+        val curY = computeInstantLunarIlluminationPct(currentTime)
         return LunarIlluminationData(
             series = MetricSeries(
                 xValues = xValues,

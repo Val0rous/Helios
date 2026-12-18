@@ -329,6 +329,8 @@ class MainActivity : ComponentActivity() {
                                         initialMoonIlluminanceMode = appSettings.moonIlluminanceMode,
                                         initialColorTempMode = appSettings.colorTempMode,
                                         initialMoonColorTempMode = appSettings.moonColorTempMode,
+                                        initialCombinedColorTempPurkinje = appSettings.combinedColorTempPurkinje,
+                                        onCombinedColorTempPurkinjeChange = vm::setCombinedColorTempPurkinje,
                                         initialMoonDeclinationMode = when (appSettings.moonDeclinationMode) {
                                             PrefMoonDeclinationMode.GEOCENTRIC -> YearlyChartEngine.MoonDeclinationMode.GEOCENTRIC
                                             PrefMoonDeclinationMode.TOPOCENTRIC -> YearlyChartEngine.MoonDeclinationMode.TOPOCENTRIC

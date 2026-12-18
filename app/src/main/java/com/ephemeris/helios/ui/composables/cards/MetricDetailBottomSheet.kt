@@ -1,7 +1,9 @@
 package com.ephemeris.helios.ui.composables.cards
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,8 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,24 +26,23 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ephemeris.helios.ui.composables.HeliosSegmentedButtonRow
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.charts.EOT_FAST_COLOR
 import com.ephemeris.helios.ui.composables.charts.EOT_SLOW_COLOR
@@ -109,11 +110,17 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 
 private enum class DetailTimeframe(val label: String) {
-    DAILY("D"),
-    YEARLY("Y"),
+    DAILY("Day"),
+    YEARLY("Year");
+
+    fun next(): DetailTimeframe = when (this) {
+        DAILY -> YEARLY
+        YEARLY -> DAILY
+    }
 }
 
 private enum class IrradianceTab(val label: String) {
@@ -123,10 +130,9 @@ private enum class IrradianceTab(val label: String) {
     SOLAR_PANEL("Solar Panel"),
 }
 
-private enum class DistanceTab {
-    LENGTH, // km or mi depending on user unit system
-    BODY_UNIT, // AU for Sun only; LD for Moon only
-    ORBIT,
+private enum class DistanceTab(val label: String) {
+    CHART("Distance"),
+    ORBIT("Orbit"),
 }
 
 private enum class VelocityTab(val label: String) {
@@ -205,7 +211,6 @@ private data class TwilightBreakdownRow(
  * TimeMachine is the single source of truth (SSOT) for the active cursor and live readout below
  * every chart.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MetricDetailPanel(
     detailType: MetricDetailType,
@@ -221,6 +226,8 @@ fun MetricDetailPanel(
     initialMoonIlluminanceMode: MoonIlluminanceMode = MoonIlluminanceMode.GLOBAL,
     initialColorTempMode: ColorTempMode = ColorTempMode.GLOBAL,
     initialMoonColorTempMode: MoonColorTempMode = MoonColorTempMode.PURKINJE,
+    initialCombinedColorTempPurkinje: Boolean = true,
+    onCombinedColorTempPurkinjeChange: (Boolean) -> Unit = {},
     initialMoonDeclinationMode: MoonDeclinationMode = MoonDeclinationMode.GEOCENTRIC,
     liveCalibration: LiveHourlyCalibration? = null,
 ) {
@@ -255,7 +262,9 @@ fun MetricDetailPanel(
     var moonIllumMode by remember(detailType) { mutableStateOf(initialMoonIlluminanceMode) }
     var sunCtMode by remember(detailType) { mutableStateOf(initialColorTempMode) }
     var moonCtMode by remember(detailType) { mutableStateOf(initialMoonColorTempMode) }
-    var distanceTab by remember(detailType) { mutableStateOf(DistanceTab.LENGTH) }
+    var combinedPurkinje by remember(detailType) { mutableStateOf(initialCombinedColorTempPurkinje) }
+    var distanceTab by remember(detailType) { mutableStateOf(DistanceTab.CHART) }
+    var distanceUseBodyUnit by remember(detailType) { mutableStateOf(false) }
     var velocityTab by remember(detailType) { mutableStateOf(VelocityTab.PER_MIN) }
     var moonDeclinationMode by remember(detailType) { mutableStateOf(initialMoonDeclinationMode) }
     var illumTimeframe by remember(detailType) { mutableStateOf(IlluminationTimeframe.MONTHLY) }
@@ -362,6 +371,7 @@ fun MetricDetailPanel(
                             uvUnit = effectiveUvUnitForHeader,
                             velocityTab = velocityTab,
                             distanceTab = distanceTab,
+                            distanceUseBodyUnit = distanceUseBodyUnit,
                             moonDeclinationMode = moonDeclinationMode,
                             sunRiseSetMode = sunRiseSetMode,
                             moonRiseSetMode = moonRiseSetMode,
@@ -404,7 +414,6 @@ fun MetricDetailPanel(
             ) {
                 DetailControlsRow(
                     detailType = detailType,
-                    resolvedUnits = resolvedUnits,
                     timeframe = timeframe,
                     onTimeframeChange = { timeframe = it },
                     sunRiseSetMode = sunRiseSetMode,
@@ -417,8 +426,6 @@ fun MetricDetailPanel(
                     onIrrYearlyStatChange = { irrYearlyStat = it },
                     uvBand = uvBand,
                     onUvBandChange = { uvBand = it },
-                    uvUnit = uvUnit,
-                    onUvUnitChange = { uvUnit = it },
                     sunIllumMode = sunIllumMode,
                     onSunIllumModeChange = { sunIllumMode = it },
                     moonIllumMode = moonIllumMode,
@@ -427,6 +434,11 @@ fun MetricDetailPanel(
                     onSunCtModeChange = { sunCtMode = it },
                     moonCtMode = moonCtMode,
                     onMoonCtModeChange = { moonCtMode = it },
+                    combinedPurkinje = combinedPurkinje,
+                    onCombinedPurkinjeChange = { enabled ->
+                        combinedPurkinje = enabled
+                        onCombinedColorTempPurkinjeChange(enabled)
+                    },
                     distanceTab = distanceTab,
                     onDistanceTabChange = { distanceTab = it },
                     velocityTab = velocityTab,
@@ -759,6 +771,7 @@ fun MetricDetailPanel(
                             } else {
                                 activeBand.label
                             }
+                            val canToggleUvUnit = activeBand == UvBand.UVI
                             MetricSeriesLiveReadoutCard(
                                 series = s,
                                 contextLabel = "$stamp · ${activeBand.label}",
@@ -770,6 +783,18 @@ fun MetricDetailPanel(
                                 formatValue = { v ->
                                     if (activeUvUnit == UvDisplayUnit.UVI) "${"%.1f".format(v)} UVI"
                                     else "${formatSmartNumber(v)} mW/m²"
+                                },
+                                primaryUnitLabel = if (canToggleUvUnit) activeUvUnit.label else null,
+                                onPrimaryUnitClick = if (canToggleUvUnit) {
+                                    {
+                                        uvUnit = if (uvUnit == UvDisplayUnit.UVI) {
+                                            UvDisplayUnit.MW_M2
+                                        } else {
+                                            UvDisplayUnit.UVI
+                                        }
+                                    }
+                                } else {
+                                    null
                                 },
                             )
                         }
@@ -1029,6 +1054,7 @@ fun MetricDetailPanel(
                             detailType,
                             timeframe,
                             sunCtMode,
+                            if (isCombined) combinedPurkinje else false,
                             if (timeframe == DetailTimeframe.DAILY) currentTime.toLocalDate() else currentTime.year,
                             currentTime.zone,
                             coordinates,
@@ -1037,9 +1063,21 @@ fun MetricDetailPanel(
                         val tagged = rememberCachedAsync(ctKey) {
                             if (isCombined) {
                                 if (timeframe == DetailTimeframe.DAILY) {
-                                    YearlyChartEngine.computeDailyCombinedColorTemp(currentTime, coordinates, sunCtMode, conditions)
+                                    YearlyChartEngine.computeDailyCombinedColorTemp(
+                                        currentTime = currentTime,
+                                        coordinates = coordinates,
+                                        mode = sunCtMode,
+                                        conditions = conditions,
+                                        lunarPurkinje = combinedPurkinje,
+                                    )
                                 } else {
-                                    YearlyChartEngine.computeYearlyCombinedColorTempMax(currentTime, coordinates, sunCtMode, conditions)
+                                    YearlyChartEngine.computeYearlyCombinedColorTempMax(
+                                        currentTime = currentTime,
+                                        coordinates = coordinates,
+                                        mode = sunCtMode,
+                                        conditions = conditions,
+                                        lunarPurkinje = combinedPurkinje,
+                                    )
                                 }
                             } else if (timeframe == DetailTimeframe.DAILY) {
                                 YearlyChartEngine.computeDailySunColorTemp(currentTime, coordinates, sunCtMode, conditions)
@@ -1049,6 +1087,7 @@ fun MetricDetailPanel(
                         }
                         val activeTf = (tagged?.key?.get(1) as? DetailTimeframe) ?: timeframe
                         val activeMode = (tagged?.key?.get(2) as? ColorTempMode) ?: sunCtMode
+                        val activePurkinje = (tagged?.key?.get(3) as? Boolean) ?: (isCombined && combinedPurkinje)
                         val series = rememberLiveSeries(tagged?.value, currentTime, activeTf)
                         ChartCardSurface {
                             GenericMetricLineChart(
@@ -1063,9 +1102,10 @@ fun MetricDetailPanel(
                         }
                         series?.let { s ->
                             val stamp = if (activeTf == DetailTimeframe.DAILY) timeStamp else dayStamp
+                            val purkinjeSuffix = if (isCombined && activePurkinje) " · Purkinje" else ""
                             MetricSeriesLiveReadoutCard(
                                 series = s,
-                                contextLabel = "$stamp · ${activeMode.label} Color Temp",
+                                contextLabel = "$stamp · ${activeMode.label} Color Temp$purkinjeSuffix",
                                 isYearly = activeTf == DetailTimeframe.YEARLY,
                                 year = currentTime.year,
                                 badgeText = colorTempFeelLabel(s.currentY),
@@ -1185,13 +1225,21 @@ fun MetricDetailPanel(
 
                     MetricDetailType.SUN_DISTANCE, MetricDetailType.MOON_DISTANCE -> {
                         val isLunar = detailType.isLunar
-                        // Hoist yearly KM series above the Orbit branch so toggling km/AU <-> Orbit never resets or flashes
-                        val rawKmSeries = rememberCachedAsync(
+                        val activeUnit = if (distanceUseBodyUnit) {
+                            if (isLunar) DistanceDetailUnit.LD else DistanceDetailUnit.AU
+                        } else {
+                            if (resolvedUnits.useMiles) DistanceDetailUnit.MI else DistanceDetailUnit.KM
+                        }
+                        val onToggleDistanceUnit: () -> Unit = { distanceUseBodyUnit = !distanceUseBodyUnit }
+                        // Hoist yearly KM series above the Orbit branch so toggling Distance <-> Orbit never resets or flashes
+                        val rawKmTagged = rememberCachedAsync(
                             key = listOf(isLunar, currentTime.year, currentTime.zone),
                             enabled = distanceTab != DistanceTab.ORBIT,
                         ) {
                             YearlyChartEngine.computeYearlyDistance(currentTime, isLunar, DistanceDetailUnit.KM)
-                        }?.value
+                        }
+                        val rawKmSeries = rawKmTagged?.value
+                        val activeKmYear = (rawKmTagged?.key?.get(1) as? Int) ?: currentTime.year
 
                         if (distanceTab == DistanceTab.ORBIT) {
                             val orbit = remember(currentTime, isLunar) {
@@ -1219,33 +1267,61 @@ fun MetricDetailPanel(
                             val nearVal = resolvedUnits.kmToDisplay(orbit.minDistanceKm)
                             val farVal = resolvedUnits.kmToDisplay(orbit.maxDistanceKm)
                             val unitLabel = resolvedUnits.distanceShortLabel
-                            val bodyRatioBadge = if (isLunar) {
-                                "${"%.3f".format(orbit.currentDistanceKm / YearlyChartEngine.KM_PER_LD)} LD"
+                            val bodyDivisor = if (isLunar) YearlyChartEngine.KM_PER_LD else YearlyChartEngine.KM_PER_AU
+                            val bodyRatioStr = if (isLunar) {
+                                "${"%.3f".format(orbit.currentDistanceKm / bodyDivisor)} LD"
                             } else {
-                                "${"%.4f".format(orbit.currentDistanceKm / YearlyChartEngine.KM_PER_AU)} AU"
+                                "${"%.4f".format(orbit.currentDistanceKm / bodyDivisor)} AU"
+                            }
+                            val primaryDisplay = if (distanceUseBodyUnit) {
+                                bodyRatioStr
+                            } else {
+                                "${"%,.0f".format(Locale.US, distDisplay)} $unitLabel"
+                            }
+                            val badgeDisplay = if (distanceUseBodyUnit) {
+                                if (isLunar) {
+                                    "${"%,.0f".format(Locale.US, distDisplay)} $unitLabel"
+                                } else {
+                                    "${formatSmartNumber(distDisplay.toFloat())} $unitLabel"
+                                }
+                            } else {
+                                bodyRatioStr
+                            }
+                            val nearDisplay = if (distanceUseBodyUnit) {
+                                formatDistanceValue((orbit.minDistanceKm / bodyDivisor).toFloat(), activeUnit)
+                            } else {
+                                "${formatSmartNumber(nearVal.toFloat())} $unitLabel"
+                            }
+                            val farDisplay = if (distanceUseBodyUnit) {
+                                formatDistanceValue((orbit.maxDistanceKm / bodyDivisor).toFloat(), activeUnit)
+                            } else {
+                                "${formatSmartNumber(farVal.toFloat())} $unitLabel"
                             }
                             MetricLiveReadoutCard(
                                 contextLabel = "$dateTimeStamp · Orbital Distance",
-                                primaryValue = "${"%,.0f".format(Locale.US, distDisplay)} $unitLabel",
-                                badgeText = bodyRatioBadge,
+                                primaryValue = primaryDisplay,
+                                primaryUnitLabel = activeUnit.label,
+                                onPrimaryUnitClick = onToggleDistanceUnit,
+                                badgeText = badgeDisplay,
                                 stats = listOf(
                                     LiveReadoutStat(
                                         "${orbit.nearLabel} (${orbit.nearDateLabel})",
-                                        "${formatSmartNumber(nearVal.toFloat())} $unitLabel",
+                                        nearDisplay,
                                     ),
                                     LiveReadoutStat(
                                         "${orbit.farLabel} (${orbit.farDateLabel})",
-                                        "${formatSmartNumber(farVal.toFloat())} $unitLabel",
+                                        farDisplay,
                                     ),
                                 ),
                             )
                         } else {
-                            val activeUnit = when (distanceTab) {
-                                DistanceTab.LENGTH -> if (resolvedUnits.useMiles) DistanceDetailUnit.MI else DistanceDetailUnit.KM
-                                DistanceTab.BODY_UNIT -> if (isLunar) DistanceDetailUnit.LD else DistanceDetailUnit.AU
-                                DistanceTab.ORBIT -> DistanceDetailUnit.KM
+                            val liveKmSeries = remember(rawKmSeries, activeKmYear, currentTime, isLunar) {
+                                rawKmSeries?.let { s ->
+                                    val liveX = YearlyChartEngine.computeYearlyDistanceX(currentTime, activeKmYear)
+                                    val liveKm = YearlyChartEngine.computeInstantDistanceKm(currentTime, isLunar).toFloat()
+                                    s.copy(currentX = liveX, currentY = liveKm)
+                                }
                             }
-                            val liveKmSeries = rememberLiveSeries(rawKmSeries, currentTime, DetailTimeframe.YEARLY)
                             val displaySeries = remember(liveKmSeries, activeUnit) {
                                 liveKmSeries?.let { s -> convertDistanceSeries(s, activeUnit) }
                             }
@@ -1297,12 +1373,14 @@ fun MetricDetailPanel(
                                 }
                                 MetricSeriesLiveReadoutCard(
                                     series = displaySeries,
-                                    contextLabel = "$dayStamp · ${if (isLunar) "Earth–Moon" else "Earth–Sun"} Distance",
+                                    contextLabel = "$dateTimeStamp · ${if (isLunar) "Earth–Moon" else "Earth–Sun"} Distance",
                                     isYearly = true,
-                                    year = currentTime.year,
+                                    year = activeKmYear,
                                     minStatLabel = if (isLunar) "Perigee" else "Perihelion",
                                     maxStatLabel = if (isLunar) "Apogee" else "Aphelion",
                                     badgeText = secondaryBadge,
+                                    primaryUnitLabel = activeUnit.label,
+                                    onPrimaryUnitClick = onToggleDistanceUnit,
                                     formatValue = { v -> formatDistanceValue(v, activeUnit) },
                                 )
                             }
@@ -1518,13 +1596,28 @@ fun MetricDetailPanel(
                     }
 
                     MetricDetailType.MOON_ILLUMINATION -> {
+                        val windowStart = remember(illumTimeframe, currentTime.toLocalDate()) {
+                            YearlyChartEngine.lunarIlluminationWindowStart(currentTime, illumTimeframe)
+                        }
                         val illumTagged = rememberCachedAsync(
-                            Pair(illumTimeframe, currentTime),
+                            Triple(illumTimeframe, windowStart, currentTime.zone),
                         ) {
                             YearlyChartEngine.computeLunarIllumination(currentTime, illumTimeframe)
                         }
                         val activeIllumTf = illumTagged?.key?.first ?: illumTimeframe
-                        val illumData = illumTagged?.value
+                        val activeWindowStart = illumTagged?.key?.second ?: windowStart
+                        val rawIllumData = illumTagged?.value
+                        val illumData = remember(rawIllumData, activeIllumTf, activeWindowStart, currentTime) {
+                            rawIllumData?.let { d ->
+                                val liveX = YearlyChartEngine.computeLunarIlluminationX(
+                                    currentTime = currentTime,
+                                    timeframe = activeIllumTf,
+                                    windowStart = activeWindowStart,
+                                )
+                                val liveY = YearlyChartEngine.computeInstantLunarIlluminationPct(currentTime)
+                                d.copy(series = d.series.copy(currentX = liveX, currentY = liveY))
+                            }
+                        }
                         ChartCardSurface {
                             LunarIlluminationChart(data = illumData, modifier = chartModifier)
                         }
@@ -1535,7 +1628,7 @@ fun MetricDetailPanel(
                                 series = s,
                                 contextLabel = "$dateTimeStamp · Lunar Illumination",
                                 isYearly = activeIllumTf == IlluminationTimeframe.YEARLY,
-                                year = currentTime.year,
+                                year = activeWindowStart.year,
                                 badgeText = trendBadge,
                                 badgeColor = colors.moonPath,
                                 formatValue = { v -> "${"%.1f".format(v.coerceIn(0f, 100f))}%" },
@@ -1587,6 +1680,8 @@ private fun ChartCardSurface(
 private fun MetricLiveReadoutCard(
     contextLabel: String,
     primaryValue: String,
+    primaryUnitLabel: String? = null,
+    onPrimaryUnitClick: (() -> Unit)? = null,
     badgeText: String? = null,
     badgeColor: Color? = null,
     bodyPosition: BodyPositionReadout? = null,
@@ -1649,11 +1744,12 @@ private fun MetricLiveReadoutCard(
                 }
             }
 
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(34.dp),
-                contentAlignment = Alignment.CenterStart,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
                     text = primaryValue,
@@ -1666,7 +1762,33 @@ private fun MetricLiveReadoutCard(
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (primaryUnitLabel != null && onPrimaryUnitClick != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FilledTonalButton(
+                        onClick = onPrimaryUnitClick,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colorScheme.secondaryContainer,
+                            contentColor = colorScheme.onSecondaryContainer,
+                        ),
+                        border = ButtonDefaults.outlinedButtonBorder(),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(28.dp)
+                            .widthIn(min = 52.dp),
+                    ) {
+                        Text(
+                            text = primaryUnitLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = GoogleSansFlexRounded,
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
 
             if (bodyPosition != null) {
@@ -1875,6 +1997,8 @@ private fun MetricSeriesLiveReadoutCard(
     isYearly: Boolean,
     year: Int,
     formatValue: (Float) -> String,
+    primaryUnitLabel: String? = null,
+    onPrimaryUnitClick: (() -> Unit)? = null,
     minStatLabel: String = if (isYearly) "Year Min" else "Day Min",
     maxStatLabel: String = if (isYearly) "Year Max" else "Day Max",
     badgeText: String? = null,
@@ -1903,8 +2027,8 @@ private fun MetricSeriesLiveReadoutCard(
         }
         val yearLen = LocalDate.of(year, 1, 1).lengthOfYear()
         fun dayDateOrNull(idx: Int, isZeroTied: Boolean): String? {
-            if (!isYearly || idx < 0 || series.yValues.size !in 365..366 || isZeroTied) return null
-            val dayOfYear = (idx + 1).coerceIn(1, yearLen)
+            if (!isYearly || idx < 0 || idx >= series.xValues.size || series.maxX !in 364f..367f || isZeroTied) return null
+            val dayOfYear = (series.xValues[idx].toInt() + 1).coerceIn(1, yearLen)
             return LocalDate.ofYearDay(year, dayOfYear).format(DATE_FMT_SHORT)
         }
         val minRes = if (minIdx >= 0) minVal to dayDateOrNull(minIdx, minVal == 0f && zeroCount > 5) else null
@@ -1929,6 +2053,8 @@ private fun MetricSeriesLiveReadoutCard(
     MetricLiveReadoutCard(
         contextLabel = contextLabel,
         primaryValue = primary,
+        primaryUnitLabel = primaryUnitLabel,
+        onPrimaryUnitClick = onPrimaryUnitClick,
         badgeText = badgeText,
         badgeColor = badgeColor,
         bodyPosition = bodyPosition,
@@ -2116,24 +2242,32 @@ private fun <K : Any, V : Any> rememberCachedAsync(
     enabled: Boolean = true,
     compute: () -> V,
 ): TaggedValue<K, V>? {
-    val cache = remember { LinkedHashMap<K, V>(8, 0.75f, true) }
+    val cache = remember { LinkedHashMap<K, V>(24, 0.75f, true) }
     var displayed by remember { mutableStateOf<TaggedValue<K, V>?>(null) }
+    val latestKey by rememberUpdatedState(key)
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestCompute by rememberUpdatedState(compute)
     val cachedNow = if (enabled) cache[key] else null
 
-    LaunchedEffect(key, enabled) {
-        if (!enabled) return@LaunchedEffect
-        val existing = cache[key]
-        if (existing != null) {
-            displayed = TaggedValue(key, existing)
-        } else {
-            val computed = withContext(Dispatchers.Default) { compute() }
-            if (cache.size >= 16) {
-                val eldest = cache.keys.firstOrNull()
-                if (eldest != null) cache.remove(eldest)
+    LaunchedEffect(Unit) {
+        snapshotFlow { if (latestEnabled) Pair(latestKey, latestCompute) else null }
+            .conflate()
+            .collect { pair ->
+                if (pair == null) return@collect
+                val (targetKey, computeFn) = pair
+                val existing = cache[targetKey]
+                if (existing != null) {
+                    displayed = TaggedValue(targetKey, existing)
+                } else {
+                    val computed = withContext(Dispatchers.Default) { computeFn() }
+                    if (cache.size >= 24) {
+                        val eldest = cache.keys.firstOrNull()
+                        if (eldest != null) cache.remove(eldest)
+                    }
+                    cache[targetKey] = computed
+                    displayed = TaggedValue(targetKey, computed)
+                }
             }
-            cache[key] = computed
-            displayed = TaggedValue(key, computed)
-        }
     }
 
     return if (cachedNow != null) TaggedValue(key, cachedNow) else displayed
@@ -2173,10 +2307,10 @@ private fun rememberLiveSeries(
                 currentY = interpolateSeries(raw.xValues, raw.yValues, curH),
             )
         } else {
-            val idx = dayIdx.coerceIn(0, raw.yValues.lastIndex)
+            val continuousDay = (dayIdx + curH / 24f).coerceIn(raw.minX, raw.maxX)
             raw.copy(
-                currentX = idx.toFloat(),
-                currentY = raw.yValues[idx],
+                currentX = continuousDay,
+                currentY = interpolateSeries(raw.xValues, raw.yValues, continuousDay),
             )
         }
     }
@@ -2201,11 +2335,9 @@ private fun interpolateSeries(xs: FloatArray, ys: FloatArray, targetX: Float): F
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DetailControlsRow(
     detailType: MetricDetailType,
-    resolvedUnits: ResolvedUnits,
     timeframe: DetailTimeframe,
     onTimeframeChange: (DetailTimeframe) -> Unit,
     sunRiseSetMode: SunRiseSetChartMode,
@@ -2218,8 +2350,6 @@ private fun DetailControlsRow(
     onIrrYearlyStatChange: (IrradianceYearlyStat) -> Unit,
     uvBand: UvBand,
     onUvBandChange: (UvBand) -> Unit,
-    uvUnit: UvDisplayUnit,
-    onUvUnitChange: (UvDisplayUnit) -> Unit,
     sunIllumMode: IlluminanceMode,
     onSunIllumModeChange: (IlluminanceMode) -> Unit,
     moonIllumMode: MoonIlluminanceMode,
@@ -2228,6 +2358,8 @@ private fun DetailControlsRow(
     onSunCtModeChange: (ColorTempMode) -> Unit,
     moonCtMode: MoonColorTempMode,
     onMoonCtModeChange: (MoonColorTempMode) -> Unit,
+    combinedPurkinje: Boolean,
+    onCombinedPurkinjeChange: (Boolean) -> Unit,
     distanceTab: DistanceTab,
     onDistanceTabChange: (DistanceTab) -> Unit,
     velocityTab: VelocityTab,
@@ -2269,16 +2401,7 @@ private fun DetailControlsRow(
             ColorTempMode.DIRECT,
         ).map { it.label to (it == sunCtMode) }
         MetricDetailType.MOON_COLOR_TEMP -> MoonColorTempMode.entries.map { it.label to (it == moonCtMode) }
-        MetricDetailType.SUN_DISTANCE -> listOf(
-            resolvedUnits.distanceShortLabel to (distanceTab == DistanceTab.LENGTH),
-            "AU" to (distanceTab == DistanceTab.BODY_UNIT),
-            "Orbit" to (distanceTab == DistanceTab.ORBIT),
-        )
-        MetricDetailType.MOON_DISTANCE -> listOf(
-            resolvedUnits.distanceShortLabel to (distanceTab == DistanceTab.LENGTH),
-            "LD" to (distanceTab == DistanceTab.BODY_UNIT),
-            "Orbit" to (distanceTab == DistanceTab.ORBIT),
-        )
+        MetricDetailType.SUN_DISTANCE, MetricDetailType.MOON_DISTANCE -> DistanceTab.entries.map { it.label to (it == distanceTab) }
         MetricDetailType.SUN_VELOCITY, MetricDetailType.MOON_VELOCITY -> VelocityTab.entries.map { it.label to (it == velocityTab) }
         MetricDetailType.MOON_DECLINATION -> MoonDeclinationMode.entries.map { it.label to (it == moonDeclinationMode) }
         else -> emptyList()
@@ -2306,19 +2429,34 @@ private fun DetailControlsRow(
     }
 
     if (pillItems.isNotEmpty() || showDY || detailType == MetricDetailType.MOON_ILLUMINATION) {
+        val controlLabelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             if (pillItems.isNotEmpty()) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f, fill = false),
+                val selectedIdx = pillItems.indexOfFirst { it.second }.takeIf { it >= 0 }
+                Box(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .horizontalScroll(rememberScrollState()),
                 ) {
-                    items(pillItems.indices.toList()) { idx ->
-                        val (label, selected) = pillItems[idx]
-                        StaticPill(label = label, selected = selected, onClick = { onPillClick(idx) })
+                    HeliosSegmentedButtonRow(
+                        items = pillItems.indices.toList(),
+                        selectedItem = selectedIdx,
+                        onSelect = { onPillClick(it) },
+                        equalWidth = false,
+                        minHeight = 32.dp,
+                        minSegmentWidth = 36.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    ) { idx, _ ->
+                        Text(
+                            text = pillItems[idx].first,
+                            style = controlLabelStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             } else {
@@ -2326,71 +2464,53 @@ private fun DetailControlsRow(
             }
 
             if (showDY) {
-                val timeframeLabelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)
                 Spacer(modifier = Modifier.width(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-                    DetailTimeframe.entries.forEachIndexed { idx, tf ->
-                        OutlinedToggleButton(
-                            checked = tf == timeframe,
-                            onCheckedChange = { onTimeframeChange(tf) },
-                            shapes = if (idx == 0) {
-                                ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            } else {
-                                ButtonGroupDefaults.connectedTrailingButtonShapes()
-                            },
-                            border = ButtonDefaults.outlinedButtonBorder(),
-                            colors = ToggleButtonDefaults.colors(
-                                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            ),
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Text(
-                                text = tf.label,
-                                style = timeframeLabelStyle,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
+                FilledTonalButton(
+                    onClick = { onTimeframeChange(timeframe.next()) },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                    border = ButtonDefaults.outlinedButtonBorder(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .widthIn(min = 58.dp),
+                ) {
+                    Text(
+                        text = timeframe.label,
+                        style = controlLabelStyle,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             } else if (detailType == MetricDetailType.MOON_ILLUMINATION) {
-                val timeframeLabelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-                    IlluminationTimeframe.entries.forEachIndexed { idx, tf ->
-                        OutlinedToggleButton(
-                            checked = tf == illumTimeframe,
-                            onCheckedChange = { onIllumTimeframeChange(tf) },
-                            shapes = when (idx) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                IlluminationTimeframe.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                            },
-                            border = ButtonDefaults.outlinedButtonBorder(),
-                            colors = ToggleButtonDefaults.colors(
-                                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            ),
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Text(
-                                text = tf.shortLabel,
-                                style = timeframeLabelStyle,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
+                FilledTonalButton(
+                    onClick = { onIllumTimeframeChange(illumTimeframe.next()) },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                    border = ButtonDefaults.outlinedButtonBorder(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .widthIn(min = 68.dp),
+                ) {
+                    Text(
+                        text = illumTimeframe.label,
+                        style = controlLabelStyle,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
     }
 
-    // Secondary pill row for Irradiance (Daily Max W/m² vs Daily Combined Energy kWh/m²).
+    // Secondary segmented row for Irradiance (Daily Max W/m² vs Daily Combined Energy kWh/m²).
     // Always reserve the exact 32.dp slot for non-Solar-Panel tabs so switching D <-> Y never wobbles the chart.
     if (detailType == MetricDetailType.SUN_IRRADIANCE && irrTab != IrradianceTab.SOLAR_PANEL) {
         Box(
@@ -2400,25 +2520,29 @@ private fun DetailControlsRow(
             contentAlignment = Alignment.CenterStart,
         ) {
             if (timeframe == DetailTimeframe.YEARLY) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IrradianceYearlyStat.entries.forEach { stat ->
-                        StaticPill(
-                            label = stat.label,
-                            selected = stat == irrYearlyStat,
-                            onClick = { onIrrYearlyStatChange(stat) },
-                        )
-                    }
+                val secondaryLabelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)
+                HeliosSegmentedButtonRow(
+                    items = IrradianceYearlyStat.entries,
+                    selectedItem = irrYearlyStat,
+                    onSelect = onIrrYearlyStatChange,
+                    equalWidth = false,
+                    minHeight = 32.dp,
+                    minSegmentWidth = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                ) { stat, _ ->
+                    Text(
+                        text = stat.label,
+                        style = secondaryLabelStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
     }
 
-    // Secondary unit toggle row for UV Index: UVI & mW/m² for Total UV, mW/m² only for UVA & UVB.
-    // Fixed 32.dp height avoids any vertical wobble when switching UV bands.
-    if (detailType == MetricDetailType.SUN_UV_INDEX) {
+    // Secondary lunar Purkinje toggle row for Combined Color Temp (affects only the Moon's share).
+    if (detailType == MetricDetailType.COMBINED_COLOR_TEMP) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2426,27 +2550,29 @@ private fun DetailControlsRow(
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Unit:",
+                    text = "Moon:",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (uvBand == UvBand.UVI) {
-                    UvDisplayUnit.entries.forEach { unit ->
-                        StaticPill(
-                            label = unit.label,
-                            selected = unit == uvUnit,
-                            onClick = { onUvUnitChange(unit) },
-                        )
-                    }
-                } else {
-                    StaticPill(
-                        label = UvDisplayUnit.MW_M2.label,
-                        selected = true,
-                        onClick = { onUvUnitChange(UvDisplayUnit.MW_M2) },
+                val secondaryLabelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)
+                HeliosSegmentedButtonRow(
+                    items = listOf(true),
+                    selectedItem = if (combinedPurkinje) true else null,
+                    onSelect = { onCombinedPurkinjeChange(!combinedPurkinje) },
+                    equalWidth = false,
+                    minHeight = 32.dp,
+                    minSegmentWidth = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                ) { _, _ ->
+                    Text(
+                        text = "Purkinje",
+                        style = secondaryLabelStyle,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -2474,6 +2600,7 @@ private fun StaticPill(
     Surface(
         shape = RoundedCornerShape(50),
         color = container,
+        border = BorderStroke(1.dp, content.copy(alpha = 0.35f)),
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick),
@@ -2570,16 +2697,30 @@ private fun SolarPanelCalculatorTile(
                     },
                     valueRange = 0f..359f,
                 )
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                val selectedFacing = QUICK_FACING_8.firstOrNull { (_, az) ->
+                    val diff = abs(normAz - az).let { d -> minOf(d, 360f - d) }
+                    diff < 2f
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                 ) {
-                    items(QUICK_FACING_8) { (dir, az) ->
-                        val diff = abs(normAz - az).let { d -> minOf(d, 360f - d) }
-                        StaticPill(
-                            label = dir,
-                            selected = diff < 2f,
-                            onClick = { onConfigChange(config.copy(azimuthDeg = az)) },
+                    HeliosSegmentedButtonRow(
+                        items = QUICK_FACING_8,
+                        selectedItem = selectedFacing,
+                        onSelect = { (_, az) -> onConfigChange(config.copy(azimuthDeg = az)) },
+                        equalWidth = false,
+                        minHeight = 30.dp,
+                        minSegmentWidth = 34.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { (dir, _), _ ->
+                        Text(
+                            text = dir,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -2595,24 +2736,30 @@ private fun SolarPanelCalculatorTile(
                     style = MaterialTheme.typography.labelMedium,
                     color = colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StaticPill(
-                        label = "Panels",
-                        selected = !config.useAreaMode,
-                        onClick = {
-                            if (config.useAreaMode) {
-                                onConfigChange(config.copy(useAreaMode = false, efficiencyPercent = 85f))
-                            }
-                        },
-                    )
-                    StaticPill(
-                        label = "Area (${resolvedUnits.areaShortLabel})",
-                        selected = config.useAreaMode,
-                        onClick = {
-                            if (!config.useAreaMode) {
-                                onConfigChange(config.copy(useAreaMode = true, efficiencyPercent = 20f))
-                            }
-                        },
+                HeliosSegmentedButtonRow(
+                    items = listOf(false, true),
+                    selectedItem = config.useAreaMode,
+                    onSelect = { useArea ->
+                        if (useArea != config.useAreaMode) {
+                            onConfigChange(
+                                config.copy(
+                                    useAreaMode = useArea,
+                                    efficiencyPercent = if (useArea) 20f else 85f,
+                                ),
+                            )
+                        }
+                    },
+                    equalWidth = false,
+                    minHeight = 32.dp,
+                    minSegmentWidth = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                ) { useArea, _ ->
+                    Text(
+                        text = if (useArea) "Area (${resolvedUnits.areaShortLabel})" else "Panels",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -2787,6 +2934,7 @@ private fun subtitleFor(
     uvUnit: UvDisplayUnit,
     velocityTab: VelocityTab,
     distanceTab: DistanceTab,
+    distanceUseBodyUnit: Boolean,
     moonDeclinationMode: MoonDeclinationMode,
     sunRiseSetMode: SunRiseSetChartMode,
     moonRiseSetMode: MoonRiseSetChartMode,
@@ -2841,13 +2989,11 @@ private fun subtitleFor(
         if (timeframe == DetailTimeframe.DAILY) "Daily optical air mass (log scale)" else "Yearly minimum daily air mass"
     MetricDetailType.SUN_DISTANCE -> when (distanceTab) {
         DistanceTab.ORBIT -> "Keplerian elliptical orbit"
-        DistanceTab.BODY_UNIT -> "Yearly Earth–Sun distance (AU)"
-        DistanceTab.LENGTH -> "Yearly Earth–Sun distance (${resolvedUnits.distanceShortLabel})"
+        DistanceTab.CHART -> "Yearly Earth–Sun distance (${if (distanceUseBodyUnit) "AU" else resolvedUnits.distanceShortLabel})"
     }
     MetricDetailType.MOON_DISTANCE -> when (distanceTab) {
         DistanceTab.ORBIT -> "Keplerian elliptical orbit"
-        DistanceTab.BODY_UNIT -> "Yearly Earth–Moon distance (LD)"
-        DistanceTab.LENGTH -> "Yearly Earth–Moon distance (${resolvedUnits.distanceShortLabel})"
+        DistanceTab.CHART -> "Yearly Earth–Moon distance (${if (distanceUseBodyUnit) "LD" else resolvedUnits.distanceShortLabel})"
     }
     MetricDetailType.SUN_VELOCITY, MetricDetailType.MOON_VELOCITY -> when (velocityTab) {
         VelocityTab.PER_MIN -> "Instantaneous elevation rate (°/min)"
@@ -2860,7 +3006,7 @@ private fun subtitleFor(
     MetricDetailType.MOON_ILLUMINATION -> when (illumTimeframe) {
         IlluminationTimeframe.DAILY -> "24-hour lunar illumination"
         IlluminationTimeframe.WEEKLY -> "7-day lunar illumination"
-        IlluminationTimeframe.MONTHLY -> "30-day synodic cycle"
+        IlluminationTimeframe.MONTHLY -> "Monthly lunar phase cycle"
         IlluminationTimeframe.YEARLY -> "Yearly lunar phase cycles"
     }
 }

@@ -19,7 +19,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,18 +28,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
-import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -112,7 +110,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimeMachine(
     time: ZonedDateTime,
@@ -186,12 +184,12 @@ fun TimeMachine(
             .padding(top = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Date / Time / H-D-Y header row
+        // Date / Time / View-mode header row
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 10.dp)
                 .height(42.dp),
         ) {
             Box(
@@ -259,38 +257,29 @@ fun TimeMachine(
                         .height(28.dp),
                 )
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                    verticalAlignment = Alignment.CenterVertically,
+                FilledTonalButton(
+                    onClick = {
+                        flingJob?.cancel()
+                        flingJob = null
+                        selectedFilterType = selectedFilterType.next()
+                    },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                    border = ButtonDefaults.outlinedButtonBorder(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(28.dp)
+                        .widthIn(min = 58.dp),
                 ) {
-                    TimeMachineFilter.entries.forEachIndexed { index, filter ->
-                        OutlinedToggleButton(
-                            checked = filter == selectedFilterType,
-                            onCheckedChange = {
-                                flingJob?.cancel()
-                                flingJob = null
-                                selectedFilterType = filter
-                            },
-                            shapes = when (index) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                TimeMachineFilter.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                            },
-                            border = ButtonDefaults.outlinedButtonBorder(),
-                            colors = ToggleButtonDefaults.colors(
-                                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                            ),
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Text(
-                                text = stringResource(id = filter.label),
-                                textAlign = TextAlign.Center,
-                                fontSize = 12.sp,
-                            )
-                        }
-                    }
+                    Text(
+                        text = stringResource(id = selectedFilterType.label),
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
@@ -464,7 +453,7 @@ fun TimeMachine(
                 val center = w / 2f
                 val strokePx = 1.dp.toPx()
                 val halfStroke = strokePx / 2f
-                val radiusPx = (16.dp.toPx() - halfStroke).coerceAtLeast(0f)
+                val radiusPx = (20.dp.toPx() - halfStroke).coerceAtLeast(0f)
                 val triHeight = 8.dp.toPx()
                 val triBaseHalf = (triHeight * 2f).coerceAtMost((w / 2f - halfStroke - radiusPx).coerceAtLeast(0f))
 
@@ -782,12 +771,13 @@ fun TimeMachine(
 }
 
 /**
- * Occupies the flexible slot between the centered Time button and the H/D/Y toggle group.
+ * Occupies the flexible slot between the centered Time button and the Hour/Day/Year tonal toggle.
  * - In real-time mode ([isAutoUpdate] == true): renders a pulsing live dot right next to the
  *   Time button (outside the button).
  * - In time-machine mode ([isAutoUpdate] == false): smoothly morphs and glides that indicator
  *   into a tonal circular Reset-to-Now button with border anchored at a fixed 12.dp to the left
- *   of H (so Time length changes like 9:59 AM -> 10:00 AM never cause horizontal wobble).
+ *   of the view-mode toggle (so Time length changes like 9:59 AM -> 10:00 AM never cause
+ *   horizontal wobble).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -868,10 +858,10 @@ private fun LiveOrResetControl(
         val width = constraints.maxWidth
         val height = constraints.maxHeight
 
-        // Anchor Reset at a fixed distance from the H/D/Y group on the right so variable
+        // Anchor Reset at a fixed distance from the view-mode toggle on the right so variable
         // Time widths (e.g. 9:59 AM vs 10:00 AM) never shift the Reset button horizontally.
-        val resetGapFromHPx = 12.dp.roundToPx()
-        val resetX = (width - placeable.width - resetGapFromHPx).coerceAtLeast(0)
+        val resetGapFromTogglePx = 12.dp.roundToPx()
+        val resetX = (width - placeable.width - resetGapFromTogglePx).coerceAtLeast(0)
         val x = (resetX * t).roundToInt()
         val y = (height - placeable.height) / 2
 

@@ -52,11 +52,15 @@ object CombinedLightMetrics {
     /**
      * Returns the overall combined correlated color temperature (Kelvin) of Sun + Moon for [mode],
      * or [Double.NaN] when neither source provides measurable light above [MIN_COLOR_TEMP_LUX].
+     *
+     * When [lunarPurkinje] is `true`, the Moon's share uses its Purkinje-shifted perceived color
+     * temperature while the Sun's share remains strictly physical.
      */
     fun combineColorTemp(
         sun: SunMetrics.SunMetricsResult?,
         moon: MoonMetrics.LunarMetricsResult?,
         mode: ColorTempMode,
+        lunarPurkinje: Boolean = false,
     ): Double {
         val sunLux: Double
         val sunTempK: Double
@@ -68,25 +72,34 @@ object CombinedLightMetrics {
                 sunLux = sun?.globalIlluminance ?: 0.0
                 sunTempK = sun?.globalColorTemp ?: Double.NaN
                 moonLux = moon?.globalIlluminanceLux ?: 0.0
-                // Prefer physical moonlight CCT; fall back to diffused/perceived CCT when overcast
-                // occludes the direct lunar beam while measurable moonlight still reaches the ground.
-                moonTempK = moon?.colorTempKelvin?.takeIf { it.isFinite() }
-                    ?: moon?.perceivedColorTempKelvin
-                    ?: Double.NaN
+                moonTempK = selectLunarColorTemp(
+                    directK = moon?.colorTempKelvin ?: Double.NaN,
+                    perceivedK = moon?.perceivedColorTempKelvin ?: Double.NaN,
+                    mode = mode,
+                    lunarPurkinje = lunarPurkinje,
+                )
             }
             ColorTempMode.DIRECT -> {
                 sunLux = sun?.directIlluminance ?: 0.0
                 sunTempK = sun?.colorTemp ?: Double.NaN
                 moonLux = moon?.directIlluminanceLux ?: 0.0
-                moonTempK = moon?.colorTempKelvin ?: Double.NaN
+                moonTempK = selectLunarColorTemp(
+                    directK = moon?.colorTempKelvin ?: Double.NaN,
+                    perceivedK = moon?.perceivedColorTempKelvin ?: Double.NaN,
+                    mode = mode,
+                    lunarPurkinje = lunarPurkinje,
+                )
             }
             ColorTempMode.DIFFUSE -> {
                 sunLux = sun?.diffuseIlluminance ?: 0.0
                 sunTempK = sun?.diffuseColorTemp ?: Double.NaN
                 moonLux = moon?.diffuseIlluminanceLux ?: 0.0
-                moonTempK = moon?.perceivedColorTempKelvin?.takeIf { it.isFinite() }
-                    ?: moon?.colorTempKelvin
-                    ?: Double.NaN
+                moonTempK = selectLunarColorTemp(
+                    directK = moon?.colorTempKelvin ?: Double.NaN,
+                    perceivedK = moon?.perceivedColorTempKelvin ?: Double.NaN,
+                    mode = mode,
+                    lunarPurkinje = lunarPurkinje,
+                )
             }
         }
 
@@ -96,6 +109,32 @@ object CombinedLightMetrics {
             moonLux = moonLux,
             moonTempK = moonTempK,
         )
+    }
+
+    /**
+     * Selects the lunar share's color temperature (K) for a given [mode] and [lunarPurkinje] flag.
+     * Only affects the Moon's contribution; solar color temperature is untouched.
+     */
+    fun selectLunarColorTemp(
+        directK: Double,
+        perceivedK: Double,
+        mode: ColorTempMode,
+        lunarPurkinje: Boolean,
+    ): Double = when (mode) {
+        ColorTempMode.DIRECT -> if (lunarPurkinje) {
+            if (directK.isFinite()) {
+                perceivedK.takeIf { it.isFinite() } ?: directK
+            } else {
+                Double.NaN
+            }
+        } else {
+            directK
+        }
+        ColorTempMode.GLOBAL, ColorTempMode.DIFFUSE -> if (lunarPurkinje) {
+            perceivedK.takeIf { it.isFinite() } ?: directK
+        } else {
+            directK.takeIf { it.isFinite() } ?: perceivedK
+        }
     }
 
     /**

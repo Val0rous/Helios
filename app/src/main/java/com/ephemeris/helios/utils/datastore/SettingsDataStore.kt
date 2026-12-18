@@ -283,6 +283,7 @@ data class AppSettings(
     val colorTempMode: ColorTempMode = ColorTempMode.DIRECT,
     val moonIlluminanceMode: MoonIlluminanceMode = MoonIlluminanceMode.GLOBAL,
     val moonColorTempMode: MoonColorTempMode = MoonColorTempMode.PURKINJE,
+    val combinedColorTempPurkinje: Boolean = true,
     val moonDeclinationMode: MoonDeclinationMode = MoonDeclinationMode.GEOCENTRIC,
     val distanceUnit: DistanceUnit = DistanceUnit.KM,
     val moonDistanceUnit: MoonDistanceUnit = MoonDistanceUnit.KM,
@@ -332,6 +333,7 @@ class SettingsDataStore(private val context: Context) {
     private val colorTempModeKey = stringPreferencesKey("color_temp_mode")
     private val moonIlluminanceModeKey = stringPreferencesKey("moon_illuminance_mode")
     private val moonColorTempModeKey = stringPreferencesKey("moon_color_temp_mode")
+    private val combinedColorTempPurkinjeKey = booleanPreferencesKey("combined_color_temp_purkinje")
     private val moonDeclinationModeKey = stringPreferencesKey("moon_declination_mode")
     private val distanceUnitKey = stringPreferencesKey("distance_unit")
     private val moonDistanceUnitKey = stringPreferencesKey("moon_distance_unit")
@@ -387,6 +389,7 @@ class SettingsDataStore(private val context: Context) {
                 colorTempMode = ColorTempMode.fromName(preferences[colorTempModeKey]),
                 moonIlluminanceMode = MoonIlluminanceMode.fromName(preferences[moonIlluminanceModeKey]),
                 moonColorTempMode = MoonColorTempMode.fromName(preferences[moonColorTempModeKey]),
+                combinedColorTempPurkinje = preferences[combinedColorTempPurkinjeKey] ?: true,
                 moonDeclinationMode = MoonDeclinationMode.fromName(preferences[moonDeclinationModeKey]),
                 distanceUnit = DistanceUnit.fromName(preferences[distanceUnitKey]),
                 moonDistanceUnit = MoonDistanceUnit.fromName(preferences[moonDistanceUnitKey]),
@@ -500,6 +503,12 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setMoonColorTempMode(mode: MoonColorTempMode) {
         context.dataStore.edit { preferences ->
             preferences[moonColorTempModeKey] = mode.name
+        }
+    }
+
+    suspend fun setCombinedColorTempPurkinje(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[combinedColorTempPurkinjeKey] = enabled
         }
     }
 

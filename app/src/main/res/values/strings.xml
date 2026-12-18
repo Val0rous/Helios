@@ -101,6 +101,9 @@
     <string name="show_all_lunistices">Show all %1$d</string>
     <string name="show_less">Show less</string>
 
+    <string name="hour">Hour</string>
+    <string name="day">Day</string>
+    <string name="year">Year</string>
     <string name="hour_abbreviation">H</string>
     <string name="day_abbreviation">D</string>
     <string name="year_abbreviation">Y</string>

@@ -71,6 +71,7 @@ data class HomeUiState(
     val isEclipseLoading: Boolean = false,
     val illuminanceMode: IlluminanceMode = IlluminanceMode.GLOBAL,
     val colorTempMode: ColorTempMode = ColorTempMode.DIRECT,
+    val combinedColorTempPurkinje: Boolean = true,
     val unitSystem: MeasurementUnitSystem = MeasurementUnitSystem.SYSTEM,
     val customUnits: ResolvedUnits = ResolvedUnits.METRIC,
     val combinedIlluminance: Double = 0.0,
@@ -397,11 +398,13 @@ class HomeViewModel(
             sun = sun.metrics,
             moon = moon.metrics,
             mode = settings.colorTempMode,
+            lunarPurkinje = settings.combinedColorTempPurkinje,
         )
         val combinedPeakColorTemp = CombinedLightMetrics.combineColorTemp(
             sun = sun.dailyPeakMetrics,
             moon = moon.dailyPeakMetrics,
             mode = settings.colorTempMode,
+            lunarPurkinje = settings.combinedColorTempPurkinje,
         )
 
         val isEclipseLoading = eclipse.eclipseToday == null &&
@@ -427,6 +430,7 @@ class HomeViewModel(
             isEclipseLoading = isEclipseLoading,
             illuminanceMode = settings.illuminanceMode,
             colorTempMode = settings.colorTempMode,
+            combinedColorTempPurkinje = settings.combinedColorTempPurkinje,
             unitSystem = settings.unitSystem,
             customUnits = settings.customUnits,
             combinedIlluminance = combinedIlluminance,

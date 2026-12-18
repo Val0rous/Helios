@@ -30,7 +30,7 @@ fun MetricModePill(
         alpha = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) 0.14f else 0.10f,
     ),
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    border: BorderStroke? = null,
+    border: BorderStroke? = BorderStroke(1.dp, contentColor.copy(alpha = 0.35f)),
 ) {
     Surface(
         shape = CircleShape,

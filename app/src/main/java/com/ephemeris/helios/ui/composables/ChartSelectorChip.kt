@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedToggleButton
@@ -107,34 +108,26 @@ fun ChartControlBar(
             )
         }
 
-        // Right: D / M / Y timeframe segmented buttons
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-            verticalAlignment = Alignment.CenterVertically,
+        // Right: Single bordered tonal timeframe toggle (Day -> Month -> Year)
+        FilledTonalButton(
+            onClick = { onTimeframeChange(selectedTimeframe.next()) },
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ),
+            border = buttonBorder,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            modifier = Modifier
+                .height(32.dp)
+                .widthIn(min = 68.dp),
         ) {
-            ChartTimeframe.entries.forEachIndexed { index, tf ->
-                OutlinedToggleButton(
-                    checked = tf == selectedTimeframe,
-                    onCheckedChange = { onTimeframeChange(tf) },
-                    shapes = when (index) {
-                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                        ChartTimeframe.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                    },
-                    border = buttonBorder,
-                    colors = buttonColors,
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Text(
-                        text = tf.shortLabel,
-                        style = labelStyle,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
+            Text(
+                text = selectedTimeframe.label,
+                style = labelStyle,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }
