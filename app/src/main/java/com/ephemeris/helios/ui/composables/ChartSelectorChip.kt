@@ -1,6 +1,7 @@
 package com.ephemeris.helios.ui.composables
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,9 +62,7 @@ fun ChartControlBar(
     )
     val buttonBorder = ButtonDefaults.outlinedButtonBorder()
 
-    Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(
@@ -73,95 +72,111 @@ fun ChartControlBar(
                 bottom = bottomPadding,
             ),
     ) {
-        // Left: Elevation / Trajectory segmented buttons
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            charts.forEachIndexed { index, chart ->
-                val shapes = when (index) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    charts.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                }
-                ChartSelectorChip(
-                    chartType = chart,
-                    isSelected = chart == selectedChart,
-                    onSelectedChartTypeChange = onSelectedChartChange,
-                    shapes = shapes,
-                )
-            }
-        }
+        val isCompactWidth = maxWidth < 332.dp
+        val chipHorizontalPadding = if (isCompactWidth) 7.dp else 11.dp
+        val chipIconSpacing = if (isCompactWidth) 3.dp else 4.dp
+        val projectionHorizontalPadding = if (isCompactWidth) 7.5.dp else 10.dp
+        val projectionMinWidth = if (isCompactWidth) 32.dp else 38.dp
+        val timeframeHorizontalPadding = if (isCompactWidth) 8.dp else 10.dp
+        val timeframeMinWidth = if (isCompactWidth) 48.dp else 54.dp
 
-        // Center: sin / lin projection segmented buttons.
-        // Disable Material's 48.dp horizontal minimum interactive padding on these narrow
-        // segments so `ConnectedSpaceBetween` (2.dp) stays tight and doesn't crowd 360.dp phones.
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            // Left: Elevation / Trajectory segmented buttons
             Row(
                 horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedToggleButton(
-                    checked = isApparentElevation,
-                    onCheckedChange = { if (it) onApparentElevationChange(true) },
-                    shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
-                    border = buttonBorder,
-                    colors = buttonColors,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .widthIn(min = 34.dp),
-                ) {
-                    Text(
-                        text = "sin",
-                        style = labelStyle,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                OutlinedToggleButton(
-                    checked = !isApparentElevation,
-                    onCheckedChange = { if (it) onApparentElevationChange(false) },
-                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                    border = buttonBorder,
-                    colors = buttonColors,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .widthIn(min = 34.dp),
-                ) {
-                    Text(
-                        text = "lin",
-                        style = labelStyle,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
+                charts.forEachIndexed { index, chart ->
+                    val shapes = when (index) {
+                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        charts.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                    }
+                    ChartSelectorChip(
+                        chartType = chart,
+                        isSelected = chart == selectedChart,
+                        onSelectedChartTypeChange = onSelectedChartChange,
+                        shapes = shapes,
+                        horizontalPadding = chipHorizontalPadding,
+                        iconSpacing = chipIconSpacing,
                     )
                 }
             }
-        }
 
-        // Right: Single bordered tonal timeframe toggle (Day -> Month -> Year)
-        FilledTonalButton(
-            onClick = { onTimeframeChange(selectedTimeframe.next()) },
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
-            border = buttonBorder,
-            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
-            modifier = Modifier
-                .height(32.dp)
-                .widthIn(min = 54.dp),
-        ) {
-            Text(
-                text = selectedTimeframe.label,
-                style = labelStyle,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false,
-            )
+            // Center: sin / lin projection segmented buttons.
+            // Disable Material's 48.dp horizontal minimum interactive padding on these narrow
+            // segments so `ConnectedSpaceBetween` (2.dp) stays tight without crowding phones.
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedToggleButton(
+                        checked = isApparentElevation,
+                        onCheckedChange = { if (it) onApparentElevationChange(true) },
+                        shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                        border = buttonBorder,
+                        colors = buttonColors,
+                        contentPadding = PaddingValues(horizontal = projectionHorizontalPadding, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .widthIn(min = projectionMinWidth),
+                    ) {
+                        Text(
+                            text = "sin",
+                            style = labelStyle,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    OutlinedToggleButton(
+                        checked = !isApparentElevation,
+                        onCheckedChange = { if (it) onApparentElevationChange(false) },
+                        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                        border = buttonBorder,
+                        colors = buttonColors,
+                        contentPadding = PaddingValues(horizontal = projectionHorizontalPadding, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .widthIn(min = projectionMinWidth),
+                    ) {
+                        Text(
+                            text = "lin",
+                            style = labelStyle,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            // Right: Single bordered tonal timeframe toggle (Day -> Month -> Year)
+            FilledTonalButton(
+                onClick = { onTimeframeChange(selectedTimeframe.next()) },
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+                border = buttonBorder,
+                contentPadding = PaddingValues(horizontal = timeframeHorizontalPadding, vertical = 0.dp),
+                modifier = Modifier
+                    .height(32.dp)
+                    .widthIn(min = timeframeMinWidth),
+            ) {
+                Text(
+                    text = selectedTimeframe.label,
+                    style = labelStyle,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -173,8 +188,10 @@ fun ChartSelectorChip(
     isSelected: Boolean,
     onSelectedChartTypeChange: (Charts) -> Unit,
     shapes: ToggleButtonShapes,
+    horizontalPadding: Dp = 11.dp,
+    iconSpacing: Dp = 4.dp,
 ) {
-    val iconModifier = Modifier.size(15.dp)
+    val iconModifier = Modifier.size(16.dp)
     OutlinedToggleButton(
         checked = isSelected,
         onCheckedChange = { onSelectedChartTypeChange(chartType) },
@@ -184,7 +201,7 @@ fun ChartSelectorChip(
             checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
             checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         ),
-        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 0.dp),
         modifier = Modifier.height(32.dp),
     ) {
         Icon(
@@ -192,7 +209,7 @@ fun ChartSelectorChip(
             contentDescription = null,
             modifier = iconModifier,
         )
-        Spacer(Modifier.width(3.dp))
+        Spacer(Modifier.width(iconSpacing))
         Text(
             text = stringResource(chartType.label),
             style = chartControlLabelStyle(),

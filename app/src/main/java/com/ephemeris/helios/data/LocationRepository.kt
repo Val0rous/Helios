@@ -221,9 +221,7 @@ class LocationRepository(
         selectImmediately: Boolean = false,
     ) {
         scope.launch {
-            val fullName = listOfNotNull(place.displayName, place.secondaryText)
-                .joinToString(", ")
-                .ifBlank { place.displayName }
+            val fullName = place.savedName.trim().ifBlank { place.displayName }
             val enriched = enrichCoordinates(
                 coordinates = Coordinates(
                     latitude = place.latitude,

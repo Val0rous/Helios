@@ -25,6 +25,7 @@ import com.ephemeris.helios.ui.composables.charts.drawMilkyWayPeriodElevationBac
 import com.ephemeris.helios.ui.composables.charts.drawMilkyWayTrajectoryBackground
 import com.ephemeris.helios.ui.composables.charts.drawPlanetIcon
 import com.ephemeris.helios.ui.composables.charts.planetChartColor
+import com.ephemeris.helios.ui.theme.CardCornerRadius
 import com.ephemeris.helios.ui.viewmodels.PlanetRowUi
 import com.ephemeris.helios.ui.viewmodels.SpaceDailyCurves
 import com.ephemeris.helios.utils.Charts
@@ -112,8 +113,8 @@ fun SpaceChartCard(
         onApparentElevationChange = { isApparentElevation = it },
         selectedTimeframe = selectedTimeframe,
         onTimeframeChange = { selectedTimeframe = it },
-        topCornerRadius = 22.dp,
-        bottomCornerRadius = 22.dp,
+        topCornerRadius = CardCornerRadius,
+        bottomCornerRadius = CardCornerRadius,
         modifier = modifier.padding(horizontal = 16.dp),
     ) { chartModifier ->
         when {

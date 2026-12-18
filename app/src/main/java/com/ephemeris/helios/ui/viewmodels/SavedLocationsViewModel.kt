@@ -66,6 +66,21 @@ class SavedLocationsViewModel(
         }
     }
 
+    fun submitSearch() {
+        val trimmed = _searchQuery.value.trim()
+        searchJob?.cancel()
+        if (trimmed.length < 2) {
+            _searchResults.value = emptyList()
+            _isSearching.value = false
+            return
+        }
+        searchJob = viewModelScope.launch {
+            _isSearching.value = true
+            _searchResults.value = locationRepository.searchPlaces(trimmed)
+            _isSearching.value = false
+        }
+    }
+
     fun clearSearch() {
         searchJob?.cancel()
         _searchQuery.value = ""
@@ -75,7 +90,9 @@ class SavedLocationsViewModel(
 
     fun addSearchedPlace(place: PlaceSearchResult, selectImmediately: Boolean = false) {
         locationRepository.addSearchedPlace(place, selectImmediately = selectImmediately)
-        clearSearch()
+        if (selectImmediately) {
+            clearSearch()
+        }
     }
 
     fun saveCurrentLocationToList() {

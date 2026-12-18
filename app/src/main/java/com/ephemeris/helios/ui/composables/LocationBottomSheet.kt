@@ -703,137 +703,177 @@ internal fun LocationDetailsContent(
         targetValue = if (isTracking) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         label = "contentColor",
     )
+    val subtitleColor by animateColorAsState(
+        targetValue = if (isTracking) {
+            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f)
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        label = "subtitleColor",
+    )
     val iconTint by animateColorAsState(
         targetValue = if (isTracking) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
         label = "iconTint",
     )
 
+    val topTileShape = RoundedCornerShape(
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = 5.dp,
+        bottomEnd = 5.dp,
+    )
+    val bottomTileShape = RoundedCornerShape(
+        topStart = 5.dp,
+        topEnd = 5.dp,
+        bottomStart = 18.dp,
+        bottomEnd = 18.dp,
+    )
+
     Column(modifier = Modifier.fillMaxWidth()) {
-        // Continuous Tracking Expressive Toggle
-        Surface(
-            color = surfaceColor,
-            shape = RoundedCornerShape(28.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp)),
+        // Grouped GPS controls: Continuous Tracking + one-time Get Current Location
+        Column(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
+            // Top Tile: Continuous Tracking Expressive Toggle
+            Surface(
+                color = surfaceColor,
+                shape = topTileShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .toggleable(
-                        value = isTracking,
-                        onValueChange = onToggleTracking,
-                        role = Role.Switch,
-                    )
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_my_location),
-                        contentDescription = null,
-                        tint = iconTint,
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Text(
-                        text = "Continuous Tracking",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = contentColor,
-                    )
-                }
-
-                val switchIcon: @Composable () -> Unit = if (isTracking) {
-                    {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize),
-                        )
-                    }
-                } else {
-                    {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize),
-                        )
-                    }
-                }
-                Switch(
-                    checked = isTracking,
-                    onCheckedChange = null,
-                    thumbContent = switchIcon,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // One-time GPS fix action row directly below Continuous Tracking
-        val isSearchingGps = locationStatus == LocationStatus.SEARCHING
-        val oneTimeShape = RoundedCornerShape(20.dp)
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = oneTimeShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(oneTimeShape)
-                .clickable(
-                    enabled = !isSearchingGps,
-                    role = Role.Button,
-                    onClick = onGetCurrentLocation,
-                ),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .clip(topTileShape),
             ) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = isTracking,
+                            onValueChange = onToggleTracking,
+                            role = Role.Switch,
+                        )
+                        .padding(horizontal = 18.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    if (isSearchingGps) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
                         Icon(
-                            painter = painterResource(id = R.drawable.ic_location_searching),
+                            painter = painterResource(id = R.drawable.ic_my_location),
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
+                            tint = iconTint,
+                            modifier = Modifier.size(22.dp),
                         )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Continuous Tracking",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = contentColor,
+                            )
+                            Text(
+                                text = if (isTracking) {
+                                    "Updating location automatically via GPS"
+                                } else {
+                                    "Follow your position automatically via GPS"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = subtitleColor,
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isSearchingGps) "Getting Current Location…" else "Get Current Location",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = if (isTracking) {
-                                "Force a fresh GPS fix now"
-                            } else {
-                                "Update once using device GPS"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    val switchIcon: @Composable () -> Unit = if (isTracking) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(SwitchDefaults.IconSize),
+                            )
+                        }
+                    } else {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(SwitchDefaults.IconSize),
+                            )
+                        }
                     }
+                    Switch(
+                        checked = isTracking,
+                        onCheckedChange = null,
+                        thumbContent = switchIcon,
+                    )
                 }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+            }
+
+            // Bottom Tile: One-time GPS fix
+            val isSearchingGps = locationStatus == LocationStatus.SEARCHING
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = bottomTileShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(bottomTileShape)
+                    .clickable(
+                        enabled = !isSearchingGps,
+                        role = Role.Button,
+                        onClick = onGetCurrentLocation,
+                    ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (isSearchingGps) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_location_searching),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isSearchingGps) "Getting Current Location…" else "Get Current Location",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = if (isTracking) {
+                                    "Force a fresh GPS fix now"
+                                } else {
+                                    "Update once using device GPS"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
 

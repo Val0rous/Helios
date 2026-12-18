@@ -4,13 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -31,13 +25,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -51,10 +46,12 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PinDrop
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExpandedFullScreenSearchBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -63,6 +60,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SearchBar
+import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.SearchBarValue
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -72,6 +72,7 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -81,20 +82,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -114,6 +114,7 @@ import com.ephemeris.helios.utils.LocalIs24HourFormat
 import com.ephemeris.helios.utils.LocationPermissionWrapper
 import com.ephemeris.helios.utils.LocationStatus
 import com.ephemeris.helios.utils.Phases
+import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.MoonMetrics
 import com.ephemeris.helios.utils.calc.SolarEphemeris
 import com.ephemeris.helios.utils.formatClockTime
@@ -179,6 +180,7 @@ class SavedLocationsActivity : ComponentActivity() {
                             snackbarHostState = snackbarHostState,
                             onBack = { finish() },
                             onSearchQueryChange = vm::onSearchQueryChange,
+                            onSearchSubmit = vm::submitSearch,
                             onClearSearch = vm::clearSearch,
                             onGetCurrentLocation = {
                                 vm.onLocationRequestStarted()
@@ -276,6 +278,8 @@ private data class LocationCardEphemeris(
     val sunAltitudeDeg: Double,
     val phaseLabel: String,
     val isSunUp: Boolean,
+    val moonAltitudeDeg: Double,
+    val isMoonUp: Boolean,
     val moonPhase: MoonPhaseAppearance,
     val moonIlluminationPct: Int,
     val sunriseText: String?,
@@ -284,6 +288,11 @@ private data class LocationCardEphemeris(
     val skyGradient: List<Color>,
     val isNightSky: Boolean,
 )
+
+private fun formatAltitudeDegrees(altitudeDeg: Double): String {
+    val rounded = altitudeDeg.roundToInt()
+    return if (rounded == 0 && abs(altitudeDeg) > 0.05) "0°" else "$rounded°"
+}
 
 private fun resolveZoneId(timezoneId: String?, longitude: Double): ZoneId {
     if (!timezoneId.isNullOrBlank()) {
@@ -349,11 +358,17 @@ private fun computeCardEphemeris(
         else -> null
     }
 
+    val moonPos = LunarEphemeris.calculatePosition(localZdt, coordinates)
+    val moonAlt = moonPos.altitude
+    val isMoonUp = moonAlt >= coordinates.moonApparentHorizonAlt
+
     return LocationCardEphemeris(
         localClock = formatClockTime(localZdt.toLocalTime(), is24Hour, locale),
         sunAltitudeDeg = alt,
         phaseLabel = phaseLabel,
         isSunUp = isSunUp,
+        moonAltitudeDeg = moonAlt,
+        isMoonUp = isMoonUp,
         moonPhase = moonAppearance,
         moonIlluminationPct = moonMetrics.illuminationPercent.roundToInt().coerceIn(0, 100),
         sunriseText = decimalHourToClock(dailyEvents.sunrise, is24Hour, locale),
@@ -377,6 +392,7 @@ internal fun SavedLocationsScreen(
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onSearchSubmit: () -> Unit,
     onClearSearch: () -> Unit,
     onGetCurrentLocation: () -> Unit,
     onSaveActiveLocation: () -> Unit,
@@ -386,10 +402,145 @@ internal fun SavedLocationsScreen(
     onRemoveSavedLocation: (SavedLocation, Int) -> Unit,
     onRequestRename: (SavedLocation) -> Unit,
     onOpenAddByCoordinates: () -> Unit,
+    initialSearchBarValue: SearchBarValue = SearchBarValue.Collapsed,
 ) {
-    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    val searchBarState = rememberSearchBarState(initialValue = initialSearchBarValue)
+    val textFieldState = rememberTextFieldState(initialText = searchQuery)
+
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }.collect { text ->
+            if (text != searchQuery) {
+                onSearchQueryChange(text)
+            }
+        }
+    }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery != textFieldState.text.toString()) {
+            textFieldState.setTextAndPlaceCursorAtEnd(searchQuery)
+        }
+    }
+
+    var wasExpanded by remember { mutableStateOf(initialSearchBarValue == SearchBarValue.Expanded) }
+    LaunchedEffect(searchBarState.currentValue) {
+        if (searchBarState.currentValue == SearchBarValue.Expanded) {
+            wasExpanded = true
+        } else if (wasExpanded) {
+            wasExpanded = false
+            textFieldState.clearText()
+            onClearSearch()
+        }
+    }
+
+    val exitSearchMode: () -> Unit = {
+        textFieldState.clearText()
+        onClearSearch()
+        scope.launch { searchBarState.animateToCollapsed() }
+    }
+
+    val trimmedQuery = searchQuery.trim()
     val isActiveAlreadySaved = remember(activeCoordinates, savedLocations) {
         activeCoordinates != null && savedLocations.any { it.matchesCoordinates(activeCoordinates) }
+    }
+    val matchingSavedLocations = remember(trimmedQuery, savedLocations) {
+        if (trimmedQuery.isEmpty()) savedLocations else savedLocations.filter { it.matchesQuery(trimmedQuery) }
+    }
+    val matchingUnsavedActive = remember(trimmedQuery, activeCoordinates, isActiveAlreadySaved) {
+        if (trimmedQuery.isEmpty() || activeCoordinates == null || isActiveAlreadySaved) {
+            null
+        } else {
+            val probe = SavedLocation(
+                id = "__active__",
+                name = activeCoordinates.locationName ?: "Current Location",
+                latitude = activeCoordinates.latitude,
+                longitude = activeCoordinates.longitude,
+                altitude = activeCoordinates.altitude,
+                timezoneId = activeCoordinates.timezoneId,
+            )
+            if (probe.matchesQuery(trimmedQuery)) activeCoordinates else null
+        }
+    }
+
+    val isExpanded = searchBarState.targetValue == SearchBarValue.Expanded
+    val isLocatingGps = locationStatus == LocationStatus.SEARCHING
+
+    val inputField: @Composable () -> Unit = {
+        SearchBarDefaults.InputField(
+            textFieldState = textFieldState,
+            searchBarState = searchBarState,
+            onSearch = { onSearchSubmit() },
+            placeholder = {
+                Text(
+                    text = "Search saved or find places",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingIcon = {
+                IconButton(
+                    onClick = {
+                        if (isExpanded) {
+                            exitSearchMode()
+                        } else {
+                            onBack()
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = if (isExpanded) "Exit search" else "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            },
+            trailingIcon = {
+                when {
+                    isSearching -> {
+                        Box(
+                            modifier = Modifier.size(44.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    textFieldState.text.isNotEmpty() -> {
+                        IconButton(
+                            onClick = {
+                                textFieldState.clearText()
+                                onClearSearch()
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    !isExpanded -> {
+                        IconButton(onClick = onGetCurrentLocation) {
+                            if (isLocatingGps) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_my_location),
+                                    contentDescription = "Get current location",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+        )
     }
 
     Scaffold(
@@ -402,47 +553,16 @@ internal fun SavedLocationsScreen(
                 .fillMaxSize()
                 .padding(paddingValues),
         ) {
-            // Google Weather-style rounded pill search bar
-            LocationSearchPillBar(
-                query = searchQuery,
-                isSearching = isSearching,
-                isLocatingGps = locationStatus == LocationStatus.SEARCHING,
-                onBack = onBack,
-                onQueryChange = onSearchQueryChange,
-                onClear = {
-                    onClearSearch()
-                    focusManager.clearFocus()
-                },
-                onGpsClick = onGetCurrentLocation,
-                onSearchSubmit = { focusManager.clearFocus() },
+            SearchBar(
+                state = searchBarState,
+                inputField = inputField,
+                colors = SearchBarDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             )
-
-            // Live search results dropdown card
-            AnimatedVisibility(
-                visible = searchQuery.trim().length >= 2,
-                enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-                exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
-            ) {
-                PlaceSearchResultsCard(
-                    results = searchResults,
-                    isSearching = isSearching,
-                    onSelectAndAdd = { place ->
-                        focusManager.clearFocus()
-                        onAddPlaceResult(place, true)
-                    },
-                    onAddOnly = { place ->
-                        focusManager.clearFocus()
-                        onAddPlaceResult(place, false)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 10.dp),
-                )
-            }
 
             LazyColumn(
                 contentPadding = PaddingValues(
@@ -575,118 +695,240 @@ internal fun SavedLocationsScreen(
             }
         }
     }
+
+    ExpandedFullScreenSearchBar(
+        state = searchBarState,
+        inputField = inputField,
+        colors = SearchBarDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        ),
+    ) {
+        LocationSearchOverlayContent(
+            trimmedQuery = trimmedQuery,
+            referenceInstant = referenceInstant,
+            activeCoordinates = activeCoordinates,
+            savedLocations = savedLocations,
+            matchingSavedLocations = matchingSavedLocations,
+            matchingUnsavedActive = matchingUnsavedActive,
+            locationStatus = locationStatus,
+            searchResults = searchResults,
+            isSearching = isSearching,
+            lightPhasePreferences = lightPhasePreferences,
+            onSaveActiveLocation = onSaveActiveLocation,
+            onSelectActiveLocation = {
+                exitSearchMode()
+                onSelectActiveLocation()
+            },
+            onSelectSavedLocation = { loc ->
+                exitSearchMode()
+                onSelectSavedLocation(loc)
+            },
+            onAddPlaceResult = { place, selectNow ->
+                if (selectNow) {
+                    exitSearchMode()
+                }
+                onAddPlaceResult(place, selectNow)
+            },
+            onRemoveSavedLocation = onRemoveSavedLocation,
+            onRequestRename = { loc ->
+                exitSearchMode()
+                onRequestRename(loc)
+            },
+            onOpenAddByCoordinates = {
+                exitSearchMode()
+                onOpenAddByCoordinates()
+            },
+        )
+    }
 }
 
 @Composable
-private fun LocationSearchPillBar(
-    query: String,
+private fun LocationSearchOverlayContent(
+    trimmedQuery: String,
+    referenceInstant: Instant,
+    activeCoordinates: Coordinates?,
+    savedLocations: List<SavedLocation>,
+    matchingSavedLocations: List<SavedLocation>,
+    matchingUnsavedActive: Coordinates?,
+    locationStatus: LocationStatus,
+    searchResults: List<PlaceSearchResult>,
     isSearching: Boolean,
-    isLocatingGps: Boolean,
-    onBack: () -> Unit,
-    onQueryChange: (String) -> Unit,
-    onClear: () -> Unit,
-    onGpsClick: () -> Unit,
-    onSearchSubmit: () -> Unit,
-    modifier: Modifier = Modifier,
+    lightPhasePreferences: LightPhasePreferences,
+    onSaveActiveLocation: () -> Unit,
+    onSelectActiveLocation: () -> Unit,
+    onSelectSavedLocation: (SavedLocation) -> Unit,
+    onAddPlaceResult: (PlaceSearchResult, Boolean) -> Unit,
+    onRemoveSavedLocation: (SavedLocation, Int) -> Unit,
+    onRequestRename: (SavedLocation) -> Unit,
+    onOpenAddByCoordinates: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = CircleShape,
-        modifier = modifier.height(54.dp),
-    ) {
-        Row(
+    if (trimmedQuery.isEmpty()) {
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Top,
         ) {
-            IconButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                modifier = Modifier.size(36.dp),
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Search cities, landmarks, or addresses",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Results include your saved locations and top 5 matching places",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            FilledTonalButton(
+                onClick = onOpenAddByCoordinates,
+                shape = CircleShape,
+            ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
                 )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Add by coordinates")
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        // ── 1) Matching saved / active locations ──────────────────────────
+        if (matchingSavedLocations.isNotEmpty() || matchingUnsavedActive != null) {
+            item(key = "search_saved_header") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+                ) {
+                    Text(
+                        text = "In your locations",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    val matchCount = matchingSavedLocations.size + (if (matchingUnsavedActive != null) 1 else 0)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) {
+                        Text(
+                            text = matchCount.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = GoogleSansFlexRounded,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = "Search for a location",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            if (matchingUnsavedActive != null) {
+                item(key = "search_active_match") {
+                    AtmosphericLocationCard(
+                        name = matchingUnsavedActive.locationName ?: "Current Location",
+                        coordinates = matchingUnsavedActive,
+                        referenceInstant = referenceInstant,
+                        lightPhasePreferences = lightPhasePreferences,
+                        isCurrentGps = locationStatus == LocationStatus.CURRENT,
+                        isActiveSelection = true,
+                        isSavedBadge = false,
+                        onSaveBadgeClick = onSaveActiveLocation,
+                        onClick = onSelectActiveLocation,
                     )
                 }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
-                    modifier = Modifier.fillMaxWidth(),
+            }
+
+            itemsIndexed(
+                items = matchingSavedLocations,
+                key = { _, loc -> "search_${loc.id}" },
+            ) { _, location ->
+                val isActive = activeCoordinates != null && location.matchesCoordinates(activeCoordinates)
+                AtmosphericLocationCard(
+                    name = location.name,
+                    coordinates = location.toCoordinates(),
+                    referenceInstant = referenceInstant,
+                    lightPhasePreferences = lightPhasePreferences,
+                    isCurrentGps = false,
+                    isActiveSelection = isActive,
+                    onClick = { onSelectSavedLocation(location) },
+                    onRename = { onRequestRename(location) },
+                    onDelete = {
+                        val originalIndex = savedLocations.indexOfFirst { it.id == location.id }
+                            .coerceAtLeast(0)
+                        onRemoveSavedLocation(location, originalIndex)
+                    },
+                    modifier = Modifier.animateItem(),
                 )
             }
+        }
 
-            when {
-                isSearching -> {
-                    Box(
-                        modifier = Modifier.size(44.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
+        // ── 2) Top 5 geocoded places & street addresses ──────────────────
+        item(key = "search_places_header") {
+            Text(
+                text = "Places & addresses",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(start = 6.dp, top = 4.dp),
+            )
+        }
 
-                query.isNotEmpty() -> {
-                    IconButton(onClick = onClear) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                else -> {
-                    IconButton(onClick = onGpsClick) {
-                        if (isLocatingGps) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        } else {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_my_location),
-                                contentDescription = "Get current location",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-            }
+        item(key = "search_places_card") {
+            PlaceSearchResultsCard(
+                query = trimmedQuery,
+                results = searchResults.take(5),
+                savedLocations = savedLocations,
+                isSearching = isSearching,
+                onSelectSaved = onSelectSavedLocation,
+                onSelectAndAdd = { place -> onAddPlaceResult(place, true) },
+                onAddOnly = { place -> onAddPlaceResult(place, false) },
+                onOpenAddByCoordinates = onOpenAddByCoordinates,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
 
 @Composable
 private fun PlaceSearchResultsCard(
+    query: String,
     results: List<PlaceSearchResult>,
+    savedLocations: List<SavedLocation>,
     isSearching: Boolean,
+    onSelectSaved: (SavedLocation) -> Unit,
     onSelectAndAdd: (PlaceSearchResult) -> Unit,
     onAddOnly: (PlaceSearchResult) -> Unit,
+    onOpenAddByCoordinates: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -695,68 +937,146 @@ private fun PlaceSearchResultsCard(
         tonalElevation = 2.dp,
         modifier = modifier,
     ) {
-        if (results.isEmpty() && !isSearching) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(
-                    text = "No matching locations found",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        when {
+            query.length < 2 -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = "Type at least 2 characters to search places & addresses",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-        } else {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                results.forEachIndexed { idx, place ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectAndAdd(place) }
-                            .padding(start = 16.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+
+            isSearching && results.isEmpty() -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Searching places & addresses…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            results.isEmpty() -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "No matching places or addresses found",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilledTonalButton(
+                        onClick = onOpenAddByCoordinates,
+                        shape = CircleShape,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PinDrop,
+                            imageVector = Icons.Rounded.Add,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = place.displayName,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Add by coordinates")
+                    }
+                }
+            }
+
+            else -> {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    results.forEachIndexed { idx, place ->
+                        val existingSaved = savedLocations.firstOrNull { place.matchesSavedLocation(it) }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (existingSaved != null) {
+                                        onSelectSaved(existingSaved)
+                                    } else {
+                                        onSelectAndAdd(place)
+                                    }
+                                }
+                                .padding(start = 16.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (existingSaved != null) {
+                                    Icons.Rounded.BookmarkAdded
+                                } else {
+                                    Icons.Rounded.PinDrop
+                                },
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
                             )
-                            place.secondaryText?.let { sub ->
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = sub,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = place.displayName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                place.secondaryText?.let { sub ->
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (existingSaved != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(end = 8.dp),
+                                ) {
+                                    Text(
+                                        text = "Saved",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            } else {
+                                IconButton(onClick = { onAddOnly(place) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Add ${place.displayName} to list",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
                         }
-                        IconButton(onClick = { onAddOnly(place) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Add ${place.displayName} to list",
-                                tint = MaterialTheme.colorScheme.primary,
+                        if (idx < results.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
-                    }
-                    if (idx < results.lastIndex) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
                     }
                 }
             }
@@ -839,6 +1159,7 @@ private fun AtmosphericLocationCard(
     isCurrentGps: Boolean,
     isActiveSelection: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     isSavedBadge: Boolean = false,
     onSaveBadgeClick: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null,
@@ -871,7 +1192,7 @@ private fun AtmosphericLocationCard(
         shape = shape,
         border = borderStroke,
         color = Color.Transparent,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .combinedClickable(
@@ -980,50 +1301,69 @@ private fun AtmosphericLocationCard(
                     Spacer(modifier = Modifier.width(12.dp))
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Canvas(modifier = Modifier.size(28.dp)) {
-                            val iconPx = size.minDimension
-                            if (ephemeris.isSunUp) {
-                                drawSunIcon(
-                                    iconSize = iconPx,
-                                    color = customColors.sun,
-                                    isDimmed = false,
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            val altStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = GoogleSansFlexRounded,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                            )
+                            // Sun row
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                Canvas(modifier = Modifier.size(19.dp)) {
+                                    drawSunIcon(
+                                        iconSize = size.minDimension,
+                                        color = customColors.sun,
+                                        isDimmed = !ephemeris.isSunUp,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = formatAltitudeDegrees(ephemeris.sunAltitudeDeg),
+                                    style = altStyle,
+                                    color = Color.White.copy(alpha = if (ephemeris.isSunUp) 1f else 0.62f),
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.widthIn(min = 38.dp),
                                 )
-                            } else {
-                                drawMoonPhaseIcon(
-                                    iconSize = iconPx,
-                                    phase = ephemeris.moonPhase,
-                                    fillColor = customColors.moon,
-                                    borderColor = Color.Transparent,
-                                    backgroundColor = Color(0xFF1D2434),
-                                    isDimmed = false,
-                                    surfaceBitmap = moonBitmap,
+                            }
+                            // Moon row
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                Canvas(modifier = Modifier.size(19.dp)) {
+                                    drawMoonPhaseIcon(
+                                        iconSize = size.minDimension,
+                                        phase = ephemeris.moonPhase,
+                                        fillColor = customColors.moon,
+                                        borderColor = Color.Transparent,
+                                        backgroundColor = Color(0xFF1D2434),
+                                        isDimmed = !ephemeris.isMoonUp,
+                                        surfaceBitmap = moonBitmap,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = formatAltitudeDegrees(ephemeris.moonAltitudeDeg),
+                                    style = altStyle,
+                                    color = Color.White.copy(alpha = if (ephemeris.isMoonUp) 1f else 0.62f),
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.widthIn(min = 38.dp),
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        val roundedAlt = ephemeris.sunAltitudeDeg.roundToInt()
-                        val altLabel = if (roundedAlt == 0 && abs(ephemeris.sunAltitudeDeg) > 0.05) {
-                            "0°"
-                        } else {
-                            "$roundedAlt°"
-                        }
-                        Text(
-                            text = altLabel,
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontFamily = GoogleSansFlexRounded,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = Color.White,
-                        )
-
                         if (onRename != null || onDelete != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
                             Box {
                                 IconButton(
                                     onClick = { showOverflowMenu = true },
-                                    modifier = Modifier.size(30.dp),
+                                    modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.MoreVert,
@@ -1276,6 +1616,7 @@ private fun SavedLocationsScreenPreview() {
             snackbarHostState = remember { SnackbarHostState() },
             onBack = {},
             onSearchQueryChange = {},
+            onSearchSubmit = {},
             onClearSearch = {},
             onGetCurrentLocation = {},
             onSaveActiveLocation = {},
@@ -1286,5 +1627,47 @@ private fun SavedLocationsScreenPreview() {
             onRequestRename = {},
             onOpenAddByCoordinates = {},
         )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 390, heightDp = 780)
+@Composable
+private fun SavedLocationsDualSearchPreview() {
+    val refInstant = ZonedDateTime.of(2026, 6, 21, 18, 45, 0, 0, ZoneId.of("Europe/Rome")).toInstant()
+    val rome = Coordinates(41.9028, 12.4964, 37.0, "Rome, Italy", "Europe/Rome")
+    val saved = listOf(
+        SavedLocation("1", "New York, USA", 40.7128, -74.0060, 10.0, "America/New_York"),
+        SavedLocation("2", "Tokyo, Japan", 35.6762, 139.6503, 40.0, "Asia/Tokyo"),
+        SavedLocation("3", "Reykjavik, Iceland", 64.1466, -21.9426, 14.0, "Atlantic/Reykjavik"),
+    )
+    val geocoded = listOf(
+        PlaceSearchResult("Via del Corso 10", "Rome, Lazio, Italy", 41.9065, 12.4775, "Via del Corso 10, Rome"),
+        PlaceSearchResult("Rome", "Lazio, Italy", 41.9028, 12.4964, "Rome, Lazio"),
+        PlaceSearchResult("Rochester", "New York, United States", 43.1566, -77.6088, "Rochester, New York"),
+        PlaceSearchResult("Rotterdam", "South Holland, Netherlands", 51.9244, 4.4777, "Rotterdam"),
+        PlaceSearchResult("Rostock", "Mecklenburg-Vorpommern, Germany", 54.0924, 12.0991, "Rostock"),
+    )
+    HeliosTheme(darkTheme = true, dynamicColor = false) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxSize()) {
+            LocationSearchOverlayContent(
+                trimmedQuery = "Ro",
+                referenceInstant = refInstant,
+                activeCoordinates = rome,
+                savedLocations = saved,
+                matchingSavedLocations = emptyList(),
+                matchingUnsavedActive = rome,
+                locationStatus = LocationStatus.CURRENT,
+                searchResults = geocoded,
+                isSearching = false,
+                lightPhasePreferences = LightPhasePreferences(),
+                onSaveActiveLocation = {},
+                onSelectActiveLocation = {},
+                onSelectSavedLocation = {},
+                onAddPlaceResult = { _, _ -> },
+                onRemoveSavedLocation = { _, _ -> },
+                onRequestRename = {},
+                onOpenAddByCoordinates = {},
+            )
+        }
     }
 }

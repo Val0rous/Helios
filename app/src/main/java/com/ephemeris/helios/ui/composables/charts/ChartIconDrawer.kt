@@ -22,6 +22,9 @@ import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.theme.ChartAlphas
 import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.utils.Charts
+import com.ephemeris.helios.utils.calc.LunarEphemeris
+import com.ephemeris.helios.utils.calc.SolarEphemeris
+import com.ephemeris.helios.utils.location.Coordinates
 import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 
@@ -138,6 +141,34 @@ fun rememberChartIconDrawer(
  */
 private const val CHART_ICON_SIZE_DP = 19f
 
+/**
+ * Computes the fraction `[0f..1f]` of the Sun or Moon disc that has cleared its apparent rise/set
+ * threshold, accounting for atmospheric refraction, angular semidiameter, and observer-altitude
+ * horizon dip when [Coordinates.useHorizonDip] is enabled.
+ *
+ * - `0f` when `altitudeDeg <= riseThresholdDeg` (not yet risen — 100% below-horizon layer)
+ * - `0f..1f` while the disc transitions across the horizon (`2 × semidiameter` span)
+ * - `1f` once the lower limb clears the apparent horizon (100% full-brightness layer)
+ */
+internal fun computeVisibleDiscFraction(
+    altitudeDeg: Float,
+    chartType: Charts,
+    coordinates: Coordinates?,
+): Float {
+    if (!altitudeDeg.isFinite()) return 0f
+    val riseThresholdDeg = when (chartType) {
+        is Charts.Moon -> (coordinates?.moonApparentHorizonAlt ?: LunarEphemeris.ALT_MOONRISE_MOONSET).toFloat()
+        else -> (coordinates?.sunApparentHorizonAlt ?: SolarEphemeris.ALT_SUNRISE_SUNSET).toFloat()
+    }
+    val diskDiameterDeg = when (chartType) {
+        is Charts.Moon -> (2.0 * LunarEphemeris.MEAN_SEMI_DIAMETER_DEG).toFloat()
+        else -> (2.0 * SolarEphemeris.MEAN_SEMI_DIAMETER_DEG).toFloat()
+    }
+    if (altitudeDeg <= riseThresholdDeg) return 0f
+    if (altitudeDeg >= riseThresholdDeg + diskDiameterDeg) return 1f
+    return ((altitudeDeg - riseThresholdDeg) / diskDiameterDeg).coerceIn(0f, 1f)
+}
+
 fun DrawScope.paintIcon(
     currentXPx: Float,
     currentY: Float,
@@ -146,31 +177,52 @@ fun DrawScope.paintIcon(
     chartType: Charts,
     drawChartIcon: DrawScope.(Float, Boolean) -> Unit,
     iconScale: Float = 1f,
+    coordinates: Coordinates? = null,
 ) {
     val className = chartType.javaClass.simpleName
     val isElevationOrTrajectory = className.contains("Elevation") || className.contains("Trajectory")
 
     if (isElevationOrTrajectory) {
         // Keep identical size whether above, crossing, or below the horizon.
-        // Drawn above the chart horizon line (`zeroYPixel`): split right across `zeroYPixel`
-        // so the above-horizon portion uses the full-brightness layer and the below-horizon
-        // portion uses the dimmed layer, showing live visible-disk transition.
+        // Only start showing the full-brightness disc once the body passes its rise/set
+        // threshold (including altitude horizon dip when enabled), transitioning smoothly across
+        // the angular disc diameter so the visible portion matches the real sky.
         val iconSize = (CHART_ICON_SIZE_DP * iconScale).dp.toPx()
         val left = currentXPx - iconSize / 2f
         val top = currentYPx - iconSize / 2f
-        val bottom = top + iconSize
+        val discRadius = iconSize * (10f / 24f)
+        val discTop = currentYPx - discRadius
+        val discDiameter = 2f * discRadius
+        val visibleFraction = computeVisibleDiscFraction(
+            altitudeDeg = currentY,
+            chartType = chartType,
+            coordinates = coordinates,
+        )
 
-        if (top < zeroYPixel) {
-            clipRect(bottom = zeroYPixel) {
+        when {
+            visibleFraction <= 0f -> {
+                translate(left = left, top = top) {
+                    drawChartIcon(iconSize, true)
+                }
+            }
+
+            visibleFraction >= 1f -> {
                 translate(left = left, top = top) {
                     drawChartIcon(iconSize, false)
                 }
             }
-        }
-        if (bottom > zeroYPixel) {
-            clipRect(top = zeroYPixel) {
-                translate(left = left, top = top) {
-                    drawChartIcon(iconSize, true)
+
+            else -> {
+                val splitY = discTop + visibleFraction * discDiameter
+                clipRect(bottom = splitY) {
+                    translate(left = left, top = top) {
+                        drawChartIcon(iconSize, false)
+                    }
+                }
+                clipRect(top = splitY) {
+                    translate(left = left, top = top) {
+                        drawChartIcon(iconSize, true)
+                    }
                 }
             }
         }

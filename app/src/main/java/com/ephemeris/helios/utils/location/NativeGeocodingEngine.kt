@@ -79,35 +79,34 @@ class NativeGeocodingEngine(context: Context) {
         }
     }
 
-    suspend fun searchPlaces(query: String, maxResults: Int = 6): List<PlaceSearchResult> =
+    suspend fun searchPlaces(query: String, maxResults: Int = 5): List<PlaceSearchResult> =
         withContext(Dispatchers.IO) {
             val trimmed = query.trim()
             if (trimmed.length < 2) return@withContext emptyList()
+            if (!Geocoder.isPresent()) return@withContext emptyList()
 
             val addressList = fetchFromLocationNameAPI(trimmed, maxResults = maxResults)
                 ?: return@withContext emptyList()
 
             addressList.mapNotNull { address ->
                 if (!address.hasLatitude() || !address.hasLongitude()) return@mapNotNull null
-                val primary = address.locality
-                    ?: address.featureName?.takeIf { it.isNotBlank() && it != address.postalCode }
-                    ?: address.subAdminArea
-                    ?: address.adminArea
-                    ?: address.countryName
-                    ?: return@mapNotNull null
-
-                val secondaryParts = listOfNotNull(
-                    address.adminArea?.takeIf { it.isNotBlank() && !it.equals(primary, ignoreCase = true) },
-                    address.countryName?.takeIf { it.isNotBlank() && !it.equals(primary, ignoreCase = true) },
-                ).distinct()
-
-                PlaceSearchResult(
-                    displayName = primary,
-                    secondaryText = secondaryParts.joinToString(", ").takeIf { it.isNotBlank() },
+                buildPlaceSearchResult(
+                    featureName = address.featureName,
+                    thoroughfare = address.thoroughfare,
+                    subThoroughfare = address.subThoroughfare,
+                    subLocality = address.subLocality,
+                    locality = address.locality,
+                    subAdminArea = address.subAdminArea,
+                    adminArea = address.adminArea,
+                    countryName = address.countryName,
+                    postalCode = address.postalCode,
+                    addressLine0 = if (address.maxAddressLineIndex >= 0) address.getAddressLine(0) else null,
                     latitude = address.latitude,
                     longitude = address.longitude,
                 )
-            }.distinctBy { "${it.displayName}|${it.secondaryText}" }
+            }.distinctBy {
+                "${it.displayName.lowercase(Locale.ROOT)}|${it.secondaryText.orEmpty().lowercase(Locale.ROOT)}|${(it.latitude * 1000).toInt()}|${(it.longitude * 1000).toInt()}"
+            }.take(maxResults)
         }
 
     // ========================================================================
@@ -168,14 +167,107 @@ class NativeGeocodingEngine(context: Context) {
         }
 }
 
-//// In your ViewModel
-//fun onSearchButtonClicked(cityName: String) {
-//    viewModelScope.launch {
-//        val coords = geocodingEngine.getCoordinates(cityName)
-//        if (coords != null) {
-//            val (lat, lon) = coords
-//            // Now pass these to Open-Meteo!
-//            fetchWeather(lat, lon)
-//        }
-//    }
-//}
+/**
+ * Formats an Android [Address] (from forward geocoding) into a clean [PlaceSearchResult]
+ * preserving street addresses, landmarks/POIs, neighborhoods, cities, and regions while building
+ * a concise [PlaceSearchResult.savedName] matching [NativeGeocodingEngine.getStreetAddress].
+ */
+internal fun buildPlaceSearchResult(
+    featureName: String?,
+    thoroughfare: String?,
+    subThoroughfare: String?,
+    subLocality: String?,
+    locality: String?,
+    subAdminArea: String?,
+    adminArea: String?,
+    countryName: String?,
+    postalCode: String?,
+    addressLine0: String?,
+    latitude: Double,
+    longitude: Double,
+): PlaceSearchResult? {
+    val cleanFeature = featureName?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanStreet = thoroughfare?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanNumber = subThoroughfare?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanNeighborhood = subLocality?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanCity = locality?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanSubAdmin = subAdminArea?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanAdmin = adminArea?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanCountry = countryName?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanPostal = postalCode?.trim()?.takeIf { it.isNotEmpty() }
+
+    val streetWithNumber = when {
+        cleanStreet != null && cleanNumber != null -> "$cleanStreet $cleanNumber"
+        cleanStreet != null -> cleanStreet
+        else -> null
+    }
+
+    val isNamedLandmark = cleanFeature != null &&
+        !cleanFeature.equals(cleanPostal, ignoreCase = true) &&
+        !cleanFeature.equals(cleanNumber, ignoreCase = true) &&
+        !cleanFeature.equals(cleanStreet, ignoreCase = true) &&
+        !cleanFeature.equals(streetWithNumber, ignoreCase = true) &&
+        !cleanFeature.equals(cleanNeighborhood, ignoreCase = true) &&
+        !cleanFeature.equals(cleanCity, ignoreCase = true) &&
+        !cleanFeature.equals(cleanSubAdmin, ignoreCase = true) &&
+        !cleanFeature.equals(cleanAdmin, ignoreCase = true) &&
+        !cleanFeature.equals(cleanCountry, ignoreCase = true) &&
+        cleanFeature.any { it.isLetter() }
+
+    val fallbackParts = addressLine0?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+
+    val primary = when {
+        isNamedLandmark -> cleanFeature
+        streetWithNumber != null -> streetWithNumber
+        cleanNeighborhood != null -> cleanNeighborhood
+        cleanCity != null -> cleanCity
+        cleanSubAdmin != null -> cleanSubAdmin
+        cleanAdmin != null -> cleanAdmin
+        cleanCountry != null -> cleanCountry
+        fallbackParts.isNotEmpty() -> fallbackParts.first()
+        else -> return null
+    }
+
+    val secondaryCandidates = buildList {
+        if (isNamedLandmark && streetWithNumber != null) add(streetWithNumber)
+        if (cleanNeighborhood != null) add(cleanNeighborhood)
+        if (cleanCity != null) add(cleanCity)
+        if (cleanSubAdmin != null && cleanCity == null) add(cleanSubAdmin)
+        if (cleanAdmin != null) add(cleanAdmin)
+        if (cleanCountry != null) add(cleanCountry)
+    }
+
+    val secondaryParts = mutableListOf<String>()
+    for (part in secondaryCandidates) {
+        if (part.equals(primary, ignoreCase = true)) continue
+        if (secondaryParts.any { it.equals(part, ignoreCase = true) }) continue
+        secondaryParts.add(part)
+    }
+    if (secondaryParts.isEmpty() && fallbackParts.size > 1) {
+        for (part in fallbackParts.drop(1)) {
+            if (!part.equals(primary, ignoreCase = true) && secondaryParts.none { it.equals(part, ignoreCase = true) }) {
+                secondaryParts.add(part)
+            }
+        }
+    }
+
+    val savedName = when {
+        isNamedLandmark && cleanCity != null -> "$cleanFeature, $cleanCity"
+        streetWithNumber != null && cleanCity != null -> "$streetWithNumber, $cleanCity"
+        cleanNeighborhood != null && cleanCity != null && !cleanNeighborhood.equals(cleanCity, ignoreCase = true) ->
+            "$cleanNeighborhood, $cleanCity"
+        cleanCity != null && cleanAdmin != null && !cleanCity.equals(cleanAdmin, ignoreCase = true) ->
+            "$cleanCity, $cleanAdmin"
+        cleanCity != null && cleanCountry != null -> "$cleanCity, $cleanCountry"
+        secondaryParts.isNotEmpty() -> "$primary, ${secondaryParts.first()}"
+        else -> primary
+    }
+
+    return PlaceSearchResult(
+        displayName = primary,
+        secondaryText = secondaryParts.joinToString(", ").takeIf { it.isNotBlank() },
+        latitude = latitude,
+        longitude = longitude,
+        savedName = savedName,
+    )
+}

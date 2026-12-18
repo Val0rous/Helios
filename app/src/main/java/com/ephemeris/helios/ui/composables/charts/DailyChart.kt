@@ -657,11 +657,9 @@ fun DailyChart(
                     drawElapsedTimePath(primaryCurvePath, colors, primaryStrokeChartType, currentXPx)
                 }
 
-                // 4. Horizon line, eclipse contact markers & pre-measured legends
+                // 4. Eclipse contact markers & pre-measured legends
                 val labelAlpha = (1f - collapse * 2.5f).coerceIn(0f, 1f)
                 val iconScale = 1f - 0.28f * collapse
-
-                drawHorizonLine(colorScheme, params, zeroYPixel)
 
                 val markers = eclipseMarkersState.value
                 if (markers.isNotEmpty()) {
@@ -886,6 +884,7 @@ fun DailyChart(
                         chartType = secondaryIconChartType,
                         drawChartIcon = eclipseSecondaryDrawer,
                         iconScale = iconScale,
+                        coordinates = coordinates,
                     )
                 }
 
@@ -899,7 +898,12 @@ fun DailyChart(
                     chartType = primaryIconChartType,
                     drawChartIcon = eclipsePrimaryDrawer,
                     iconScale = iconScale,
+                    coordinates = coordinates,
                 )
+
+                // 7. Horizon line drawn last at constant full thickness so rising/setting icons
+                // never thin or clip the horizon stroke during transition.
+                drawHorizonLine(colorScheme, params, zeroYPixel)
             }
         }
     }
