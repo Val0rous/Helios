@@ -63,6 +63,8 @@ private data class SpaceDailyCacheKey(
     val longitude: Double,
     val altitude: Double,
     val useHorizonDip: Boolean,
+    val useInstantaneousSemidiameter: Boolean,
+    val dailyIdentity: Int,
     val moonIllumBucket: Int,
 )
 
@@ -154,13 +156,18 @@ class SpaceViewModel(
             }
         }
 
+        val dailyDate = daily.date
+        val dailyZone = daily.zoneId
+        val dailyCoords = daily.coordinates
         val dailyKey = SpaceDailyCacheKey(
-            date = date,
-            zoneId = zoneId,
-            latitude = coords.latitude,
-            longitude = coords.longitude,
-            altitude = coords.altitude,
-            useHorizonDip = coords.useHorizonDip,
+            date = dailyDate,
+            zoneId = dailyZone,
+            latitude = dailyCoords.latitude,
+            longitude = dailyCoords.longitude,
+            altitude = dailyCoords.altitude,
+            useHorizonDip = dailyCoords.useHorizonDip,
+            useInstantaneousSemidiameter = dailyCoords.useInstantaneousSemidiameter,
+            dailyIdentity = System.identityHashCode(daily),
             moonIllumBucket = illumBucket,
         )
         val dailyBundle = if (dailyKey == cachedDailyKey && cachedDailyBundle != null) {
@@ -179,9 +186,9 @@ class SpaceViewModel(
                 Charts.Moon.Daily.Trajectory,
             )
             val visibility = MilkyWayEphemeris.calculateDailyVisibility(
-                date = date,
-                zoneId = zoneId,
-                coordinates = coords,
+                date = dailyDate,
+                zoneId = dailyZone,
+                coordinates = dailyCoords,
                 moonIlluminationPercent = moonIllum,
                 sunAltitudeAtWallHour = sunAltSampler,
                 moonAltitudeAtWallHour = moonAltSampler,
@@ -190,24 +197,24 @@ class SpaceViewModel(
             val eventsMap = PlanetaryEphemeris.Planet.entries.associateWith { planet ->
                 PlanetaryEphemeris.calculateDailyEvents(
                     planet = planet,
-                    date = date,
-                    zoneId = zoneId,
-                    coordinates = coords,
+                    date = dailyDate,
+                    zoneId = dailyZone,
+                    coordinates = dailyCoords,
                 )
             }
             val planetCurves = PlanetaryEphemeris.Planet.entries.associateWith { planet ->
                 PlanetaryEphemeris.calculateDailyCurve(
                     planet = planet,
-                    date = date,
-                    zoneId = zoneId,
-                    coordinates = coords,
+                    date = dailyDate,
+                    zoneId = dailyZone,
+                    coordinates = dailyCoords,
                     stepMinutes = 10.0,
                 )
             }
             val milkyWayCurve = MilkyWayEphemeris.calculateDailyCurve(
-                date = date,
-                zoneId = zoneId,
-                coordinates = coords,
+                date = dailyDate,
+                zoneId = dailyZone,
+                coordinates = dailyCoords,
                 stepMinutes = 10.0,
                 sunAltitudeAtWallHour = sunAltSampler,
             )

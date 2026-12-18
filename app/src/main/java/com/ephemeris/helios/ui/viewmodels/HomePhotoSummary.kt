@@ -3,8 +3,10 @@ package com.ephemeris.helios.ui.viewmodels
 import com.ephemeris.helios.data.MoonUiData
 import com.ephemeris.helios.data.SunUiData
 import com.ephemeris.helios.utils.calc.AtmosphericConditions
+import com.ephemeris.helios.utils.calc.LunarEphemeris
 import com.ephemeris.helios.utils.calc.PhotoAstronomyEngine
 import com.ephemeris.helios.utils.calc.SolarEphemeris
+import com.ephemeris.helios.utils.location.Coordinates
 import java.time.ZonedDateTime
 import kotlin.math.roundToInt
 
@@ -191,6 +193,7 @@ private fun hoursToDisplayMinutes(hours: Double?): Int? {
 fun buildHomePhotoSummary(
     sun: SunUiData,
     moon: MoonUiData,
+    coordinates: Coordinates,
     astronomy: PhotoAstronomyEngine.DailyPhotoAstronomy,
     currentTime: ZonedDateTime,
     atmosphericConditions: AtmosphericConditions,
@@ -202,6 +205,8 @@ fun buildHomePhotoSummary(
     astronomy = astronomy,
     currentTime = currentTime,
     atmosphericConditions = atmosphericConditions,
+    moonAltitudeDeg = moon.position.altitude,
+    moonHorizonAltDeg = coordinates.moonApparentHorizonAlt,
 )
 
 internal fun buildHomePhotoSummary(
@@ -212,6 +217,8 @@ internal fun buildHomePhotoSummary(
     astronomy: PhotoAstronomyEngine.DailyPhotoAstronomy,
     currentTime: ZonedDateTime,
     atmosphericConditions: AtmosphericConditions,
+    moonAltitudeDeg: Double? = null,
+    moonHorizonAltDeg: Double = LunarEphemeris.ALT_MOONRISE_MOONSET,
 ): HomePhotoSummary {
     val currentHour = currentTime.hour + currentTime.minute / 60.0 + currentTime.second / 3600.0
     val candidates = mutableListOf<PhotoWindowCandidate>()
@@ -252,12 +259,14 @@ internal fun buildHomePhotoSummary(
             PhotoAstronomyEngine.MoonExtremeKind.MICROMOON -> HomePhotoOpportunityKind.MICROMOON
             null -> HomePhotoOpportunityKind.LOW_MOON
         }
+        val isMoonInLowBand = moonAltitudeDeg == null ||
+            PhotoAstronomyEngine.isAltitudeInLowMoonBand(moonAltitudeDeg, moonHorizonAltDeg)
         astronomy.lowMoonWindows.forEach { win ->
             candidates += PhotoWindowCandidate(
                 kind = moonKind,
                 startHour = win.startHour,
                 endHour = win.endHour,
-                isActive = isHourInsidePhotoWindow(currentHour, win.startHour, win.endHour),
+                isActive = isHourInsidePhotoWindow(currentHour, win.startHour, win.endHour) && isMoonInLowBand,
             )
         }
     }

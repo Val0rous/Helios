@@ -41,6 +41,8 @@ private data class DailyPhotoAstronomyCacheKey(
     val longitude: Double,
     val altitude: Double,
     val useHorizonDip: Boolean,
+    val useInstantaneousSemidiameter: Boolean,
+    val dailyIdentity: Int,
     val moonIlluminationBucket: Int,
 )
 
@@ -126,15 +128,20 @@ class PhotoViewModel(
             }
         }
 
-        // Bucket illumination to 5% steps so scrubbing within the day reuses the daily scan
+        // Bucket illumination to 5% steps so scrubbing within the day reuses the daily scan.
+        // Key by daily's own date/zone/coordinates and identity so a stale DailyEphemerisBundle
+        // during a date or location switch can never poison the cache for the new target.
         val illumBucket = (moonMetrics.illuminationPercent / 5.0).roundToInt()
+        val dailyCoords = daily.coordinates
         val key = DailyPhotoAstronomyCacheKey(
-            date = time.toLocalDate(),
-            zoneId = time.zone,
-            latitude = coords.latitude,
-            longitude = coords.longitude,
-            altitude = coords.altitude,
-            useHorizonDip = coords.useHorizonDip,
+            date = daily.date,
+            zoneId = daily.zoneId,
+            latitude = dailyCoords.latitude,
+            longitude = dailyCoords.longitude,
+            altitude = dailyCoords.altitude,
+            useHorizonDip = dailyCoords.useHorizonDip,
+            useInstantaneousSemidiameter = dailyCoords.useInstantaneousSemidiameter,
+            dailyIdentity = System.identityHashCode(daily),
             moonIlluminationBucket = illumBucket,
         )
 
@@ -142,9 +149,9 @@ class PhotoViewModel(
             cachedAstronomy!!
         } else {
             PhotoAstronomyEngine.calculateDaily(
-                date = time.toLocalDate(),
-                zoneId = time.zone,
-                coordinates = coords,
+                date = daily.date,
+                zoneId = daily.zoneId,
+                coordinates = dailyCoords,
                 sunEvents = daily.sun.events,
                 sunChartArrays = daily.sun.chartArrays,
                 moonChartArrays = daily.moon.chartArrays,

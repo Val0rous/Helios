@@ -396,4 +396,62 @@ class HomePhotoSummaryTest {
         assertEquals(330, summary.focus!!.deltaMinutes)
         assertEquals(HomeAlpenglowState.DONE_TODAY, summary.alpenglow.state)
     }
+
+    @Test
+    fun lowMoonActiveState_requiresLiveMoonAltitudeWithinHorizonTo12Deg() {
+        val settingWindow = PhotoAstronomyEngine.LowMoonWindow(
+            isRising = false,
+            startHour = 1.0,
+            endHour = 2.0,
+            durationHours = 1.0,
+            horizonCrossingHour = 2.0,
+            azimuthDeg = 285.0,
+            lightOverlapLabel = null,
+            isPureDaylight = false,
+        )
+        val astronomy = emptyAstronomy(lowMoonWindows = listOf(settingWindow))
+        val events = testDailyEvents()
+
+        // Moon genuinely at +6° inside the setting window -> ACTIVE
+        val activeSummary = buildHomePhotoSummary(
+            sunEvents = events,
+            sunAltitudeDeg = -25.0,
+            nightDurationHours = 6.0,
+            moonIlluminationPercent = 75.0,
+            astronomy = astronomy,
+            currentTime = timeAt(1, 30),
+            atmosphericConditions = AtmosphericConditions.DEFAULT,
+            moonAltitudeDeg = 6.0,
+        )
+        assertEquals(HomePhotoOpportunityKind.LOW_MOON, activeSummary.activeInnerTintKind)
+        assertTrue(activeSummary.focus!!.isActive)
+
+        // Moon actually at +20° (e.g. during a date/location transition) -> MUST NOT be active
+        val highMoonSummary = buildHomePhotoSummary(
+            sunEvents = events,
+            sunAltitudeDeg = -25.0,
+            nightDurationHours = 6.0,
+            moonIlluminationPercent = 75.0,
+            astronomy = astronomy,
+            currentTime = timeAt(1, 30),
+            atmosphericConditions = AtmosphericConditions.DEFAULT,
+            moonAltitudeDeg = 20.0,
+        )
+        assertFalse(highMoonSummary.activeInnerTintKind == HomePhotoOpportunityKind.LOW_MOON)
+        assertFalse(highMoonSummary.focus?.let { it.kind == HomePhotoOpportunityKind.LOW_MOON && it.isActive } == true)
+
+        // Moon actually at -20° (already set below horizon) -> MUST NOT be active
+        val lowBelowHorizonSummary = buildHomePhotoSummary(
+            sunEvents = events,
+            sunAltitudeDeg = -25.0,
+            nightDurationHours = 6.0,
+            moonIlluminationPercent = 75.0,
+            astronomy = astronomy,
+            currentTime = timeAt(1, 30),
+            atmosphericConditions = AtmosphericConditions.DEFAULT,
+            moonAltitudeDeg = -20.0,
+        )
+        assertFalse(lowBelowHorizonSummary.activeInnerTintKind == HomePhotoOpportunityKind.LOW_MOON)
+        assertFalse(lowBelowHorizonSummary.focus?.let { it.kind == HomePhotoOpportunityKind.LOW_MOON && it.isActive } == true)
+    }
 }

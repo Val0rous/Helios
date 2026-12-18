@@ -1,5 +1,8 @@
 package com.ephemeris.helios.utils.calc
 
+import com.ephemeris.helios.ui.composables.cards.ChartArrays
+import com.ephemeris.helios.ui.composables.cards.X_SIZE
+import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.location.Coordinates
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,6 +133,110 @@ class PhotoAstronomyAndCameraCalcTest {
         assertEquals("Golden Hour", rise.lightOverlapLabel)
         assertFalse(set.isRising)
         assertNull(set.lightOverlapLabel)
+        // Upper 12° crossing is interpolated accurately for both rising and setting arcs
+        assertEquals(12.0, moonAlt(rise.endHour), 0.15)
+        assertEquals(12.0, moonAlt(set.startHour), 0.15)
+        assertEquals(rise.endHour - rise.startHour, rise.durationHours, 1e-6)
+        assertEquals(set.endHour - set.startHour, set.durationHours, 1e-6)
+    }
+
+    @Test
+    fun lowMoonWindows_realEphemerisAcrossDatesAndCities_stayStrictlyInsideHorizonTo12Deg() {
+        val hoursCalc = DoubleArray(X_SIZE) { it / 60.0 }
+        val hoursFloat = FloatArray(X_SIZE) { hoursCalc[it].toFloat() }
+        val locations = listOf(
+            Coordinates(41.9028, 12.4964, 20.0) to ZoneId.of("Europe/Rome"),
+            Coordinates(40.7128, -74.0060, 10.0) to ZoneId.of("America/New_York"),
+            Coordinates(35.6762, 139.6503, 40.0) to ZoneId.of("Asia/Tokyo"),
+            Coordinates(-33.8688, 151.2093, 20.0) to ZoneId.of("Australia/Sydney"),
+            Coordinates(78.2232, 15.6267, 10.0) to ZoneId.of("Arctic/Longyearbyen"),
+        )
+        // Sample across a full lunar month plus DST transitions and winter/summer solstices
+        val dates = (0..30).map { LocalDate.of(2026, 12, 1).plusDays(it.toLong()) } + listOf(
+            LocalDate.of(2026, 3, 29), // Europe DST spring forward
+            LocalDate.of(2026, 6, 21), // Summer solstice
+            LocalDate.of(2026, 10, 25), // Europe DST fall back
+        )
+
+        var totalRisingChecked = 0
+        var totalSettingChecked = 0
+
+        for ((coords, zoneId) in locations) {
+            val horizonAlt = coords.moonApparentHorizonAlt
+            for (date in dates) {
+                val lunarModel = LunarEphemeris.createDailyModel(date, coords, zoneId)
+                val elevation = FloatArray(X_SIZE)
+                val azimuth = FloatArray(X_SIZE)
+                lunarModel.fillDailyCurve(hoursCalc, elevation, azimuth)
+
+                val moonArrays = ChartArrays(
+                    timeXValues = hoursFloat,
+                    xDataSets = mapOf(Charts.Moon.Daily.Trajectory to azimuth),
+                    yDataSets = mapOf(Charts.Moon.Daily.Elevation to elevation),
+                )
+                val sunArrays = ChartArrays(
+                    timeXValues = hoursFloat,
+                    xDataSets = emptyMap(),
+                    yDataSets = mapOf(Charts.Sun.Daily.Elevation to FloatArray(X_SIZE) { -20f }),
+                )
+                val sunEvents = SolarEphemeris.calculateDailyEvents(
+                    time = date.atTime(12, 0).atZone(zoneId),
+                    coordinates = coords,
+                )
+
+                val astronomy = PhotoAstronomyEngine.calculateDaily(
+                    date = date,
+                    zoneId = zoneId,
+                    coordinates = coords,
+                    sunEvents = sunEvents,
+                    sunChartArrays = sunArrays,
+                    moonChartArrays = moonArrays,
+                    moonDistanceKm = 384_400.0,
+                    moonIlluminationPercent = 65.0,
+                    moonPhase = MoonMetrics.LunarPhase.WAXING_GIBBOUS,
+                )
+
+                val timeline = LocalDayTimeline(date, zoneId)
+                for (win in astronomy.lowMoonWindows) {
+                    if (win.isRising) totalRisingChecked++ else totalSettingChecked++
+                    assertTrue("Window start must precede end: $win", win.startHour < win.endHour)
+                    assertEquals(win.endHour - win.startHour, win.durationHours, 1e-6)
+
+                    // Sample 7 points across [startHour, endHour] against live LunarEphemeris.calculatePosition
+                    for (step in 0..6) {
+                        val wallHour = win.startHour + (win.endHour - win.startHour) * (step / 6.0)
+                        val elapsed = timeline.wallClockHourToElapsedHour(wallHour.coerceAtMost(23.999))
+                        val zdt = timeline.elapsedHourToZonedDateTime(elapsed)
+                        val liveAlt = LunarEphemeris.calculatePosition(zdt, coords).altitude
+                        assertTrue(
+                            "LowMoon (${if (win.isRising) "rising" else "setting"}) on $date @ $zoneId " +
+                                "hour=$wallHour had liveAlt=$liveAlt outside [$horizonAlt, ${PhotoAstronomyEngine.LOW_MOON_MAX_ALT_DEG}]",
+                            PhotoAstronomyEngine.isAltitudeInLowMoonBand(
+                                altitudeDeg = liveAlt,
+                                horizonAltDeg = horizonAlt,
+                                toleranceDeg = 0.25,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        assertTrue("Expected rising low-moon windows checked", totalRisingChecked > 100)
+        assertTrue("Expected setting low-moon windows checked", totalSettingChecked > 100)
+    }
+
+    @Test
+    fun isAltitudeInLowMoonBand_rejectsPlus20AndMinus20Deg() {
+        val horizon = LunarEphemeris.ALT_MOONRISE_MOONSET
+        assertFalse(PhotoAstronomyEngine.isAltitudeInLowMoonBand(20.0, horizon))
+        assertFalse(PhotoAstronomyEngine.isAltitudeInLowMoonBand(-20.0, horizon))
+        assertFalse(PhotoAstronomyEngine.isAltitudeInLowMoonBand(13.0, horizon))
+        assertFalse(PhotoAstronomyEngine.isAltitudeInLowMoonBand(-2.0, horizon))
+        assertTrue(PhotoAstronomyEngine.isAltitudeInLowMoonBand(0.0, horizon))
+        assertTrue(PhotoAstronomyEngine.isAltitudeInLowMoonBand(6.5, horizon))
+        assertTrue(PhotoAstronomyEngine.isAltitudeInLowMoonBand(12.0, horizon))
+        assertTrue(PhotoAstronomyEngine.isAltitudeInLowMoonBand(horizon, horizon))
     }
 
     @Test

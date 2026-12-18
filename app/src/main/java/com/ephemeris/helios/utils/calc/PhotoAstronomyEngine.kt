@@ -20,6 +20,19 @@ object PhotoAstronomyEngine {
     /** Upper altitude threshold for "Low Moon" telephoto/landscape compression windows. */
     const val LOW_MOON_MAX_ALT_DEG = 12.0
 
+    /**
+     * Returns whether a live lunar altitude lies inside the Low Moon photography band
+     * (`horizonAltDeg .. LOW_MOON_MAX_ALT_DEG`), with an optional small [toleranceDeg]
+     * to absorb 12-second live-tick drift and boundary interpolation rounding.
+     */
+    fun isAltitudeInLowMoonBand(
+        altitudeDeg: Double,
+        horizonAltDeg: Double,
+        toleranceDeg: Double = 0.15,
+    ): Boolean = altitudeDeg.isFinite() &&
+        altitudeDeg >= (horizonAltDeg - toleranceDeg) &&
+        altitudeDeg <= (LOW_MOON_MAX_ALT_DEG + toleranceDeg)
+
     /** Nominal mean Earth–Moon distance (IAU/NASA convention). */
     const val MEAN_LUNAR_DISTANCE_KM = 384_400.0
     const val SUPERMOON_MAX_DISTANCE_KM = 360_000.0
@@ -262,9 +275,6 @@ object PhotoAstronomyEngine {
         sunAltAtHour: (Double) -> Double,
         moonAzAtHour: (Double) -> Double,
     ): LowMoonWindow? {
-        val duration = hours[endIdx] - hours[startIdx]
-        if (duration < 5.0 / 60.0) return null
-
         val horizonCrossingHour = when {
             isRising && crossesHorizon && startIdx > 0 -> {
                 val a0 = moonAlts[startIdx - 1]
@@ -281,7 +291,36 @@ object PhotoAstronomyEngine {
             else -> null
         }
 
-        val azSampleHour = horizonCrossingHour ?: if (isRising) hours[startIdx] else hours[endIdx]
+        val upperCrossingHour = when {
+            isRising && endIdx + 1 < hours.size && moonAlts[endIdx + 1] > LOW_MOON_MAX_ALT_DEG -> {
+                val a0 = moonAlts[endIdx]
+                val a1 = moonAlts[endIdx + 1]
+                val frac = ((LOW_MOON_MAX_ALT_DEG - a0) / (a1 - a0).coerceAtLeast(1e-9)).coerceIn(0.0, 1.0)
+                hours[endIdx] + frac * (hours[endIdx + 1] - hours[endIdx])
+            }
+            !isRising && startIdx > 0 && moonAlts[startIdx - 1] > LOW_MOON_MAX_ALT_DEG -> {
+                val a0 = moonAlts[startIdx - 1]
+                val a1 = moonAlts[startIdx]
+                val frac = ((a0 - LOW_MOON_MAX_ALT_DEG) / (a0 - a1).coerceAtLeast(1e-9)).coerceIn(0.0, 1.0)
+                hours[startIdx - 1] + frac * (hours[startIdx] - hours[startIdx - 1])
+            }
+            else -> null
+        }
+
+        val startHour = if (isRising) {
+            horizonCrossingHour ?: hours[startIdx]
+        } else {
+            upperCrossingHour ?: hours[startIdx]
+        }
+        val endHour = if (isRising) {
+            upperCrossingHour ?: hours[endIdx]
+        } else {
+            horizonCrossingHour ?: hours[endIdx]
+        }
+        val exactDuration = (endHour - startHour).coerceAtLeast(0.0)
+        if (exactDuration < 5.0 / 60.0) return null
+
+        val azSampleHour = horizonCrossingHour ?: if (isRising) startHour else endHour
         val azimuth = moonAzAtHour(azSampleHour)
 
         // Inspect solar altitude across the low-moon window to identify Golden/Pink/Blue overlap
@@ -308,9 +347,9 @@ object PhotoAstronomyEngine {
 
         return LowMoonWindow(
             isRising = isRising,
-            startHour = horizonCrossingHour?.takeIf { isRising } ?: hours[startIdx],
-            endHour = horizonCrossingHour?.takeIf { !isRising } ?: hours[endIdx],
-            durationHours = duration,
+            startHour = startHour,
+            endHour = endHour,
+            durationHours = exactDuration,
             horizonCrossingHour = horizonCrossingHour,
             azimuthDeg = azimuth,
             lightOverlapLabel = overlap,

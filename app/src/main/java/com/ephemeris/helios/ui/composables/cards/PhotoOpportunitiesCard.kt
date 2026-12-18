@@ -119,6 +119,7 @@ private fun buildPhotoOpportunities(
     sun: SunUiData,
     moon: MoonUiData,
     astronomy: PhotoAstronomyEngine.DailyPhotoAstronomy,
+    coordinates: Coordinates,
     currentTime: ZonedDateTime,
     atmosphericConditions: AtmosphericConditions,
     locale: Locale,
@@ -214,6 +215,10 @@ private fun buildPhotoOpportunities(
     val isNewMoon = moonIllumPct < 1.5
 
     if (!isNewMoon) {
+        val isMoonInLowBand = PhotoAstronomyEngine.isAltitudeInLowMoonBand(
+            altitudeDeg = moon.position.altitude,
+            horizonAltDeg = coordinates.moonApparentHorizonAlt,
+        )
         astronomy.lowMoonWindows.forEach { win ->
             val dir = win.azimuthDeg.formatDirection()
             val azInt = ((win.azimuthDeg % 360.0 + 360.0) % 360.0).roundToInt() % 360
@@ -256,7 +261,9 @@ private fun buildPhotoOpportunities(
                 else -> null
             }
 
-            val active = isHourInsideWindow(currentHour, win.startHour, win.endHour)
+            val active = isHourInsideWindow(currentHour, win.startHour, win.endHour) && isMoonInLowBand
+            val jumpTarget = (win.startHour + minOf(1.0 / 60.0, win.durationHours * 0.25))
+                .coerceAtMost(win.endHour)
             items += PhotoOpportunityItem(
                 title = title,
                 subtitle = cue,
@@ -267,7 +274,7 @@ private fun buildPhotoOpportunities(
                 isActive = active,
                 badgeText = badge,
                 sortHour = normalizeHour(win.startHour),
-                jumpHour = win.horizonCrossingHour ?: win.startHour,
+                jumpHour = jumpTarget,
             )
         }
     }
@@ -494,6 +501,7 @@ fun PhotoOpportunitiesCard(
         sun = sun,
         moon = moon,
         astronomy = astronomy,
+        coordinates = coordinates,
         currentTime = currentTime,
         atmosphericConditions = atmosphericConditions,
         locale = locale,
@@ -664,7 +672,9 @@ fun PhotoOpportunitiesCard(
                     String.format(locale, "\u2212%.0f%% dimmer", abs(extreme.brightnessDeltaPercent))
                 }
                 val distStr = String.format(locale, "%,d km", extreme.distanceKm.roundToInt())
-                val firstMoonJump = astronomy.lowMoonWindows.firstOrNull()?.let { it.horizonCrossingHour ?: it.startHour }
+                val firstMoonJump = astronomy.lowMoonWindows.firstOrNull()?.let { win ->
+                    (win.startHour + minOf(1.0 / 60.0, win.durationHours * 0.25)).coerceAtMost(win.endHour)
+                }
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),

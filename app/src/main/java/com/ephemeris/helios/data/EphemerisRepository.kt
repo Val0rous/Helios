@@ -74,7 +74,13 @@ data class MoonDailyData(
 data class DailyEphemerisBundle(
     val sun: SunDailyData,
     val moon: MoonDailyData,
-)
+    val date: LocalDate,
+    val zoneId: ZoneId,
+    val coordinates: Coordinates,
+) {
+    fun matches(targetDate: LocalDate, targetZone: ZoneId, targetCoords: Coordinates): Boolean =
+        date == targetDate && zoneId == targetZone && coordinates == targetCoords
+}
 
 /**
  * Grouped Sun UI model so screens write `sun.altitude`, `sun.azimuth`, `sun.phase`, etc.
@@ -389,6 +395,9 @@ class EphemerisRepository(
                             DailyEphemerisBundle(
                                 sun = sunDeferred.await(),
                                 moon = moonDeferred.await(),
+                                date = localDate,
+                                zoneId = targetTime.zone,
+                                coordinates = coords,
                             )
                         }
 

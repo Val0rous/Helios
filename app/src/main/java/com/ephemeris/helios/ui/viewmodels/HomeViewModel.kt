@@ -136,6 +136,8 @@ private data class HomePhotoAstronomyCacheKey(
     val longitude: Double,
     val altitude: Double,
     val useHorizonDip: Boolean,
+    val useInstantaneousSemidiameter: Boolean,
+    val dailyIdentity: Int,
     val moonIlluminationBucket: Int,
 )
 
@@ -315,20 +317,23 @@ class HomeViewModel(
 
         val moonMetrics = live.moon.metrics
         val illumBucket = (moonMetrics.illuminationPercent / 5.0).roundToInt()
+        val dailyCoords = daily.coordinates
         val photoKey = HomePhotoAstronomyCacheKey(
-            date = eph.time.toLocalDate(),
-            zoneId = eph.time.zone,
-            latitude = coords.latitude,
-            longitude = coords.longitude,
-            altitude = coords.altitude,
-            useHorizonDip = coords.useHorizonDip,
+            date = daily.date,
+            zoneId = daily.zoneId,
+            latitude = dailyCoords.latitude,
+            longitude = dailyCoords.longitude,
+            altitude = dailyCoords.altitude,
+            useHorizonDip = dailyCoords.useHorizonDip,
+            useInstantaneousSemidiameter = dailyCoords.useInstantaneousSemidiameter,
+            dailyIdentity = System.identityHashCode(daily),
             moonIlluminationBucket = illumBucket,
         )
         val baseAstronomy = synchronized(photoCacheLock) { photoAstronomyCache[photoKey] }
             ?: PhotoAstronomyEngine.calculateDaily(
-                date = eph.time.toLocalDate(),
-                zoneId = eph.time.zone,
-                coordinates = coords,
+                date = daily.date,
+                zoneId = daily.zoneId,
+                coordinates = dailyCoords,
                 sunEvents = daily.sun.events,
                 sunChartArrays = daily.sun.chartArrays,
                 moonChartArrays = daily.moon.chartArrays,
@@ -348,6 +353,7 @@ class HomeViewModel(
         val photoSummary = buildHomePhotoSummary(
             sun = sun,
             moon = moon,
+            coordinates = coords,
             astronomy = liveAstronomy,
             currentTime = eph.time,
             atmosphericConditions = effectiveConditions,
