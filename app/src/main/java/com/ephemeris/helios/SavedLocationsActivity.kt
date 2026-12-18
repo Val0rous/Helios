@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -81,6 +80,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -108,6 +108,7 @@ import com.ephemeris.helios.ui.theme.CardCornerRadius
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.theme.LocalCustomColors
+import com.ephemeris.helios.ui.viewmodels.PlaceSearchPolicy
 import com.ephemeris.helios.ui.viewmodels.SavedLocationsViewModel
 import com.ephemeris.helios.utils.LightPhasePreferences
 import com.ephemeris.helios.utils.LocalIs24HourFormat
@@ -122,6 +123,7 @@ import com.ephemeris.helios.utils.getSunPhase
 import com.ephemeris.helios.utils.location.Coordinates
 import com.ephemeris.helios.utils.location.PlaceSearchResult
 import com.ephemeris.helios.utils.location.SavedLocation
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import java.time.Instant
@@ -147,6 +149,7 @@ class SavedLocationsActivity : ComponentActivity() {
             val currentTime by vm.currentTime.collectAsStateWithLifecycle()
             val appSettings by vm.appSettings.collectAsStateWithLifecycle()
             val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
+            val searchedQuery by vm.searchedQuery.collectAsStateWithLifecycle()
             val searchResults by vm.searchResults.collectAsStateWithLifecycle()
             val isSearching by vm.isSearching.collectAsStateWithLifecycle()
 
@@ -174,6 +177,7 @@ class SavedLocationsActivity : ComponentActivity() {
                             savedLocations = savedLocations,
                             locationStatus = locationStatus,
                             searchQuery = searchQuery,
+                            searchedQuery = searchedQuery,
                             searchResults = searchResults,
                             isSearching = isSearching,
                             lightPhasePreferences = appSettings.lightPhasePreferences,
@@ -402,23 +406,20 @@ internal fun SavedLocationsScreen(
     onRemoveSavedLocation: (SavedLocation, Int) -> Unit,
     onRequestRename: (SavedLocation) -> Unit,
     onOpenAddByCoordinates: () -> Unit,
+    searchedQuery: String = searchQuery,
     initialSearchBarValue: SearchBarValue = SearchBarValue.Collapsed,
 ) {
     val scope = rememberCoroutineScope()
     val searchBarState = rememberSearchBarState(initialValue = initialSearchBarValue)
     val textFieldState = rememberTextFieldState(initialText = searchQuery)
+    val latestOnSearchQueryChange by rememberUpdatedState(onSearchQueryChange)
 
     LaunchedEffect(textFieldState) {
-        snapshotFlow { textFieldState.text.toString() }.collect { text ->
-            if (text != searchQuery) {
-                onSearchQueryChange(text)
+        snapshotFlow { textFieldState.text.toString() }
+            .distinctUntilChanged()
+            .collect { text ->
+                latestOnSearchQueryChange(text)
             }
-        }
-    }
-    LaunchedEffect(searchQuery) {
-        if (searchQuery != textFieldState.text.toString()) {
-            textFieldState.setTextAndPlaceCursorAtEnd(searchQuery)
-        }
     }
 
     var wasExpanded by remember { mutableStateOf(initialSearchBarValue == SearchBarValue.Expanded) }
@@ -706,6 +707,7 @@ internal fun SavedLocationsScreen(
     ) {
         LocationSearchOverlayContent(
             trimmedQuery = trimmedQuery,
+            searchedQuery = searchedQuery,
             referenceInstant = referenceInstant,
             activeCoordinates = activeCoordinates,
             savedLocations = savedLocations,
@@ -746,6 +748,7 @@ internal fun SavedLocationsScreen(
 @Composable
 private fun LocationSearchOverlayContent(
     trimmedQuery: String,
+    searchedQuery: String,
     referenceInstant: Instant,
     activeCoordinates: Coordinates?,
     savedLocations: List<SavedLocation>,
@@ -906,6 +909,7 @@ private fun LocationSearchOverlayContent(
         item(key = "search_places_card") {
             PlaceSearchResultsCard(
                 query = trimmedQuery,
+                searchedQuery = searchedQuery,
                 results = searchResults.take(5),
                 savedLocations = savedLocations,
                 isSearching = isSearching,
@@ -922,6 +926,7 @@ private fun LocationSearchOverlayContent(
 @Composable
 private fun PlaceSearchResultsCard(
     query: String,
+    searchedQuery: String,
     results: List<PlaceSearchResult>,
     savedLocations: List<SavedLocation>,
     isSearching: Boolean,
@@ -931,6 +936,12 @@ private fun PlaceSearchResultsCard(
     onOpenAddByCoordinates: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val normalizedQuery = PlaceSearchPolicy.normalizeKey(query)
+    val normalizedSearched = PlaceSearchPolicy.normalizeKey(searchedQuery)
+    val isQueryResolved = normalizedQuery.isNotEmpty() && normalizedQuery == normalizedSearched
+    val isAwaitingIncrementalSearch =
+        query.length >= PlaceSearchPolicy.MIN_INCREMENTAL_QUERY_LENGTH && !isQueryResolved
+
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(22.dp),
@@ -938,7 +949,9 @@ private fun PlaceSearchResultsCard(
         modifier = modifier,
     ) {
         when {
-            query.length < 2 -> {
+            query.length < PlaceSearchPolicy.MIN_INCREMENTAL_QUERY_LENGTH &&
+                !isSearching &&
+                !(isQueryResolved && results.isNotEmpty()) -> {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -946,14 +959,18 @@ private fun PlaceSearchResultsCard(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(
-                        text = "Type at least 2 characters to search places & addresses",
+                        text = if (query.length >= PlaceSearchPolicy.MIN_SUBMIT_QUERY_LENGTH) {
+                            "Keep typing for live search, or tap Search"
+                        } else {
+                            "Type at least ${PlaceSearchPolicy.MIN_INCREMENTAL_QUERY_LENGTH} characters to search places & addresses"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            isSearching && results.isEmpty() -> {
+            (isSearching || isAwaitingIncrementalSearch) && results.isEmpty() -> {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1650,7 +1667,8 @@ private fun SavedLocationsDualSearchPreview() {
     HeliosTheme(darkTheme = true, dynamicColor = false) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxSize()) {
             LocationSearchOverlayContent(
-                trimmedQuery = "Ro",
+                trimmedQuery = "Rom",
+                searchedQuery = "Rom",
                 referenceInstant = refInstant,
                 activeCoordinates = rome,
                 savedLocations = saved,

@@ -123,6 +123,7 @@ fun LocationBottomSheet(
     resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
 ) {
     var showEditCoordinatesDialog by remember { mutableStateOf(false) }
+    var showMapPickerDialog by remember { mutableStateOf(false) }
     var showTimezoneDialog by remember { mutableStateOf(false) }
 
     if (showBottomSheet) {
@@ -174,10 +175,34 @@ fun LocationBottomSheet(
                         onOpenLocationList()
                     },
                     onEditCoordinates = { showEditCoordinatesDialog = true },
+                    onMapClick = { showMapPickerDialog = true },
                     resolvedUnits = resolvedUnits,
                 )
             }
         }
+    }
+
+    if (showMapPickerDialog) {
+        MapLocationPickerDialog(
+            initialCoordinates = coordinates,
+            coordinateFormat = coordinateFormat,
+            onToggleCoordinateFormat = onToggleCoordinateFormat,
+            onDismiss = { showMapPickerDialog = false },
+            onConfirm = { lat, lon ->
+                if (isTracking) onToggleTracking(false)
+                onSaveCoordinates(
+                    coordinates.copy(
+                        latitude = lat,
+                        longitude = lon,
+                        locationName = null,
+                        timezoneId = null,
+                    ),
+                    false,
+                    true,
+                )
+                showMapPickerDialog = false
+            },
+        )
     }
 
     if (showEditCoordinatesDialog) {
@@ -187,6 +212,7 @@ fun LocationBottomSheet(
             onToggleCoordinateFormat = onToggleCoordinateFormat,
             onDismiss = { showEditCoordinatesDialog = false },
             onSave = { newCoords, autoElevation ->
+                if (isTracking) onToggleTracking(false)
                 onSaveCoordinates(newCoords, false, autoElevation)
                 showEditCoordinatesDialog = false
             },
@@ -681,11 +707,13 @@ internal fun LocationDetailsContent(
     onTimeZoneClick: () -> Unit,
     onOpenLocationList: () -> Unit,
     onEditCoordinates: () -> Unit,
+    onMapClick: () -> Unit = {},
     resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
     mapContent: @Composable () -> Unit = {
         MapCard(
             location = coordinates,
             shape = RoundedCornerShape(18.dp),
+            onClick = onMapClick,
             modifier = Modifier.fillMaxWidth(),
         )
     },
@@ -1122,18 +1150,24 @@ internal fun LocationDetailsContent(
 
                         Spacer(modifier = Modifier.width(8.dp))
 
+                        val tzContainerColor = if (isCustomTimezone) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        }
+                        val tzContentColor = if (isCustomTimezone) {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }
                         Surface(
-                            color = if (isCustomTimezone) {
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            },
-                            contentColor = if (isCustomTimezone) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            },
+                            color = tzContainerColor,
+                            contentColor = tzContentColor,
                             shape = CircleShape,
+                            border = BorderStroke(
+                                1.dp,
+                                tzContentColor.copy(alpha = 0.35f),
+                            ),
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable(role = Role.Button, onClick = onTimeZoneClick),
@@ -1217,6 +1251,10 @@ internal fun LocationDetailsContent(
             if (isCurrentLocationSaved) {
                 FilledTonalButton(
                     onClick = onToggleSaveCurrentLocation,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.35f),
+                    ),
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
