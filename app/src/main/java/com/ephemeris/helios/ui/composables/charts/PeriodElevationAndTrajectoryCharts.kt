@@ -215,7 +215,7 @@ fun PeriodElevationChart(
     }
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        val topPad = 16.dp.toPx()
+        val topPad = 18.dp.toPx()
         val bottomPad = 16.dp.toPx()
         val plotW = size.width.coerceAtLeast(1f)
         val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
@@ -294,7 +294,7 @@ fun PeriodElevationChart(
             val startTick = ((minDeg / 15f).toInt() * 15).coerceAtLeast(-90)
             (startTick..90 step 15).toList()
         }
-        val leftLabelPad = 4.dp.toPx()
+        val leftLabelPad = 8.dp.toPx()
         val horizontalGridColor = colorScheme.outline.copy(alpha = ChartAlphas.GRID_HORIZONTAL)
         for (deg in ticks) {
             val yPx = mapYDeg(deg.toFloat())
@@ -522,7 +522,7 @@ fun PeriodTrajectoryChart(
     }
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        val topPad = 16.dp.toPx()
+        val topPad = 18.dp.toPx()
         val bottomPad = 16.dp.toPx()
         val plotW = size.width.coerceAtLeast(1f)
         val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
@@ -603,7 +603,7 @@ fun PeriodTrajectoryChart(
 
         // 4. Horizontal degree gridlines & all 13 Y-axis labels matching DailyChart (both sin & lin)
         val degTicks = if (isApparentElevation) APPARENT_DEGREE_TICKS else (-90..90 step 15).toList()
-        val leftLabelPad = 4.dp.toPx()
+        val leftLabelPad = 8.dp.toPx()
         val horizontalGridColor = colorScheme.outline.copy(alpha = ChartAlphas.GRID_HORIZONTAL)
         for (deg in degTicks) {
             val yPx = mapY(deg.toFloat())

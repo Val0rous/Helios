@@ -30,11 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -57,6 +59,7 @@ import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseIcon
 import com.ephemeris.helios.ui.composables.charts.rememberChartIconDrawer
+import com.ephemeris.helios.ui.theme.CardCornerRadius
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.ui.theme.LocalCustomColors
 import com.ephemeris.helios.utils.Charts
@@ -116,22 +119,27 @@ private fun resolvePhasePillColors(
                 accent.copy(alpha = if (isDarkSurface) 0.22f else 0.14f) to accent
             }
             normalized.contains("civil") -> {
-                val accent = if (isDarkSurface) Color(0xFFD1C4E9) else Color(0xFF673AB7)
-                accent.copy(alpha = if (isDarkSurface) 0.20f else 0.13f) to accent
+                val accent = if (isDarkSurface) Color(0xFFFF9B6A) else Color(0xFFC64A12)
+                accent.copy(alpha = if (isDarkSurface) 0.22f else 0.14f) to accent
             }
             normalized.contains("nautical") -> {
-                val accent = if (isDarkSurface) Color(0xFFB39DDB) else Color(0xFF4527A0)
+                val accent = if (isDarkSurface) Color(0xFF64B5F6) else Color(0xFF1565C0)
                 accent.copy(alpha = if (isDarkSurface) 0.22f else 0.14f) to accent
             }
             normalized.contains("astronomical") || normalized.contains("astro") -> {
-                val accent = if (isDarkSurface) Color(0xFFB388FF) else Color(0xFF311B92)
-                accent.copy(alpha = if (isDarkSurface) 0.22f else 0.14f) to accent
+                if (isDarkSurface) {
+                    Color(0xFF32527B).copy(alpha = 0.40f) to Color(0xFF9BBCE0)
+                } else {
+                    val accent = Color(0xFF1D3557)
+                    accent.copy(alpha = 0.17f) to accent
+                }
             }
             normalized.contains("night") -> {
                 if (isDarkSurface) {
-                    Color(0xFF463F77).copy(alpha = 0.50f) to Color(0xFFE5DEFF)
+                    Color(0xFF303846).copy(alpha = 0.55f) to Color(0xFFD6DCE5)
                 } else {
-                    Color(0xFFE5DEFF).copy(alpha = 0.85f) to Color(0xFF3E366E)
+                    val accent = Color(0xFF1E242E)
+                    accent.copy(alpha = 0.22f) to accent
                 }
             }
             else -> {
@@ -177,8 +185,8 @@ fun ChartTelemetryRow(
     shape: Shape = RoundedCornerShape(
         topStart = 5.dp,
         topEnd = 5.dp,
-        bottomStart = 12.dp,
-        bottomEnd = 12.dp,
+        bottomStart = CardCornerRadius,
+        bottomEnd = CardCornerRadius,
     ),
     showBodyIcon: Boolean = true,
     collapseFraction: Float = 0f,
@@ -444,8 +452,23 @@ fun ChartTelemetryRow(
                         if (phaseColors != null) {
                             Spacer(modifier = Modifier.width(6.dp))
                             val (phaseBg, phaseFg) = phaseColors
+                            val density = LocalDensity.current
+                            val outerBottomEndDp = (shape as? RoundedCornerShape)?.let { rounded ->
+                                with(density) {
+                                    rounded.bottomEnd.toPx(
+                                        Size(ExpandedTelemetryRowHeight.toPx(), ExpandedTelemetryRowHeight.toPx()),
+                                        this,
+                                    ).toDp()
+                                }
+                            } ?: 0.dp
+                            val phasePillBottomEnd = (outerBottomEndDp - 8.dp).coerceIn(10.dp, 20.dp)
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(
+                                    topStart = 10.dp,
+                                    topEnd = 10.dp,
+                                    bottomStart = 10.dp,
+                                    bottomEnd = phasePillBottomEnd,
+                                ),
                                 color = phaseBg,
                                 modifier = Modifier
                                     .weight(0.96f)
@@ -639,7 +662,7 @@ fun ComboDurationStrip(
             shape = RoundedCornerShape(
                 topStart = 5.dp,
                 topEnd = 5.dp,
-                bottomStart = 12.dp,
+                bottomStart = CardCornerRadius,
                 bottomEnd = 5.dp,
             ),
             modifier = Modifier
@@ -658,7 +681,7 @@ fun ComboDurationStrip(
                 topStart = 5.dp,
                 topEnd = 5.dp,
                 bottomStart = 5.dp,
-                bottomEnd = 12.dp,
+                bottomEnd = CardCornerRadius,
             ),
             modifier = Modifier
                 .weight(1f)
@@ -679,6 +702,8 @@ private fun ComboBodySummaryPill(
     shape: Shape,
     modifier: Modifier = Modifier,
 ) {
+    val startPad = if (body == CelestialBodyTelemetry.SUN) 12.dp else 8.dp
+    val endPad = if (body == CelestialBodyTelemetry.MOON) 12.dp else 8.dp
     Surface(
         shape = shape,
         color = MaterialTheme.colorScheme.surface,
@@ -688,7 +713,7 @@ private fun ComboBodySummaryPill(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .padding(start = startPad, end = endPad, top = 5.dp, bottom = 5.dp),
         ) {
             // Left half: icon + Day Length / Uptime label over tabular duration value
             Column(
@@ -1421,7 +1446,7 @@ private fun SunTelemetryPhasesCompactLightPreview() {
                 altitude = 54.3,
                 azimuth = 178.6,
                 phase = "Daylight",
-                shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 5.dp, bottomEnd = 5.dp),
+                shape = RoundedCornerShape(topStart = CardCornerRadius, topEnd = CardCornerRadius, bottomStart = 5.dp, bottomEnd = 5.dp),
             )
             ChartTelemetryRow(
                 body = CelestialBodyTelemetry.SUN,
@@ -1449,7 +1474,7 @@ private fun SunTelemetryPhasesCompactLightPreview() {
                 altitude = -32.8,
                 azimuth = 359.4,
                 phase = "Night",
-                shape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
+                shape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = CardCornerRadius, bottomEnd = CardCornerRadius),
             )
         }
     }
@@ -1552,7 +1577,7 @@ private fun ComboTelemetryCompactLightPreview() {
                 .padding(16.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 5.dp, bottomEnd = 5.dp),
+                shape = RoundedCornerShape(topStart = CardCornerRadius, topEnd = CardCornerRadius, bottomStart = 5.dp, bottomEnd = 5.dp),
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
                     .fillMaxWidth()

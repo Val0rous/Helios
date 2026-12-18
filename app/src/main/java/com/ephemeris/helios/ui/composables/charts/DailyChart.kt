@@ -316,7 +316,7 @@ fun DailyChart(
             val compactHeightPx = 58.dp.toPx()
             val heightFraction = ((size.height - compactHeightPx) / (fullHeightPx - compactHeightPx))
                 .coerceIn(0f, 1f)
-            val topPaddingPx = if (hasSecondary) 16.dp.toPx() else (11.dp.toPx() + 5.dp.toPx() * heightFraction)
+            val topPaddingPx = if (hasSecondary) 18.dp.toPx() else (13.dp.toPx() + 5.dp.toPx() * heightFraction)
             val bottomPaddingPx = if (hasSecondary) 16.dp.toPx() else (5.dp.toPx() + 11.dp.toPx() * heightFraction)
 
             val params = ChartData(

@@ -16,6 +16,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ephemeris.helios.ui.composables.ChartControlBar
+import com.ephemeris.helios.ui.theme.CardCornerRadius
 import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.calc.ChartTimeframe
 
@@ -34,7 +35,7 @@ fun CelestialChartCard(
     selectedTimeframe: ChartTimeframe,
     onTimeframeChange: (ChartTimeframe) -> Unit,
     modifier: Modifier = Modifier,
-    topCornerRadius: Dp = 12.dp,
+    topCornerRadius: Dp = CardCornerRadius,
     bottomCornerRadius: Dp = 5.dp,
     expandedChartHeight: Dp? = null,
     onChipsHeightMeasured: ((Int) -> Unit)? = null,
@@ -63,6 +64,8 @@ fun CelestialChartCard(
                 bottomEnd = bottomCornerRadius,
             ),
         )
+    // Concentric with the 32.dp (16.dp pill radius) outer buttons in ChartControlBar
+    val controlOuterInset = (topCornerRadius - 16.dp).coerceAtLeast(8.dp)
 
     Card(
         modifier = modifier
@@ -82,6 +85,8 @@ fun CelestialChartCard(
                 onApparentElevationChange = onApparentElevationChange,
                 selectedTimeframe = selectedTimeframe,
                 onTimeframeChange = onTimeframeChange,
+                horizontalPadding = controlOuterInset,
+                topPadding = controlOuterInset,
                 modifier = Modifier.onSizeChanged { size ->
                     if (size.height > 0) onChipsHeightMeasured?.invoke(size.height)
                 },

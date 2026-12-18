@@ -58,7 +58,7 @@ fun Density.prepareYLabels(
     val horizontalGridDashEffect = PathEffect.dashPathEffect(floatArrayOf(dashPx, dashPx), 0f)
     val horizontalGridlineColor = materialTheme.outline.copy(alpha = ChartAlphas.GRID_HORIZONTAL)
     val strokeWidthPx = 1.dp.toPx()
-    val leftPaddingPx = 4.dp.toPx()
+    val leftPaddingPx = 8.dp.toPx()
     val className = chartType.javaClass.simpleName
     val isElevationOrTrajectory = className.contains("Elevation") || className.contains("Trajectory")
 

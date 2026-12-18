@@ -77,6 +77,7 @@ import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.charts.PeriodElevationChart
 import com.ephemeris.helios.ui.composables.charts.PeriodTrajectoryChart
 import com.ephemeris.helios.ui.composables.charts.buildEclipseContactMarkers
+import com.ephemeris.helios.ui.theme.CardCornerRadius
 import com.ephemeris.helios.utils.location.Coordinates
 import com.ephemeris.helios.utils.calc.ChartTimeframe
 import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
@@ -629,7 +630,7 @@ fun CollapsibleDailyPathScaffold(
                 val dividerColor = MaterialTheme.colorScheme.outlineVariant
                 val dividerAlpha = rowProgress * 0.45f
                 val telemetryTopCorner = lerpDp(5.dp, 0.dp, rowProgress)
-                val telemetryBottomCorner = lerpDp(12.dp, 0.dp, rowProgress)
+                val telemetryBottomCorner = lerpDp(CardCornerRadius, 0.dp, rowProgress)
                 val tapModifier = if (rowProgress > 0.85f || ribbonProgress > 0.85f) {
                     Modifier.clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -915,7 +916,7 @@ fun DailyPathCard(
             onApparentElevationChange = { isApparentElevation = it },
             selectedTimeframe = selectedTimeframe,
             onTimeframeChange = { selectedTimeframe = it },
-            topCornerRadius = 12.dp,
+            topCornerRadius = CardCornerRadius,
             bottomCornerRadius = 5.dp,
             expandedChartHeight = expandedChartHeight,
             onChipsHeightMeasured = onChipsHeightMeasured,
@@ -998,8 +999,8 @@ fun DailyPathCard(
                 shape = RoundedCornerShape(
                     topStart = 5.dp,
                     topEnd = 5.dp,
-                    bottomStart = 12.dp,
-                    bottomEnd = 12.dp,
+                    bottomStart = CardCornerRadius,
+                    bottomEnd = CardCornerRadius,
                 ),
             )
         }

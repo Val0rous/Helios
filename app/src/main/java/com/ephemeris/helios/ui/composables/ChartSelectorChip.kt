@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ephemeris.helios.utils.Charts
@@ -48,6 +49,9 @@ fun ChartControlBar(
     selectedTimeframe: ChartTimeframe,
     onTimeframeChange: (ChartTimeframe) -> Unit,
     modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 12.dp,
+    topPadding: Dp = 12.dp,
+    bottomPadding: Dp = 8.dp,
 ) {
     val labelStyle = chartControlLabelStyle()
     val buttonColors = ToggleButtonDefaults.colors(
@@ -61,7 +65,12 @@ fun ChartControlBar(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(
+                start = horizontalPadding,
+                end = horizontalPadding,
+                top = topPadding,
+                bottom = bottomPadding,
+            ),
     ) {
         // Left: Elevation / Trajectory segmented buttons
         Row(
@@ -94,10 +103,10 @@ fun ChartControlBar(
             ),
             border = buttonBorder,
             colors = buttonColors,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
             modifier = Modifier
                 .height(32.dp)
-                .widthIn(min = 50.dp),
+                .widthIn(min = 46.dp),
         ) {
             Text(
                 text = if (isApparentElevation) "sin" else "lin",
@@ -116,10 +125,10 @@ fun ChartControlBar(
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ),
             border = buttonBorder,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
             modifier = Modifier
                 .height(32.dp)
-                .widthIn(min = 68.dp),
+                .widthIn(min = 62.dp),
         ) {
             Text(
                 text = selectedTimeframe.label,
@@ -150,7 +159,7 @@ fun ChartSelectorChip(
             checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
             checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         ),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
         modifier = Modifier.height(32.dp),
     ) {
         Icon(
@@ -158,7 +167,7 @@ fun ChartSelectorChip(
             contentDescription = null,
             modifier = iconModifier,
         )
-        Spacer(Modifier.width(5.dp))
+        Spacer(Modifier.width(4.dp))
         Text(
             text = stringResource(chartType.label),
             style = chartControlLabelStyle(),

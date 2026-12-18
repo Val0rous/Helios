@@ -22,6 +22,7 @@ import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.charts.PeriodElevationChart
 import com.ephemeris.helios.ui.composables.charts.PeriodTrajectoryChart
 import com.ephemeris.helios.ui.composables.charts.buildEclipseContactMarkers
+import com.ephemeris.helios.ui.theme.CardCornerRadius
 import com.ephemeris.helios.utils.Charts
 import com.ephemeris.helios.utils.calc.ChartTimeframe
 import com.ephemeris.helios.utils.calc.EclipseEphemeris.InstantEclipseState
@@ -126,7 +127,7 @@ fun DailyComboPathCard(
             onApparentElevationChange = { isApparentElevation = it },
             selectedTimeframe = selectedTimeframe,
             onTimeframeChange = { selectedTimeframe = it },
-            topCornerRadius = 12.dp,
+            topCornerRadius = CardCornerRadius,
             bottomCornerRadius = 5.dp,
         ) { clippedModifier ->
             if (selectedTimeframe != ChartTimeframe.DAILY) {
