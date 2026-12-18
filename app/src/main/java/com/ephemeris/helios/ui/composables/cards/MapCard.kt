@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ephemeris.helios.ui.composables.maps.GoogleMapLayer
 import com.ephemeris.helios.ui.composables.maps.PolarAzimuthalMap
 import com.ephemeris.helios.ui.composables.maps.PolarProjectionMath
 import com.ephemeris.helios.utils.location.Coordinates
@@ -44,6 +45,7 @@ import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.MapColorScheme
 import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerState
@@ -55,6 +57,7 @@ fun MapCard(
     location: Coordinates,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(18.dp),
+    mapLayer: GoogleMapLayer = GoogleMapLayer.DEFAULT,
     onClick: (() -> Unit)? = null,
 ) {
     val effectiveIsDarkTheme = isSystemInDarkTheme()
@@ -96,6 +99,9 @@ fun MapCard(
             GoogleMap(
                 modifier = Modifier.fillMaxWidth(),
                 cameraPositionState = cameraPositionState,
+                properties = MapProperties(
+                    mapType = mapLayer.googleMapType,
+                ),
                 uiSettings = MapUiSettings(
                     compassEnabled = false,
                     mapToolbarEnabled = false,

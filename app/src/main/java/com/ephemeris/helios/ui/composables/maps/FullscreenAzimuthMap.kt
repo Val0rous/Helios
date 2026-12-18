@@ -70,6 +70,7 @@ import com.google.android.gms.maps.model.MapColorScheme
 import com.google.maps.android.SphericalUtil
 import com.google.maps.android.compose.CameraMoveStartedReason
 import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.rememberCameraPositionState
 import kotlinx.coroutines.delay
@@ -243,12 +244,13 @@ fun FullscreenAzimuthMap(
     eclipseToday: LocalEclipseEvent? = null,
     liveEclipse: InstantEclipseState? = null,
     topContentPadding: Dp = 0.dp,
+    mapLayer: GoogleMapLayer = GoogleMapLayer.DEFAULT,
     onMapCenterSettled: (Coordinates) -> Unit,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val effectiveIsDarkTheme = isSystemInDarkTheme()
-    val isLightMode = !effectiveIsDarkTheme
+    val isLightMode = !effectiveIsDarkTheme && mapLayer != GoogleMapLayer.SATELLITE
     val colors = LocalCustomColors.current
     val primary = MaterialTheme.colorScheme.primary
     val is24Hour = LocalIs24HourFormat.current
@@ -611,6 +613,9 @@ fun FullscreenAzimuthMap(
             GoogleMap(
                 modifier = Modifier.fillMaxSize(),
                 cameraPositionState = cameraPositionState,
+                properties = MapProperties(
+                    mapType = mapLayer.googleMapType,
+                ),
                 contentPadding = PaddingValues(
                     top = topContentPadding,
                     bottom = bottomDockHeight,

@@ -61,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +83,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import com.ephemeris.helios.R
 import com.ephemeris.helios.ui.composables.cards.MapCard
 import com.ephemeris.helios.ui.composables.entries.MetricModePill
+import com.ephemeris.helios.ui.composables.maps.GoogleMapLayer
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
 import com.ephemeris.helios.ui.theme.HeliosTheme
 import com.ephemeris.helios.utils.LocationStatus
@@ -125,6 +127,7 @@ fun LocationBottomSheet(
     var showEditCoordinatesDialog by remember { mutableStateOf(false) }
     var showMapPickerDialog by remember { mutableStateOf(false) }
     var showTimezoneDialog by remember { mutableStateOf(false) }
+    var selectedMapLayer by rememberSaveable { mutableStateOf(GoogleMapLayer.DEFAULT) }
 
     if (showBottomSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -176,6 +179,7 @@ fun LocationBottomSheet(
                     },
                     onEditCoordinates = { showEditCoordinatesDialog = true },
                     onMapClick = { showMapPickerDialog = true },
+                    mapLayer = selectedMapLayer,
                     resolvedUnits = resolvedUnits,
                 )
             }
@@ -187,6 +191,8 @@ fun LocationBottomSheet(
             initialCoordinates = coordinates,
             coordinateFormat = coordinateFormat,
             onToggleCoordinateFormat = onToggleCoordinateFormat,
+            selectedLayer = selectedMapLayer,
+            onSelectLayer = { selectedMapLayer = it },
             onDismiss = { showMapPickerDialog = false },
             onConfirm = { lat, lon ->
                 if (isTracking) onToggleTracking(false)
@@ -708,11 +714,13 @@ internal fun LocationDetailsContent(
     onOpenLocationList: () -> Unit,
     onEditCoordinates: () -> Unit,
     onMapClick: () -> Unit = {},
+    mapLayer: GoogleMapLayer = GoogleMapLayer.DEFAULT,
     resolvedUnits: ResolvedUnits = ResolvedUnits.METRIC,
     mapContent: @Composable () -> Unit = {
         MapCard(
             location = coordinates,
             shape = RoundedCornerShape(18.dp),
+            mapLayer = mapLayer,
             onClick = onMapClick,
             modifier = Modifier.fillMaxWidth(),
         )

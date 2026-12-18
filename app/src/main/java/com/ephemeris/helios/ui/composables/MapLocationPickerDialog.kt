@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Button
@@ -65,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ephemeris.helios.ui.composables.entries.MetricModePill
+import com.ephemeris.helios.ui.composables.maps.GoogleMapLayer
+import com.ephemeris.helios.ui.composables.maps.MapLayerChipButton
 import com.ephemeris.helios.ui.composables.maps.PolarAzimuthalMap
 import com.ephemeris.helios.ui.composables.maps.PolarProjectionMath
 import com.ephemeris.helios.ui.theme.GoogleSansFlexRounded
@@ -80,7 +81,6 @@ import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.MapColorScheme
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
-import com.google.maps.android.compose.MapType
 import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.rememberCameraPositionState
 import kotlinx.coroutines.delay
@@ -93,6 +93,8 @@ fun MapLocationPickerDialog(
     initialCoordinates: Coordinates,
     coordinateFormat: CoordinateFormat,
     onToggleCoordinateFormat: () -> Unit,
+    selectedLayer: GoogleMapLayer,
+    onSelectLayer: (GoogleMapLayer) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (latitude: Double, longitude: Double) -> Unit,
 ) {
@@ -102,7 +104,6 @@ fun MapLocationPickerDialog(
 
     var pickedLat by remember { mutableDoubleStateOf(initialCoordinates.latitude) }
     var pickedLon by remember { mutableDoubleStateOf(initialCoordinates.longitude) }
-    var useSatellite by remember { mutableStateOf(false) }
 
     val isPolar = PolarProjectionMath.isPolarLatitude(pickedLat)
     var isGoogleMapMounted by remember { mutableStateOf(!isPolar) }
@@ -215,7 +216,7 @@ fun MapLocationPickerDialog(
                             modifier = Modifier.fillMaxSize(),
                             cameraPositionState = cameraPositionState,
                             properties = MapProperties(
-                                mapType = if (useSatellite) MapType.HYBRID else MapType.NORMAL,
+                                mapType = selectedLayer.googleMapType,
                             ),
                             uiSettings = MapUiSettings(
                                 compassEnabled = false,
@@ -269,7 +270,11 @@ fun MapLocationPickerDialog(
 
                     // Fixed Center Target Reticle + Animated Pin
                     val primaryColor = MaterialTheme.colorScheme.primary
-                    val pinStrokeColor = if (useSatellite || isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.92f)
+                    val pinStrokeColor = if (selectedLayer == GoogleMapLayer.SATELLITE || isDark) {
+                        Color.Black.copy(alpha = 0.72f)
+                    } else {
+                        Color.White.copy(alpha = 0.92f)
+                    }
                     Box(
                         modifier = Modifier.align(Alignment.Center),
                         contentAlignment = Alignment.Center,
@@ -352,50 +357,10 @@ fun MapLocationPickerDialog(
                         }
 
                         if (!isPolar) {
-                            val chipContainer = if (useSatellite) {
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
-                            }
-                            val chipContent = if (useSatellite) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = chipContainer,
-                                contentColor = chipContent,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (useSatellite) {
-                                        chipContent.copy(alpha = 0.35f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                    },
-                                ),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.Button) { useSatellite = !useSatellite },
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Layers,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = if (useSatellite) "Map" else "Satellite",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
+                            MapLayerChipButton(
+                                selectedLayer = selectedLayer,
+                                onSelectLayer = onSelectLayer,
+                            )
                         }
                     }
                 }

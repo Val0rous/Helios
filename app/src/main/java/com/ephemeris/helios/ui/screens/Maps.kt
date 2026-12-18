@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,11 +22,14 @@ import com.ephemeris.helios.ui.composables.InfoPager
 import com.ephemeris.helios.ui.composables.LocalBottomDockHeight
 import com.ephemeris.helios.ui.composables.charts.MoonPhaseAppearance
 import com.ephemeris.helios.ui.composables.maps.FloatingCompassCalibrateButton
+import com.ephemeris.helios.ui.composables.maps.FloatingMapLayerButton
 import com.ephemeris.helios.ui.composables.maps.FullscreenArSkyView
 import com.ephemeris.helios.ui.composables.maps.FullscreenAzimuthMap
 import com.ephemeris.helios.ui.composables.maps.FullscreenCompass3D
 import com.ephemeris.helios.ui.composables.maps.FullscreenGroundView
 import com.ephemeris.helios.ui.composables.maps.FullscreenShadeMap
+import com.ephemeris.helios.ui.composables.maps.GoogleMapLayer
+import com.ephemeris.helios.ui.composables.maps.PolarProjectionMath
 import com.ephemeris.helios.ui.composables.maps.rememberCompassSensorState
 import com.ephemeris.helios.ui.viewmodels.MapsViewModel
 import com.ephemeris.helios.utils.LocationStatus
@@ -51,6 +55,9 @@ fun Maps(
     var useTrueNorth by remember { mutableStateOf(true) }
     var showCompassCalibrationSheet by remember { mutableStateOf(false) }
     var isGroundViewCompassFollow by remember { mutableStateOf(false) }
+    var azimuthMapLayer by rememberSaveable { mutableStateOf(GoogleMapLayer.DEFAULT) }
+    val showAzimuthLayerButton = selectedMapType == MapType.AZIMUTH &&
+        !PolarProjectionMath.isPolarLatitude(ui.coordinates.latitude)
 
     val needsCompassSensor = selectedMapType == MapType.COMPASS ||
         selectedMapType == MapType.AR_VIEW ||
@@ -78,6 +85,7 @@ fun Maps(
                     eclipseToday = ui.eclipseToday,
                     liveEclipse = ui.liveEclipse,
                     topContentPadding = topOverlayHeight,
+                    mapLayer = azimuthMapLayer,
                     onMapCenterSettled = viewModel::onMapCenterSettled,
                 )
             }
@@ -177,7 +185,7 @@ fun Maps(
                 },
         )
 
-        if (compassSensorState != null || (onLocationClick != null && onToggleTracking != null)) {
+        if (showAzimuthLayerButton || compassSensorState != null || (onLocationClick != null && onToggleTracking != null)) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -188,6 +196,12 @@ fun Maps(
                         bottom = 12.dp + LocalBottomDockHeight.current,
                     ),
             ) {
+                if (showAzimuthLayerButton) {
+                    FloatingMapLayerButton(
+                        selectedLayer = azimuthMapLayer,
+                        onSelectLayer = { azimuthMapLayer = it },
+                    )
+                }
                 if (compassSensorState != null) {
                     FloatingCompassCalibrateButton(
                         accuracy = compassSensorState.accuracy,
